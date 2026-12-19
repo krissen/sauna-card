@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { nothing } from "lit";
 // Importing the named export evaluates the module, which runs the guarded
 // customElements.define that registers the element.
-import { SaunaCard } from "../src/sauna-card";
+import { SaunaCard, DEFAULT_DASHBOARD_TILES } from "../src/sauna-card";
 import type { Hass } from "../src/types";
 
 // A Harvia device (power switch, heat_on binary sensor, current/target temp
@@ -2608,33 +2608,69 @@ describe("show_main", () => {
 
   // ---- sizing, empty tiles and data fetching ----
 
-  it("lowers the size hints and leaves compact untouched", () => {
+  it("sizes a main-less card by its tile count, three per row", () => {
     const card = new SaunaCard();
-    card.setConfig({ type: "custom:sauna-card" });
-    expect(card.getCardSize()).toBe(5);
-    expect(card.getGridOptions()).toEqual({
-      rows: 6,
-      columns: 12,
-      min_columns: 6,
-    });
-    card.setConfig({ type: "custom:sauna-card", show_main: false });
-    expect(card.getCardSize()).toBe(2);
+    const rowsFor = (n: number): number => 2 + Math.ceil(n / 3);
+    const cases = [undefined, 0, 1, 3, 4, 6, 9] as const;
+    for (const layout of ["status-dashboard", "thermostat-hero"] as const) {
+      for (const n of cases) {
+        const hero = layout === "thermostat-hero";
+        // Omitted: the dashboard falls back to its default list, the hero to [].
+        const expected = rowsFor(
+          n ?? (hero ? 0 : DEFAULT_DASHBOARD_TILES.length),
+        );
+        const tiles =
+          n === undefined
+            ? {}
+            : hero
+              ? { hero_items: Array.from({ length: n }, () => "status") }
+              : { dashboard_tiles: Array.from({ length: n }, () => "status") };
+        card.setConfig({
+          type: "custom:sauna-card",
+          layout,
+          show_main: false,
+          ...tiles,
+        });
+        expect(card.getCardSize(), `${layout} ${n ?? "omitted"}`).toBe(
+          expected,
+        );
+        expect(card.getGridOptions().rows, `${layout} ${n ?? "omitted"}`).toBe(
+          expected,
+        );
+      }
+    }
+  });
+
+  it("leaves the size hints unchanged when show_main is on or in compact", () => {
+    const card = new SaunaCard();
+    for (const layout of ["status-dashboard", "thermostat-hero"] as const) {
+      card.setConfig({ type: "custom:sauna-card", layout });
+      expect(card.getCardSize()).toBe(5);
+      expect(card.getGridOptions()).toEqual({
+        rows: 6,
+        columns: 12,
+        min_columns: 6,
+      });
+    }
+    // Compact is unaffected by show_main.
+    card.setConfig({ type: "custom:sauna-card", layout: "compact" });
+    expect(card.getCardSize()).toBe(3);
     expect(card.getGridOptions()).toEqual({
       rows: 3,
       columns: 12,
       min_columns: 6,
     });
-    // Compact is unaffected by show_main.
-    card.setConfig({ type: "custom:sauna-card", layout: "compact" });
-    const size = card.getCardSize();
-    const grid = card.getGridOptions();
     card.setConfig({
       type: "custom:sauna-card",
       layout: "compact",
       show_main: false,
     });
-    expect(card.getCardSize()).toBe(size);
-    expect(card.getGridOptions()).toEqual(grid);
+    expect(card.getCardSize()).toBe(3);
+    expect(card.getGridOptions()).toEqual({
+      rows: 3,
+      columns: 12,
+      min_columns: 6,
+    });
   });
 
   it("shows the header alone when no tiles are selected, without error", async () => {

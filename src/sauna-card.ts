@@ -326,8 +326,7 @@ export class SaunaCard extends LitElement {
     if (this._sizingLayout() === "compact") {
       return this._controls === "none" ? 2 : 3;
     }
-    // Header plus the tile row(s) when the main area is hidden.
-    return this._showMain ? 5 : 2;
+    return this._showMain ? 5 : this._tileRows();
   }
 
   getGridOptions(): Record<string, number> {
@@ -335,8 +334,22 @@ export class SaunaCard extends LitElement {
       const rows = this._controls === "none" ? 2 : 3;
       return { rows, columns: 12, min_columns: 6 };
     }
-    if (!this._showMain) return { rows: 3, columns: 12, min_columns: 6 };
-    return { rows: 6, columns: 12, min_columns: 6 };
+    return {
+      rows: this._showMain ? 6 : this._tileRows(),
+      columns: 12,
+      min_columns: 6,
+    };
+  }
+
+  /** Grid rows for a card without its main area: the header plus one row per
+   * three tiles. Counts the configured list for the layout (the dashboard has
+   * defaults, the hero list starts empty), not only the tiles that render. */
+  private _tileRows(): number {
+    const count =
+      this._layout === "thermostat-hero"
+        ? (this._config.hero_items ?? []).length
+        : (this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES).length;
+    return 2 + Math.ceil(count / 3);
   }
 
   private get _layout(): SaunaLayout {
