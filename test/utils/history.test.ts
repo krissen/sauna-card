@@ -190,9 +190,11 @@ describe("fetchLastSession", () => {
     });
   });
 
-  it("returns null on a websocket failure", async () => {
+  it("rejects on a websocket failure so the caller can retry", async () => {
     const callWS = vi.fn().mockRejectedValue(new Error("boom"));
     const hass = { states: {}, callWS } as unknown as Hass;
-    expect(await fetchLastSession(hass, "switch.p", start, end)).toBeNull();
+    await expect(
+      fetchLastSession(hass, "switch.p", start, end),
+    ).rejects.toThrow("boom");
   });
 });

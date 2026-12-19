@@ -69,6 +69,11 @@ const TEMP_STEP_F = 3;
 // Cap on heat-up graph points. The buffer is never pruned by time during a
 // pass (a long pass keeps its start); over the cap it is thinned instead.
 const MAX_HEATUP_POINTS = 600;
+// The recorder's shutoff row and the anchor's startedAt may differ by the
+// update lag between the real switch-off and the card seeing it.
+const START_LOOKUP_MATCH_MS = 5 * 60000;
+// Retry gap after a failed start lookup (never once per update).
+const START_LOOKUP_RETRY_MS = 10 * 60000;
 
 /**
  * True once the device's reported target has caught up with the stepper's
@@ -231,6 +236,13 @@ export class SaunaCard extends LitElement {
   // off-episode from the recorder (so we attempt it once, not every update).
   // Reset when the sauna is powered on again.
   private _cooldownReconstructAttempted = false;
+  // The anchor's start lookup: at most one per anchor. An empty answer is
+  // final; a failed one is retried sparsely, never on every update.
+  private _startLookup?: {
+    anchor: number;
+    at: number;
+    state: "pending" | "done" | "failed";
+  };
 
   // Hold-phase running latch: bridges the quiet PID gaps of an app-started
   // session (every raw on/off signal drops out between pulses) so the card
@@ -742,6 +754,7 @@ export class SaunaCard extends LitElement {
     this._cooldown.reset();
     this._cooldownAnchor = undefined;
     this._cooldownReconstructAttempted = false;
+    this._startLookup = undefined;
     this._prevGraphPhase = undefined;
     this._prevStatus = undefined;
     this._prevDeviceId = undefined;
@@ -911,6 +924,7 @@ export class SaunaCard extends LitElement {
         isCooldownExpired(this._cooldownAnchor, s.currentTemp, now)
       ) {
         this._cooldownAnchor = undefined;
+        this._startLookup = undefined;
       }
     }
 
@@ -941,6 +955,7 @@ export class SaunaCard extends LitElement {
       } else {
         this._cooldown.reset();
       }
+      this._fillCooldownStart(s, now);
     }
 
     const phase = s
@@ -1068,24 +1083,65 @@ export class SaunaCard extends LitElement {
   }
 
   /**
+   * Fill the anchor's heat-up start from the recorder's last completed switch
+   * session, which still knows both on and off time long after the shutoff
+   * (the session-start tracker forgets the start once the off gap ends, and
+   * its history answer for a finished pass can never be used). At most one
+   * lookup per anchor: an empty answer is final, a failed one is retried
+   * sparsely. The answer is used only when its off time belongs to the anchor.
+   */
+  private _fillCooldownStart(s: SaunaState, now: number): void {
+    const anchor = this._cooldownAnchor;
+    if (!anchor || anchor.heatupStart !== undefined) return;
+    if (this._config.cooldown_include_heatup === false) return;
+    if (this._graphPhaseFor(s) !== "cooldown") return;
+    const switchId = s.entities.power;
+    if (!switchId || !this.hass?.callWS) return;
+    const prev = this._startLookup;
+    if (prev?.anchor === anchor.startedAt) {
+      if (prev.state !== "failed") return;
+      if (now - prev.at < START_LOOKUP_RETRY_MS) return;
+    }
+    this._startLookup = { anchor: anchor.startedAt, at: now, state: "pending" };
+    fetchLastSession(
+      this.hass,
+      switchId,
+      new Date(now - COOLDOWN_MAX_MS),
+      new Date(now),
+    )
+      .then((session) => {
+        if (this._startLookup?.anchor !== anchor.startedAt) return;
+        if (this._cooldownAnchor?.startedAt !== anchor.startedAt) return;
+        this._startLookup.state = "done";
+        if (
+          !session ||
+          Math.abs(session.offTime - anchor.startedAt) > START_LOOKUP_MATCH_MS
+        ) {
+          // Nothing recorded, or a session that is not this anchor: final.
+          return;
+        }
+        this._cooldownAnchor = {
+          ...this._cooldownAnchor,
+          heatupStart: session.onTime,
+        };
+        // The curve wants the earlier window now: reopen it right away.
+        this._trackGraph(this._runningLatch.apply(this._rawState()));
+      })
+      .catch(() => {
+        if (this._startLookup?.anchor === anchor.startedAt) {
+          this._startLookup.state = "failed";
+        }
+      });
+  }
+
+  /**
    * Whether anything on the card shows the ready time right now: the heat-up
    * graph, the line under the progress bar, the header status badge, or an
    * `eta` / `remaining` (without a real countdown) tile or slot. Only then is
    * the session start looked up.
    */
   private _needsSessionStart(s: SaunaState): boolean {
-    if (s.status !== "heating") {
-      // The cooldown graph with the heat-up included needs the pass start too:
-      // it may have been lost or never requested, and without it the curve
-      // starts at the shutoff.
-      return (
-        this._cooldownAnchor !== undefined &&
-        this._cooldownAnchor.heatupStart === undefined &&
-        this._sessionStart.start === undefined &&
-        this._config.cooldown_include_heatup !== false &&
-        this._graphPhaseFor(s) === "cooldown"
-      );
-    }
+    if (s.status !== "heating") return false;
     const layout = this._effectiveLayout(s);
     if (this._showMain) {
       // Dashboard: the graph and the "ready at" line under the bar.

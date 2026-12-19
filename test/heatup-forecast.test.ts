@@ -1941,32 +1941,24 @@ describe("cooldown window: late start and include choice", () => {
     }
   });
 
-  it("requests the start for a shown cooldown graph with the heat-up included", async () => {
+  it("looks the pass start up for a shown cooldown graph with the heat-up included", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(T0));
     try {
       const calls: WsCall[] = [];
-      let startReply: ((rows: Record<string, Row[]>) => void) | undefined;
       const ws = (
         entity: string,
         startMs: number,
-      ): Promise<Record<string, Row[]>> => {
-        if (entity === "binary_sensor.heat") {
-          return new Promise((r) => {
-            startReply = r;
-          });
-        }
-        return echoTemp(entity, startMs);
-      };
-      // Nothing on the card needs the start while heating: no heat-up graph,
-      // no status badge and no ready-time item.
-      const card = mountCard({
-        ...PASS_CONFIG,
-        layout: "thermostat-hero",
-        show_heatup_graph: false,
-        show_status: false,
-        hero_items: [],
-      });
+      ): Promise<Record<string, Row[]>> =>
+        entity === "switch.power"
+          ? Promise.resolve({
+              "switch.power": [
+                { s: "on", lu: Math.round(T0 / 1000) },
+                { s: "off", lu: Math.round((T0 + 30 * MIN) / 1000) },
+              ],
+            })
+          : echoTemp(entity, startMs);
+      const card = mountCard(PASS_CONFIG);
       card.hass = passHass(40, { power: "off", cur: 25 }, ws, calls);
       await card.updateComplete;
       (
@@ -1978,16 +1970,8 @@ describe("cooldown window: late start and include choice", () => {
       card.hass = passHass(70, { power: "off", cur: 70 }, ws, calls);
       await card.updateComplete;
       // The cooldown graph is shown with include-heatup, the start is missing:
-      // it must be requested now.
-      expect(
-        calls.filter((c) => c.entity === "binary_sensor.heat"),
-      ).toHaveLength(1);
-      startReply!({
-        "binary_sensor.heat": [
-          { s: "off", lu: (T0 - 60 * MIN) / 1000 },
-          { s: "on", lu: T0 / 1000 },
-        ],
-      });
+      // the recorder's last session must be asked for it, exactly once.
+      expect(calls.filter((c) => c.entity === "switch.power")).toHaveLength(1);
       await flush();
       await card.updateComplete;
       expect(anchorOf(card)?.heatupStart).toBe(T0);
@@ -2573,4 +2557,191 @@ describe("B matrix through card and badge", () => {
               vi.useRealTimers();
             }
           });
+});
+
+describe("one start lookup per anchor", () => {
+  it("ends a finished pass once, not on every update", async () => {
+    const fetches: number[] = [];
+    const hass = {
+      callWS: vi.fn((msg: { start_time: string }) => {
+        fetches.push(Date.parse(msg.start_time));
+        return Promise.resolve({});
+      }),
+    } as unknown as Hass;
+    let t = T0;
+    const tracker = new SessionStartTracker(() => {});
+    tracker.track("d1", "switch.power", true, t);
+    tracker.track("d1", "switch.power", false, t);
+    t += 60 * MIN;
+    for (let i = 0; i < 20; i++) {
+      tracker.track("d1", "switch.power", false, t);
+      tracker.maybeFetch(hass, t);
+    }
+    // One ended pass, one lookup, still on the full 24 h lookback.
+    expect(fetches).toHaveLength(1);
+    expect(fetches[0]).toBe(t - 24 * 3600_000);
+  });
+
+  interface Row {
+    s: string;
+    lu: number;
+  }
+  interface WsCall {
+    entity: string;
+    startMs: number;
+  }
+
+  function passHass(
+    minute: number,
+    power: "on" | "off",
+    cur: number,
+    calls: WsCall[],
+    ws: (entity: string, startMs: number) => Promise<Record<string, Row[]>>,
+  ): Hass {
+    const h = hassAt(minute, { power });
+    delete h.states["sensor.tgt"];
+    h.states["sensor.cur"] = {
+      entity_id: "sensor.cur",
+      state: String(cur),
+      attributes: { unit_of_measurement: "°C" },
+    };
+    (h as { callWS?: unknown }).callWS = vi.fn(
+      (msg: { entity_ids?: string[]; start_time: string }) => {
+        const entity = msg.entity_ids?.[0] ?? "";
+        const startMs = Date.parse(msg.start_time);
+        calls.push({ entity, startMs });
+        return ws(entity, startMs);
+      },
+    );
+    return h;
+  }
+
+  const CONFIG = {
+    type: "custom:sauna-card",
+    integration: "manual",
+    entity_map: {
+      power: "switch.power",
+      heating: "binary_sensor.heat",
+      currentTemperature: "sensor.cur",
+    },
+  };
+
+  for (const later of [10, 120])
+    for (const answer of ["reply", "empty", "error"] as const)
+      for (const known of [true, false])
+        it(`${later} min after the shutoff × ${answer} × start ${known ? "known" : "unknown"} × 200 updates`, async () => {
+          vi.useFakeTimers();
+          vi.setSystemTime(new Date(T0));
+          try {
+            const calls: WsCall[] = [];
+            const ws = (
+              entity: string,
+              startMs: number,
+            ): Promise<Record<string, Row[]>> => {
+              if (entity === "switch.power") {
+                if (answer === "error")
+                  return Promise.reject(new Error("boom"));
+                if (answer === "empty") return Promise.resolve({});
+                return Promise.resolve({
+                  "switch.power": [
+                    { s: "on", lu: Math.round(T0 / 1000) },
+                    { s: "off", lu: Math.round((T0 + 30 * MIN) / 1000) },
+                  ],
+                });
+              }
+              return entity.startsWith("binary_sensor")
+                ? Promise.resolve({})
+                : Promise.resolve({
+                    [entity]: [{ s: "40", lu: startMs / 1000 }],
+                  });
+            };
+            const card = mountCard(CONFIG);
+            card.hass = passHass(40, "off", 25, calls, ws);
+            await card.updateComplete;
+            if (!known) {
+              (
+                card as unknown as { _sessionStart: { reset(): void } }
+              )._sessionStart.reset();
+            }
+            card.hass = passHass(40, "on", 40, calls, ws);
+            await card.updateComplete;
+            vi.advanceTimersByTime(30 * MIN);
+            const before = calls.length;
+            card.hass = passHass(70, "off", 70, calls, ws);
+            await card.updateComplete;
+            await flush();
+            await card.updateComplete;
+
+            // 200 updates, all at the same moment.
+            vi.setSystemTime(new Date(T0 + (30 + later) * MIN));
+            for (let i = 0; i < 200; i++) {
+              card.hass = passHass(70, "off", 70, calls, ws);
+              await card.updateComplete;
+            }
+            await flush();
+            const during = calls.slice(before);
+            // One lookup at the shutoff; a failed one is retried once after
+            // the clock jump, never per update.
+            expect(
+              during.filter((c) => c.entity === "switch.power"),
+            ).toHaveLength(known ? 0 : answer === "error" ? 2 : 1);
+            expect(
+              during.filter((c) => c.entity === "binary_sensor.heat"),
+            ).toHaveLength(0);
+            const points = (
+              card as unknown as {
+                _cooldown: { points: ReadonlyArray<{ t: number }> };
+              }
+            )._cooldown.points;
+            expect(points[0].t).toBe(
+              known || answer === "reply" ? T0 : T0 + 30 * MIN,
+            );
+            document.body.removeChild(card);
+          } finally {
+            vi.useRealTimers();
+          }
+        });
+
+  it("retries a failed lookup sparsely, not on every update", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const calls: WsCall[] = [];
+      const ws = (entity: string): Promise<Record<string, Row[]>> =>
+        entity === "switch.power"
+          ? Promise.reject(new Error("boom"))
+          : Promise.resolve({});
+      const card = mountCard(CONFIG);
+      card.hass = passHass(40, "off", 25, calls, ws);
+      await card.updateComplete;
+      (
+        card as unknown as { _sessionStart: { reset(): void } }
+      )._sessionStart.reset();
+      card.hass = passHass(40, "on", 40, calls, ws);
+      await card.updateComplete;
+      vi.advanceTimersByTime(30 * MIN);
+      card.hass = passHass(70, "off", 70, calls, ws);
+      await card.updateComplete;
+      await flush();
+      const count = (): number =>
+        calls.filter((c) => c.entity === "switch.power").length;
+      expect(count()).toBe(1);
+      // Inside the retry gap nothing happens; after it, one more.
+      vi.advanceTimersByTime(5 * MIN);
+      for (let i = 0; i < 20; i++) {
+        card.hass = passHass(70, "off", 70, calls, ws);
+        await card.updateComplete;
+      }
+      await flush();
+      expect(count()).toBe(1);
+      vi.advanceTimersByTime(10 * MIN);
+      card.hass = passHass(70, "off", 70, calls, ws);
+      await card.updateComplete;
+      await flush();
+      expect(count()).toBe(2);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -62,6 +62,9 @@ export class SessionStartTracker {
   // The element has seen the current session running. A later on edge is then
   // a resume (a thermostat pause), not a new start.
   private _sessionSeen = false;
+  // The pass has already been ended by the off gap: it ends once, not on every
+  // update of a long off (which would clear the lookup state each time).
+  private _passEnded = false;
   // Bumped whenever the session ends or the element is re-pointed: a reply
   // from an older generation is dropped even though the key still matches.
   private _generation = 0;
@@ -83,6 +86,7 @@ export class SessionStartTracker {
 
   /** Forget the start and the lookup (the element was re-pointed or removed). */
   reset(): void {
+    this._passEnded = false;
     this._key = undefined;
     this._entityId = undefined;
     this._offSince = undefined;
@@ -119,11 +123,13 @@ export class SessionStartTracker {
       // An off longer than the session gap ends the previous session.
       if (
         this._offSince !== undefined &&
+        !this._passEnded &&
         now - this._offSince > SESSION_GAP_MS
       ) {
         this._sessionSeen = false;
         this._newGeneration();
       }
+      this._passEnded = false;
       this._offSince = undefined;
       // A start is only observed when the element watched this session begin:
       // it was off first. A first sighting may be mid-session, and a resume
@@ -133,7 +139,8 @@ export class SessionStartTracker {
     } else {
       this._offSince ??= now;
       this._offSinceSeen = true;
-      if (now - this._offSince > SESSION_GAP_MS) {
+      if (now - this._offSince > SESSION_GAP_MS && !this._passEnded) {
+        this._passEnded = true;
         this._sessionSeen = false;
         this._newGeneration();
       }

@@ -137,21 +137,16 @@ export async function fetchLastSession(
   end: Date,
 ): Promise<SwitchSession | null> {
   if (!hass.callWS) return null;
-  let res: Record<string, HistoryRow[]>;
-  try {
-    res = await hass.callWS<Record<string, HistoryRow[]>>({
-      type: "history/history_during_period",
-      start_time: start.toISOString(),
-      end_time: end.toISOString(),
-      entity_ids: [entityId],
-      include_start_time_state: true,
-      significant_changes_only: false,
-      minimal_response: true,
-      no_attributes: true,
-    });
-  } catch {
-    return null;
-  }
+  const res = await hass.callWS<Record<string, HistoryRow[]>>({
+    type: "history/history_during_period",
+    start_time: start.toISOString(),
+    end_time: end.toISOString(),
+    entity_ids: [entityId],
+    include_start_time_state: true,
+    significant_changes_only: false,
+    minimal_response: true,
+    no_attributes: true,
+  });
 
   const rows = res?.[entityId] ?? [];
   const startMs = start.getTime();
