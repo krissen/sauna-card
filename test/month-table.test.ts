@@ -1,8 +1,12 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { BADGE_ITEMS } from "../src/status";
+import { t } from "../src/i18n";
+import { formatCost } from "../src/utils/costs";
 import {
   MONTH_COLUMNS,
   MonthTableController,
   buildMonthRows,
+  formatMonthValue,
   monthSources,
   monthWindowStart,
   type MonthSources,
@@ -399,17 +403,34 @@ describe("the month table in the card", () => {
     const table = card.shadowRoot!.querySelector("table.month-table")!;
     expect(table).toBeTruthy();
     expect(table.querySelector("caption")!.textContent).toContain(
-      "Cost by month",
+      "Month by month",
     );
     expect(
       [...table.querySelectorAll("thead th")].map((th) =>
         th.textContent!.trim(),
       ),
-    ).toEqual(["Month", "Visits", "Cost", "Cost per visit"]);
+    ).toEqual(["Month", "Sessions", "Cost", "Cost per session"]);
     const rows = table.querySelectorAll("tbody tr");
     expect(rows.length).toBe(2);
     expect(rows[0].querySelector("th .partial")).toBeTruthy();
     expect(rows[1].querySelector("th .partial")).toBeNull();
+    // Explicit roles survive the narrow layout's display: block.
+    expect(table.getAttribute("role")).toBe("table");
+    expect(table.querySelector("thead")!.getAttribute("role")).toBe("rowgroup");
+    expect(table.querySelector("thead th")!.getAttribute("role")).toBe(
+      "columnheader",
+    );
+    expect(rows[0].getAttribute("role")).toBe("row");
+    expect(rows[0].querySelector("th")!.getAttribute("role")).toBe("rowheader");
+    expect(rows[0].querySelector("td")!.getAttribute("role")).toBe("cell");
+    // An empty cell carries no label, so the narrow layout never prints
+    // "Cost: " without a value.
+    expect(rows[0].querySelectorAll("td")[1].getAttribute("data-label")).toBe(
+      "Cost",
+    );
+    const emptyCost = rows[1].querySelectorAll("td")[1];
+    expect(emptyCost.hasAttribute("data-label")).toBe(false);
+    expect(emptyCost.textContent!.trim()).toBe("");
     document.body.removeChild(card);
   });
 
@@ -436,5 +457,88 @@ describe("the month table in the card", () => {
       "cost_per_session",
       "sauna_time",
     ]);
+  });
+});
+
+describe("month cells match the tiles", () => {
+  const tr = (key: string, vars?: Record<string, string | number>): string =>
+    t(key, "en", vars);
+  const cost = { lang: "en", currency: "SEK", decimals: 0 };
+  const base = {
+    integration: "",
+    deviceId: "",
+    serviceDeviceId: "",
+    available: true,
+    status: "off",
+    entities: {},
+  } as unknown as SaunaState;
+  const VALUES = [0, 12.34, 1.999, 123456.789];
+  const withUnit = (v: { text: string; unit?: string }): string =>
+    `${v.text}${v.unit ? ` ${v.unit}` : ""}`;
+
+  it.each(VALUES)("sessions %s matches sessions_month", (v) => {
+    const tile = BADGE_ITEMS.sessions_month.value(
+      { ...base, sessionStats: { month: v } },
+      tr,
+    )!;
+    expect(formatMonthValue("sessions", v, { lang: "en", tr, cost })).toBe(
+      withUnit(tile),
+    );
+  });
+
+  it.each(VALUES)("energy %s matches energy_month", (v) => {
+    const tile = BADGE_ITEMS.energy_month.value(
+      { ...base, energyStats: { month: v } },
+      tr,
+    )!;
+    expect(formatMonthValue("energy", v, { lang: "en", tr, cost })).toBe(
+      withUnit(tile),
+    );
+  });
+
+  it.each(VALUES)("sauna time %s matches time_month", (v) => {
+    const tile = BADGE_ITEMS.time_month.value(
+      { ...base, timeStats: { month: v } },
+      tr,
+    )!;
+    expect(formatMonthValue("sauna_time", v, { lang: "en", tr, cost })).toBe(
+      withUnit(tile),
+    );
+  });
+
+  it.each(VALUES)("cost %s matches cost_month", (v) => {
+    const shown = formatCost(v, cost);
+    const tile = BADGE_ITEMS.cost_month.value(
+      { ...base, costs: { month: shown } },
+      tr,
+    )!;
+    expect(formatMonthValue("cost", v, { lang: "en", tr, cost })).toBe(
+      withUnit(tile),
+    );
+    expect(
+      formatMonthValue("cost_per_session", v, { lang: "en", tr, cost }),
+    ).toBe(shown.text);
+  });
+
+  it("never renders 60 minutes inside an hour", () => {
+    expect(
+      formatMonthValue("sauna_time", 1.999, { lang: "en", tr, cost }),
+    ).toBe("2 h");
+  });
+
+  it("leaves out a negative own month cost sensor, like the tile", () => {
+    const rows = buildMonthRows(
+      {},
+      {
+        sessions: {},
+        energy: {},
+        cost: { statisticId: "s.cost", current: -5 },
+        sauna_time: {},
+      },
+      12,
+      now,
+      TZ,
+    );
+    expect(rows.some((r) => r.values.cost !== undefined)).toBe(false);
   });
 });

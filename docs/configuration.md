@@ -217,7 +217,7 @@ The card never computes a cost from energy and price: every amount comes from a 
 
 A ready-made example that builds the sensors in Home Assistant is in [Sauna costs](sauna-costs.md).
 
-The **month table** (`month_table: true`) compares months: one row per month with visits, consumption, cost, cost per visit and sauna time, newest first, the current month marked as partial. It reads the same sources as the tiles for each figure, in one recorder call, and leaves out a column with no data. It is off by default, and `month_table_months` and `month_table_columns` choose the window and the columns.
+The **month table** (`month_table: true`) compares months: one row per month with sessions, consumption, cost, cost per session and sauna time, newest first, the current month marked as partial. It reads the same sources as the tiles for each figure, in one recorder call, and leaves out a column with no data. The current month can trail the tile by up to an hour, because the month series is built from hourly statistics. It is off by default, and `month_table_months` and `month_table_columns` choose the window and the columns.
 
 ## Controls
 

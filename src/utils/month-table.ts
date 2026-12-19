@@ -14,8 +14,18 @@ import type {
   SaunaState,
 } from "../types";
 import { StatisticTracker, periodStart, type FetchOutcome } from "./statistics";
-import { numericEntityState, type CostFormatOptions } from "./costs";
+import {
+  formatCost,
+  numericEntityState,
+  type CostFormatOptions,
+} from "./costs";
 import { entityUnit, toKWh, toHours } from "./units";
+import {
+  formatDuration,
+  formatEnergy,
+  formatSessions,
+  type TFn,
+} from "../status";
 import { zonedParts, zonedTimeToUtc } from "./time-zone";
 
 /** A column of the month table, in the natural order. */
@@ -183,8 +193,13 @@ export function buildMonthRows(
         rowFor(start).values[col] = v;
       }
     }
-    // The current month's own sensor wins, so its cell matches the tile.
-    if (src.current !== undefined && currentStart !== undefined) {
+    // The current month's own sensor wins, so its cell matches the tile. A
+    // negative cost is left out here too, like the cost tile.
+    if (
+      src.current !== undefined &&
+      currentStart !== undefined &&
+      !(col === "cost" && src.current < 0)
+    ) {
       rowFor(currentStart).values[col] = src.current;
     }
   }
@@ -350,4 +365,27 @@ export function monthCostOptions(
     sensorUnit: entityUnit(hass, config.cost_entities?.total),
     hassCurrency: hass?.config?.currency,
   };
+}
+
+export interface MonthFormatOptions {
+  lang: string;
+  tr: TFn;
+  cost: CostFormatOptions;
+}
+
+/**
+ * One cell as its tile would show it: the same helpers for visits, energy and
+ * sauna time, and the cost formatting for cost. undefined when there is no
+ * value (the cell stays empty, never 0).
+ */
+export function formatMonthValue(
+  col: MonthColumnKey,
+  v: number | undefined,
+  o: MonthFormatOptions,
+): string | undefined {
+  if (v === undefined) return undefined;
+  if (col === "sessions") return formatSessions(v);
+  if (col === "energy") return `${formatEnergy(v)} kWh`;
+  if (col === "sauna_time") return formatDuration(v, o.tr);
+  return formatCost(v, o.cost).text;
 }

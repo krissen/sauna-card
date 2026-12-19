@@ -42,15 +42,11 @@ import { FetchGate } from "./utils/fetch-gate";
 import { withPassLengths } from "./utils/duration";
 import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
 import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
-import {
-  CostsController,
-  costKeyOfItem,
-  formatCost,
-  withCosts,
-} from "./utils/costs";
+import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
 import {
   MONTH_COLUMNS,
   MonthTableController,
+  formatMonthValue,
   monthCostOptions,
   monthSources,
   type MonthColumnKey,
@@ -2273,24 +2269,31 @@ export class SaunaCard extends LitElement {
     );
     if (!columns.length) return nothing;
     const timeZone = this.hass?.config?.time_zone;
+    // Explicit roles: the narrow layout sets display: block, which drops the
+    // implicit table roles in the browser, so every part names its role.
     return html`<div class="month-wrap">
-      <table class="month-table">
+      <table class="month-table" role="table">
         <caption>
           ${this._t("month_table.caption")}
         </caption>
-        <thead>
-          <tr>
-            <th scope="col">${this._t("month_table.month")}</th>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader">
+              ${this._t("month_table.month")}
+            </th>
             ${columns.map(
-              (c) => html`<th scope="col">${this._t(`month_table.${c}`)}</th>`,
+              (c) =>
+                html`<th scope="col" role="columnheader">
+                  ${this._t(`month_table.${c}`)}
+                </th>`,
             )}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           ${rows.map(
             (r) =>
-              html`<tr>
-                <th scope="row">
+              html`<tr role="row">
+                <th scope="row" role="rowheader">
                   ${this._monthLabel(r.start, timeZone, lang)}
                   ${r.partial
                     ? html`<span class="partial"
@@ -2298,12 +2301,17 @@ export class SaunaCard extends LitElement {
                       >`
                     : nothing}
                 </th>
-                ${columns.map(
-                  (c) =>
-                    html`<td data-label=${this._t(`month_table.${c}`)}>
-                      ${this._monthCell(c, r.values[c])}
-                    </td>`,
-                )}
+                ${columns.map((c) => {
+                  const text = this._monthCell(c, r.values[c]);
+                  return html`<td
+                    role="cell"
+                    data-label=${text === undefined
+                      ? nothing
+                      : this._t(`month_table.${c}`)}
+                  >
+                    ${text ?? nothing}
+                  </td>`;
+                })}
               </tr>`,
           )}
         </tbody>
@@ -2325,29 +2333,17 @@ export class SaunaCard extends LitElement {
     }).format(new Date(start));
   }
 
-  /** One cell in its column's own format, or nothing when there is no value. */
+  /** One cell as its tile would show it, or undefined when there is no
+   * value. */
   private _monthCell(
     col: MonthColumnKey,
     v: number | undefined,
-  ): TemplateResult | string | typeof nothing {
-    if (v === undefined) return nothing;
-    const lang = this._lang;
-    if (col === "sessions") {
-      return new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }).format(
-        v,
-      );
-    }
-    if (col === "energy") {
-      return `${new Intl.NumberFormat(lang, {
-        maximumFractionDigits: 1,
-      }).format(v)} kWh`;
-    }
-    if (col === "sauna_time") {
-      const h = Math.floor(v);
-      const m = Math.round((v - h) * 60);
-      return h ? `${h} h ${m} min` : `${m} min`;
-    }
-    return formatCost(v, monthCostOptions(this.hass, this._config, lang)).text;
+  ): string | undefined {
+    return formatMonthValue(col, v, {
+      lang: this._lang,
+      tr: this._t,
+      cost: monthCostOptions(this.hass, this._config, this._lang),
+    });
   }
 
   /** A tile grid for a configured, ordered list of entries (per layout). */
