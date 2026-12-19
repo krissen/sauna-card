@@ -381,8 +381,13 @@ describe("AverageController", () => {
   it("revalidates a known start once per interval and keeps it on an empty answer", async () => {
     let answer: "value" | "empty" = "value";
     const calls: HassWsMessage[] = [];
+    let asks = 0;
     const callWS = vi.fn((msg: HassWsMessage) => {
       calls.push(msg);
+      // A runaway retry loop must fail the test, not exhaust memory.
+      if (msg.type === "recorder/statistics_during_period" && ++asks > 50) {
+        return new Promise(() => {});
+      }
       if (msg.type === "recorder/statistics_during_period") {
         return Promise.resolve(
           answer === "value"
