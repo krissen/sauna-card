@@ -159,6 +159,7 @@
   "editor.show_cooldown_graph": "Avsvalningskurva",
   "editor.cooldown_target_temp": "Avsvalningsmål",
   "editor.cooldown_include_heatup": "Inkludera uppvärmning i avsvalning",
+  "editor.include_heat_up": "Räkna med uppvärmningen i passets längd",
   "editor.tap_more_info": "Tryck på värden för mer info",
   "editor.show_start_cost": "Visa kostnad på startknappen",
   "editor.cost_entities": "Kostsensorer",

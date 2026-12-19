@@ -36,6 +36,7 @@ const LABEL_KEY: Record<string, string> = {
   single_item: "editor.item",
   items: "editor.items",
   show_label: "editor.show_label",
+  include_heat_up: "editor.include_heat_up",
   label_position: "editor.label_position",
   scale: "editor.scale",
   cost_currency: "editor.cost_currency",
@@ -135,6 +136,7 @@ export class SaunaBadgeEditor extends LitElement {
       },
     ];
 
+    schema.push({ name: "include_heat_up", selector: { boolean: {} } });
     schema.push({ name: "show_label", selector: { boolean: {} } });
     if (this._config.show_label) {
       schema.push({
@@ -456,6 +458,7 @@ export class SaunaBadgeEditor extends LitElement {
       ...this._config,
       integration: this._config.integration || "harvia_sauna",
       show_cost_currency: this._config.show_cost_currency ?? true,
+      include_heat_up: this._config.include_heat_up ?? true,
     };
     // Split the form at the source picker so the manual entity-map section can
     // sit directly under it (ha-form renders its schema as one contiguous block).

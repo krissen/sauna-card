@@ -38,6 +38,7 @@ import {
 } from "./graph-phase";
 import { fetchHistory, fetchLastSession } from "./utils/history";
 import { PassHistory } from "./utils/pass-history";
+import { withPassLengths } from "./utils/duration";
 import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
 import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
 import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
@@ -403,6 +404,7 @@ export class SaunaCard extends LitElement {
       "show_heatup_graph",
       "show_cooldown_graph",
       "cooldown_include_heatup",
+      "include_heat_up",
       "tap_more_info",
       "show_version",
       "debug",
@@ -1664,11 +1666,13 @@ export class SaunaCard extends LitElement {
    * estimate replaces the integration's raw one, so every place that shows
    * time-to-ready agrees. */
   private _displayState(s: SaunaState): SaunaState {
-    if (s.status !== "heating") return s;
+    // The pass lengths carry the heat-up rule once, for every surface.
+    const base = withPassLengths(s, this._config.include_heat_up !== false);
+    if (s.status !== "heating") return base;
     const now = Date.now();
-    const at = this._forecastReadyAt(s, now);
+    const at = this._forecastReadyAt(base, now);
     return {
-      ...s,
+      ...base,
       readyEtaMinutes:
         at === undefined
           ? undefined

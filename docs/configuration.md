@@ -37,6 +37,7 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `show_cooldown_graph` | `boolean` | `true` | Show the falling temperature curve after a session, while cooling down. |
 | `cooldown_target_temp` | `number` | *(auto)* | Temperature, in Home Assistant's unit (°C or °F), the cooldown tracks toward — roughly room temperature. Auto-detected from the session's start temperature, falling back to **25 °C (77 °F)** when that isn't known (e.g. after a page reload). Set it explicitly for an exact baseline. |
 | `cooldown_include_heatup` | `boolean` | `true` | Extend the cooldown curve back over the heatup so one two-tone curve shows the whole session. |
+| `include_heat_up` | `boolean` | `true` | Count the heat-up in the shown session lengths (`last_session_duration`, `record_duration`). When off, `heat_up_time` is subtracted (never below zero) and the value is marked `~`, meaning "heat-up taken off, approximate". Without `heat_up_time` the whole length is shown, unmarked. |
 | `dashboard_tiles` | `array` | *(see below)* | Ordered entries shown as tiles in `status-dashboard`: item keys or custom sensors. |
 | `hero_items` | `array` | `[]` | Ordered entries shown as tiles in `thermostat-hero`. |
 | `compact_slots` | `object` | `{left: status, mid: name, right: current_temp}` | The compact layout's three slots: an item key, a custom sensor, `name`, or `none`. |
