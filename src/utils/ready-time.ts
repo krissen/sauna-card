@@ -3,9 +3,12 @@
 import type { Hass } from "../types";
 import { onClusterSummary, SESSION_GAP_MS } from "../graph-phase";
 import { fetchStateHistory } from "./history";
+import { FetchGate } from "./fetch-gate";
 
 /** How far back the session-start lookup reads. */
 const LOOKBACK_MS = 24 * 3600_000;
+/** How long an unusable start answer is trusted before asking again. */
+const START_RETRY_MS = 5 * 60_000;
 
 /**
  * Estimated ready time (epoch ms). Early in a session the trend ETA is
@@ -64,6 +67,11 @@ export class SessionStartTracker {
   private _key?: string;
   private _entityId?: string;
   private _fetchedKey?: string;
+  /** The key whose start answer was unusable (an error, or an empty answer
+   * while the pass may still be running) and may be asked again. */
+  private _retryKey?: string;
+  /** When the next lookup may start, counted from the last answer. */
+  private _gate = new FetchGate(START_RETRY_MS);
   private _offSince?: number;
   // An off row has been seen for this entity, so an on edge can be a start.
   private _offSinceSeen = false;
@@ -155,13 +163,17 @@ export class SessionStartTracker {
     }
   }
 
-  /** Look the start up from history, once per session. */
+  /** Look the start up from history, once per session. An unusable answer
+   * (an error, or an empty history while the pass may still be running) is
+   * retried at the gate's pace, never on every update. */
   maybeFetch(hass: Hass | undefined, now: number): void {
     const entityId = this._entityId;
     const key = this._key;
     if (!hass?.callWS || !entityId || !key) return;
-    if (this._fetchedKey === key) return;
+    if (this._fetchedKey === key && this._retryKey !== key) return;
+    if (!this._gate.mayAsk(now)) return;
     this._fetchedKey = key;
+    this._gate.asked();
     const generation = this._generation;
     fetchStateHistory(
       hass,
@@ -171,17 +183,27 @@ export class SessionStartTracker {
     )
       .then((rows) => {
         if (this._key !== key || this._generation !== generation) return;
+        this._gate.settled(Date.now());
         // Only a history that still describes the ongoing session may be
         // used: one that ends in a long off says nothing about this pass. The
         // same pass classifies the states for both answers.
         const { start, ended } = onClusterSummary(rows, SESSION_GAP_MS, now);
-        if (!ended && start !== undefined) this._start = start;
+        // A finished pass can never give a usable start; an empty answer may
+        // be the recorder lagging right after the start, so it is asked again.
+        this._retryKey = !ended && start === undefined ? key : undefined;
+        if (!ended && start !== undefined) {
+          // A later answer never replaces an earlier (better) one.
+          if (this._start === undefined || start < this._start) {
+            this._start = start;
+          }
+        }
         this.onChange();
       })
       .catch(() => {
-        if (this._key === key && this._generation === generation) {
-          this.onChange();
-        }
+        if (this._key !== key || this._generation !== generation) return;
+        this._gate.settled(Date.now());
+        this._retryKey = key;
+        this.onChange();
       });
   }
 
@@ -189,5 +211,7 @@ export class SessionStartTracker {
     this._generation++;
     this._start = undefined;
     this._fetchedKey = undefined;
+    this._retryKey = undefined;
+    this._gate.reset();
   }
 }

@@ -350,27 +350,32 @@ export class LastSessionController {
       } else {
         this._historyKey = key;
         this._historyAnswered = true;
-        if (answer.status === "empty") {
-          // The fallback shows now, but the recorder may still be writing:
-          // ask again for a while (never on every update).
-          this._emptySince ??= this._now;
-          this._historyAttempt =
-            this._now - this._emptySince > EMPTY_RETRY_HORIZON_MS
-              ? { key, retryAt: Infinity }
-              : { key, retryAt: this._now + RETRY_MS };
-        }
         // Only a session that can be the integration's last one is used; the
         // displayed length and energy are the integration's, so the times must
         // belong to the same session.
         const duration = this._state?.lastSessionDuration;
         // With the length entity present but no value right now (unavailable,
         // unknown, not loaded), show nothing from history: the key changes
-        // when the value arrives and the lookup runs again.
+        // when the value arrives and the lookup runs again, so this one case
+        // is exempt from the retry.
+        const waitingForLength = durId !== undefined && duration === undefined;
         const match =
-          answer.status === "value" &&
-          !(durId !== undefined && duration === undefined)
+          answer.status === "value" && !waitingForLength
             ? pickSession(mergeSessions(answer.value.sessions), duration)
             : undefined;
+        if (
+          !waitingForLength &&
+          (answer.status === "empty" || match === undefined)
+        ) {
+          // No usable session yet: the recorder may not have written the end
+          // of the pass. The fallback shows now, and the history is asked
+          // again for a while (never on every update).
+          this._emptySince ??= this._now;
+          this._historyAttempt =
+            this._now - this._emptySince > EMPTY_RETRY_HORIZON_MS
+              ? { key, retryAt: Infinity }
+              : { key, retryAt: this._now + RETRY_MS };
+        }
         const energyId = this._state?.entities.energy;
         const wantEnergy = this._state?.lastSessionEnergy;
         if (match && durId === undefined && wantEnergy !== undefined) {
@@ -454,8 +459,14 @@ export class LastSessionController {
         this._candidate = undefined;
       } else {
         cand.tries += 1;
-        if (cand.tries >= MAX_INCREASE_TRIES) this._candidate = undefined;
-        else cand.retryAt = this._now + RETRY_MS;
+        if (cand.tries >= MAX_INCREASE_TRIES) {
+          this._candidate = undefined;
+          // Nothing usable from this history answer: ask it again later.
+          const key = this._currentHistoryKey();
+          if (key !== undefined) {
+            this._historyAttempt = { key, retryAt: this._now + RETRY_MS };
+          }
+        } else cand.retryAt = this._now + RETRY_MS;
       }
       this._resync?.();
       this._onUpdate();

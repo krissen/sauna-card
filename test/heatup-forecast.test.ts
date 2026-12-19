@@ -1189,9 +1189,16 @@ describe("session boundaries in card and badge", () => {
                 expect(startOf(card), "final start").toBe(expected);
                 expect(startOfBadge(badge), "final badge start").toBe(expected);
               }
-              // At most one history call per pass, per element.
-              expect(heatCalls(cardLog, sc)).toBeLessThanOrEqual(sc.passes);
-              expect(heatCalls(badgeLog, sc)).toBeLessThanOrEqual(sc.passes);
+              // One history call per pass when the answer is usable. An
+              // unusable one (empty or error) is retried, but no faster than
+              // every five minutes, never on every update.
+              const span = end - mountAt + (mode === "late" ? 40 : 0);
+              const maxCalls =
+                mode === "empty" || mode === "error"
+                  ? sc.passes + Math.ceil(span / 5) + 1
+                  : sc.passes;
+              expect(heatCalls(cardLog, sc)).toBeLessThanOrEqual(maxCalls);
+              expect(heatCalls(badgeLog, sc)).toBeLessThanOrEqual(maxCalls);
               document.body.removeChild(card);
               document.body.removeChild(badge);
             } finally {
