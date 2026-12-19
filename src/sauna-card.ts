@@ -356,7 +356,11 @@ export class SaunaCard extends LitElement {
         }
       }
     }
-    for (const key of ["show_start_cost", "show_cost_currency"]) {
+    for (const key of [
+      "show_start_cost",
+      "show_cost_currency",
+      "show_tile_icons",
+    ]) {
       if (config[key] !== undefined && typeof config[key] !== "boolean") {
         throw new Error(`sauna-card: "${key}" must be a boolean`);
       }
@@ -1638,11 +1642,15 @@ export class SaunaCard extends LitElement {
     label: string,
     value: string | typeof nothing,
     entityId?: string,
+    icon?: string | TemplateResult,
+    className = "tile",
   ): TemplateResult | typeof nothing {
     if (value === nothing) return nothing;
-    const inner = html`<div class="k">${label}</div>
+    const inner = html`<div class="k">
+        ${icon ? iconTemplate(icon) : nothing}<span>${label}</span>
+      </div>
       <div class="v">${value}</div>`;
-    return this._readout(MI_TAG.div, "tile", entityId, label, inner);
+    return this._readout(MI_TAG.div, className, entityId, label, inner);
   }
 
   /** Render one catalog item as a tile; hides when its datum is absent. */
@@ -1653,11 +1661,11 @@ export class SaunaCard extends LitElement {
     const def = BADGE_ITEMS[key];
     const v = def.value(s, this._t);
     if (!v) return nothing;
-    const label = this._t(def.labelKey);
     return this._tile(
-      label,
+      this._t(def.labelKey),
       `${v.text}${v.unit ? ` ${v.unit}` : ""}`,
       this._miId(s, def.entityKey),
+      this._config.show_tile_icons === true ? def.icon(s) : undefined,
     );
   }
 
@@ -1667,16 +1675,18 @@ export class SaunaCard extends LitElement {
   private _customTile(entry: CustomTile): TemplateResult | typeof nothing {
     const st = visibleEntityState(this.hass, entry.entity);
     if (!st) return nothing;
-    const name = entityDisplayName(this.hass, entry);
-    return this._readout(
-      MI_TAG.div,
-      "tile custom",
+    // With tile icons on, everyone gets one; off, a custom sensor keeps only
+    // an icon it was explicitly given.
+    const icon =
+      this._config.show_tile_icons === true
+        ? entityIcon(this.hass, entry, st)
+        : entry.icon;
+    return this._tile(
+      entityDisplayName(this.hass, entry),
+      formatEntityState(this.hass, st),
       entry.entity,
-      name,
-      html`<div class="k">
-          ${iconTemplate(entityIcon(this.hass, entry, st))}<span>${name}</span>
-        </div>
-        <div class="v">${formatEntityState(this.hass, st)}</div>`,
+      icon,
+      "tile custom",
     );
   }
 
@@ -2312,6 +2322,12 @@ export class SaunaCard extends LitElement {
       padding: 10px;
     }
     .tile .k {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      /* Same key-line height with or without an icon, so a mixed row lines up. */
+      min-height: 16px;
       font-size: 0.7rem;
       color: var(--secondary-text-color);
     }
@@ -2320,21 +2336,17 @@ export class SaunaCard extends LitElement {
       font-weight: 600;
       margin-top: 2px;
     }
-    /* Custom sensor tiles: icon + name on the key line, and long names or
-       values wrap instead of blowing the box open. */
-    .tile.custom .k {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      min-width: 0;
-    }
-    .tile.custom .k span,
-    .tile.custom .v {
+    /* Long names or values wrap instead of blowing the box open. */
+    .tile .k span,
+    .tile .v {
       overflow-wrap: anywhere;
     }
-    .tile.custom .k ha-icon,
-    .tile.custom .k ha-state-icon {
+    /* One size and placement for catalog and custom icons alike. */
+    .tile .k ha-icon,
+    .tile .k ha-state-icon {
       --mdc-icon-size: 16px;
+      width: 16px;
+      height: 16px;
       flex: none;
     }
     /* Read-only displays that open HA's more-info dialog on tap/Enter. State is

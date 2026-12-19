@@ -205,6 +205,9 @@ export interface SaunaCardConfig {
   cost_entities?: CostEntities;
   /** Show the cost of a session on the start button (default true). */
   show_start_cost?: boolean;
+  /** Show an icon on every tile in `dashboard_tiles` and `hero_items`
+   * (default false). Compact and the badge always show icons. */
+  show_tile_icons?: boolean;
   /** Currency code or free text; unset or "auto" follows the source sensor's
    * unit, then Home Assistant's currency. */
   cost_currency?: string;

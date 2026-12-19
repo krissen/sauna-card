@@ -551,6 +551,18 @@ export class SaunaCardEditor extends LitElement {
           <ha-icon icon="mdi:restore"></ha-icon>${t("editor.reset", lang)}
         </button>
       </div>
+      <label class="tile-icons">
+        <input
+          type="checkbox"
+          .checked=${this._config.show_tile_icons === true}
+          @change=${(e: Event) =>
+            this._emit({
+              show_tile_icons:
+                (e.target as HTMLInputElement).checked || undefined,
+            })}
+        />
+        ${t("editor.show_tile_icons", lang)}
+      </label>
       ${renderTileList({
         hass: this.hass,
         lang,
@@ -815,6 +827,13 @@ export class SaunaCardEditor extends LitElement {
         font-size: 0.72rem;
         color: var(--secondary-text-color);
         margin-top: 6px;
+      }
+      .tile-icons {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.85rem;
+        margin-bottom: 8px;
       }
       .foot {
         display: flex;

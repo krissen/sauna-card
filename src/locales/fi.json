@@ -175,6 +175,7 @@
   "editor.tiles_add": "+ Lisää arvo…",
   "editor.tiles_empty": "Ei ruutuja",
   "editor.tiles_hint": "Järjestä vetämällä tai ▲▼-painikkeilla. Tyhjä = ei ruutuja. Jokaisella asettelulla on oma lista.",
+  "editor.show_tile_icons": "Näytä kuvakkeet ruuduissa",
   "editor.advanced": "Lisäasetukset",
   "editor.advanced_hint": "Diagnostiikka. Voit jättää oletusarvoihin.",
   "editor.show_version": "Kirjaa versio konsoliin",

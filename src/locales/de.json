@@ -175,6 +175,7 @@
   "editor.tiles_add": "+ Wert hinzufügen…",
   "editor.tiles_empty": "Keine Kacheln",
   "editor.tiles_hint": "Zum Sortieren ziehen oder ▲▼ verwenden. Leer = keine Kacheln. Jedes Layout behält seine eigene Liste.",
+  "editor.show_tile_icons": "Symbole auf den Kacheln anzeigen",
   "editor.advanced": "Erweitert",
   "editor.advanced_hint": "Diagnose. Die Standardwerte können beibehalten werden.",
   "editor.show_version": "Version in der Konsole protokollieren",

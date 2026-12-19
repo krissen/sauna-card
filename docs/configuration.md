@@ -41,6 +41,7 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `compact_slots` | `object` | `{left: status, mid: name, right: current_temp}` | The compact layout's three slots: an item key, a custom sensor, `name`, or `none`. |
 | `cost_entities` | `object` | *(none)* | Cost sensors: `start`, `total`, `week`, `month`, `year`, `7d`, `30d`, `365d` → entity ID. See [Costs](#costs). |
 | `show_start_cost` | `boolean` | `true` | Show the cost of a session on the start button. |
+| `show_tile_icons` | `boolean` | `false` | Show an icon on every tile in `dashboard_tiles` and `hero_items`. Compact and the badge always show icons. |
 | `cost_currency` | `string` | *(auto)* | Currency code or free text. Auto uses the sensor's unit, then Home Assistant's currency. |
 | `show_cost_currency` | `boolean` | `true` | Show the currency on cost values. |
 | `cost_decimals` | `number` | `0` | Decimals on cost values (0–10). |
@@ -129,7 +130,7 @@ dashboard_tiles:
   - power
 ```
 
-The value is formatted by Home Assistant itself (its unit, number format and localized state words). The name falls back to the entity's friendly name, the icon to the one Home Assistant shows for the entity. Only a missing, `unavailable` or `unknown` entity is hidden: text values and a real 0 are shown. The same entity can appear several times under different names, and entries can be mixed and reordered freely. This works in `dashboard_tiles`, `hero_items`, `compact_slots`, and the badge's `items` and `single_item`.
+The value is formatted by Home Assistant itself (its unit, number format and localized state words). The name falls back to the entity's friendly name, the icon to the one Home Assistant shows for the entity. Only a missing, `unavailable` or `unknown` entity is hidden: text values and a real 0 are shown. The same entity can appear several times under different names, and entries can be mixed and reordered freely. With `show_tile_icons: true` every tile shows its icon, the ordinary items and the custom sensors alike; without it a custom sensor keeps only an icon you give it. This works in `dashboard_tiles`, `hero_items`, `compact_slots`, and the badge's `items` and `single_item`.
 
 ### Value catalog
 

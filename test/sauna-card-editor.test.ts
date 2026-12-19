@@ -657,3 +657,31 @@ describe("sauna-card-editor show_status", () => {
     }
   });
 });
+
+describe("sauna-card-editor tile icons toggle", () => {
+  it("emits show_tile_icons and drops it again when off", async () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card" });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const emitted: SaunaCardConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      emitted.push((e as CustomEvent).detail.config),
+    );
+    const box = editor.shadowRoot!.querySelector(
+      ".tile-icons input",
+    ) as HTMLInputElement;
+    expect(box).toBeTruthy();
+    box.checked = true;
+    box.dispatchEvent(new Event("change"));
+    expect(emitted.at(-1)!.show_tile_icons).toBe(true);
+    box.checked = false;
+    box.dispatchEvent(new Event("change"));
+    expect("show_tile_icons" in emitted.at(-1)!).toBe(false);
+    document.body.removeChild(editor);
+  });
+});

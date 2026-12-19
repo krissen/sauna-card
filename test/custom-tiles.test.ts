@@ -558,3 +558,76 @@ describe("badge tap target", () => {
     ).toBe("Configured");
   });
 });
+
+describe("tile icons", () => {
+  const cases: Array<[string, unknown]> = [
+    ["ordinary", "status"],
+    ["custom with icon", { entity: ENTITY, icon: "mdi:flash" }],
+    ["custom without icon", { entity: ENTITY }],
+  ];
+
+  for (const show of [true, false, undefined]) {
+    for (const [label, entry] of cases) {
+      for (const surface of ["dashboard_tiles", "hero_items"] as const) {
+        it(`${String(show)} / ${label} / ${surface}`, async () => {
+          const card = new SaunaCard();
+          card.setConfig({
+            type: "custom:sauna-card",
+            ...(show === undefined ? {} : { show_tile_icons: show }),
+            ...(surface === "dashboard_tiles"
+              ? { dashboard_tiles: [entry] }
+              : { layout: "thermostat-hero", hero_items: [entry] }),
+          } as unknown as SaunaCardConfig);
+          document.body.appendChild(card);
+          mounted.push(card);
+          card.hass = makeHass("number", false);
+          await card.updateComplete;
+          const tile = card.shadowRoot!.querySelector(".tile")!;
+          const icons = [...tile.querySelectorAll("ha-icon")].map((i) =>
+            i.getAttribute("icon"),
+          );
+          const expected =
+            show === true
+              ? label === "ordinary"
+                ? ["mdi:power"] // status is off
+                : label === "custom with icon"
+                  ? ["mdi:flash"]
+                  : ["mdi:thermometer"] // the entity's own icon attribute
+              : label === "custom with icon"
+                ? ["mdi:flash"]
+                : [];
+          expect(icons).toEqual(expected);
+          // The key line and the value are there in every case, icon or not.
+          expect(tile.querySelector(".k")?.textContent).toBeTruthy();
+          expect(tile.querySelector(".v")?.textContent).toBeTruthy();
+        });
+      }
+    }
+  }
+
+  it("leaves the compact layout with its icons", async () => {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      layout: "compact",
+      show_tile_icons: false,
+      compact_slots: { mid: { entity: ENTITY } },
+    } as unknown as SaunaCardConfig);
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = makeHass("number", false);
+    await card.updateComplete;
+    expect(
+      card.shadowRoot!.querySelector(
+        '.cslot.mid ha-icon[icon="mdi:thermometer"]',
+      ),
+    ).toBeTruthy();
+  });
+
+  it("rejects a non-boolean show_tile_icons", () => {
+    const card = new SaunaCard();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", show_tile_icons: "yes" }),
+    ).toThrow();
+  });
+});
