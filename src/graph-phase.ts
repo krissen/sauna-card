@@ -17,6 +17,10 @@ export interface TempSample {
 export interface CooldownAnchor {
   startedAt: number;
   baselineTemp: number;
+  /** When the heat-up that preceded this cooldown began, when known. Carried
+   * on the anchor so the whole-session curve survives the tracker forgetting
+   * the start after a long off. */
+  heatupStart?: number;
 }
 
 /** Heatup is fast (minutes → ~1h); cap the live buffer well above a cold start. */

@@ -732,6 +732,19 @@ export class SaunaCard extends LitElement {
     window.removeEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
     this._clearStartTimer();
     this._runningLatch.dispose();
+    // A detached card keeps its fields; drop everything tied to the pass so a
+    // re-attachment in a later pass cannot show the old start or curve.
+    this._sessionStart.reset();
+    this._sessionStartTemp = undefined;
+    this._heatupSamples = [];
+    this._cooldownSamples = [];
+    this._historyFetched.clear();
+    this._cooldownAnchor = undefined;
+    this._cooldownReconstructAttempted = false;
+    this._prevGraphPhase = undefined;
+    this._prevStatus = undefined;
+    this._prevDeviceId = undefined;
+    this._prevStartEntity = undefined;
     super.disconnectedCallback();
   }
 
@@ -842,7 +855,12 @@ export class SaunaCard extends LitElement {
       now,
     );
     if (opened) {
-      this._cooldownAnchor = opened;
+      // Carry the heat-up start on the anchor: the tracker forgets it after a
+      // long off, but the whole-session curve still needs it.
+      this._cooldownAnchor = {
+        ...opened,
+        heatupStart: this._sessionStart.start,
+      };
       this._cooldownSamples = [];
       dlog(this._debug, "cooldown anchor opened (live)", {
         anchor: opened,
@@ -1009,6 +1027,9 @@ export class SaunaCard extends LitElement {
                 this._graphPhaseFor(cur2) !== "cooldown" ||
                 this._phaseKey(cur2, "cooldown") !== key
               ) {
+                // The reply is useless now; release the key so the window can
+                // be fetched again when it is shown again.
+                if (key) this._historyFetched.delete(key);
                 return;
               }
               if (remote.length) {
@@ -1032,13 +1053,16 @@ export class SaunaCard extends LitElement {
     s: SaunaState,
     phase: "heatup" | "cooldown",
   ): string | null {
+    // The temperature entity is part of the identity: a re-mapped sensor must
+    // not share the old window's key (and its reply).
+    const tempId = s.entities.currentTemperature ?? "";
     if (phase === "heatup") {
       // Include the session start so a later same-target session is a distinct
       // window and gets its own recorder backfill (the cache never shrinks).
-      return `heatup|${s.deviceId}|${s.targetTemp ?? ""}|${this._sessionStart.start ?? ""}`;
+      return `heatup|${s.deviceId}|${tempId}|${s.targetTemp ?? ""}|${this._sessionStart.start ?? ""}`;
     }
     if (this._cooldownAnchor) {
-      return `cooldown|${s.deviceId}|${this._cooldownAnchor.startedAt}`;
+      return `cooldown|${s.deviceId}|${tempId}|${this._cooldownAnchor.startedAt}`;
     }
     return null;
   }
@@ -1068,7 +1092,10 @@ export class SaunaCard extends LitElement {
     // extends back to the session's power-on so the curve shows the full arc.
     const cooldownStart =
       this._config.cooldown_include_heatup !== false
-        ? (this._sessionStart.start ?? this._cooldownAnchor?.startedAt ?? now)
+        ? (this._cooldownAnchor?.heatupStart ??
+          this._sessionStart.start ??
+          this._cooldownAnchor?.startedAt ??
+          now)
         : (this._cooldownAnchor?.startedAt ?? now);
     const startMs =
       phase === "heatup" ? this._sessionStart.start! : cooldownStart;

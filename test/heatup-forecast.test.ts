@@ -1736,3 +1736,62 @@ describe("forecast fallbacks", () => {
     }
   });
 });
+
+describe("graph identity across detach, hide and re-point", () => {
+  it("starts fresh when the card is re-attached in a later pass", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard();
+      card.hass = hassAt(0, { power: "off" });
+      await card.updateComplete;
+      card.hass = hassAt(0);
+      await card.updateComplete;
+      expect(startOf(card)).toBe(T0);
+
+      document.body.removeChild(card);
+      vi.advanceTimersByTime(90 * MIN);
+      document.body.appendChild(card);
+      card.hass = hassAt(90);
+      await card.updateComplete;
+      // The old pass's start is gone; a first sighting mid-pass sets nothing.
+      expect(startOf(card)).toBeUndefined();
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("carries the heat-up start on the cooldown anchor", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const callWS = vi.fn().mockResolvedValue({});
+      const card = mountCard();
+      card.hass = { ...hassAt(0, { power: "off" }), callWS } as unknown as Hass;
+      await card.updateComplete;
+      card.hass = { ...hassAt(0), callWS } as unknown as Hass;
+      await card.updateComplete;
+      // Switch off and stay off long enough for the tracker to forget.
+      card.hass = {
+        ...hassAt(40, { power: "off" }),
+        callWS,
+      } as unknown as Hass;
+      await card.updateComplete;
+      vi.advanceTimersByTime(40 * MIN);
+      card.hass = {
+        ...hassAt(80, { power: "off" }),
+        callWS,
+      } as unknown as Hass;
+      await card.updateComplete;
+      expect(startOf(card)).toBeUndefined();
+      const anchor = (
+        card as unknown as { _cooldownAnchor?: { heatupStart?: number } }
+      )._cooldownAnchor;
+      expect(anchor?.heatupStart).toBe(T0);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
