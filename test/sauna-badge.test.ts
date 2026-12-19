@@ -281,3 +281,43 @@ describe("sauna-badge hold-phase latch", () => {
     }
   });
 });
+
+describe("sauna-badge costs", () => {
+  it("keeps its cost after a session stop event (no hass update)", async () => {
+    const b = new SaunaBadge();
+    b.setConfig({
+      type: "custom:sauna-badge",
+      content: "single",
+      single_item: "cost_total",
+      cost_entities: { total: "sensor.total" },
+    });
+    document.body.appendChild(b);
+    const hass = makeHass({
+      "climate.bastu_termostat": "off",
+      "switch.bastu_strom": "off",
+      "binary_sensor.bastu_uppvarmning_aktiv": "on",
+      "sensor.bastu_temperatur": "90",
+      "sensor.bastu_maltemperatur": "90",
+    });
+    hass.states["sensor.total"] = {
+      entity_id: "sensor.total",
+      state: "100",
+      attributes: { unit_of_measurement: "SEK" },
+    };
+    b.hass = hass;
+    await b.updateComplete;
+    expect(b.shadowRoot!.querySelector(".b")!.textContent).toContain("100");
+
+    const key = sessionKey(
+      (b as unknown as { _rawState(): SaunaState })._rawState(),
+    );
+    window.dispatchEvent(
+      new CustomEvent(SESSION_STOPPED_EVENT, { detail: { key } }),
+    );
+    await b.updateComplete;
+    // No cost figure depends on the latch in the badge, but the release path
+    // must re-sync the readouts and keep the display intact.
+    expect(b.shadowRoot!.querySelector(".b")!.textContent).toContain("100");
+    document.body.removeChild(b);
+  });
+});

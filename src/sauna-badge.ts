@@ -269,6 +269,9 @@ export class SaunaBadge extends LitElement {
     const cur = this._rawState();
     if (!cur || sessionKey(cur) !== key) return;
     this._runningLatch.notifyStopped();
+    // No hass update follows this event: refresh the cost readouts from the
+    // released state here, like the card does.
+    this._syncCosts();
     this.requestUpdate();
   };
 
@@ -294,6 +297,11 @@ export class SaunaBadge extends LitElement {
   protected override willUpdate(changed: PropertyValues): void {
     if ((!changed.has("hass") && !changed.has("_config")) || !this.hass) return;
     this._runningLatch.advance(this._rawState());
+    this._syncCosts();
+  }
+
+  /** Refresh the cost readouts from the current config. */
+  private _syncCosts(): void {
     this._costs.sync(
       this.hass,
       {

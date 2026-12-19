@@ -876,7 +876,13 @@ export class SaunaCard extends LitElement {
   // still-running last sample instead of releasing.
   private _reflectLatchRelease(): void {
     if (!this.hass) return;
-    this._trackGraph(this._runningLatch.apply(this._rawState()));
+    // One released state for everything that reads it: the graph and the cost
+    // readouts (their start figure only exists while the sauna is off). Do not
+    // advance() here: that could re-arm from a still-running last sample
+    // instead of releasing.
+    const s = this._runningLatch.apply(this._rawState());
+    this._trackGraph(s);
+    this._syncCosts(s);
     this.requestUpdate();
   }
 
