@@ -1,0 +1,139 @@
+import { describe, it, expect, vi } from "vitest";
+import { PassHistory } from "../src/utils/pass-history";
+import type { TempSample } from "../src/graph-phase";
+
+const T = 1_700_000_000_000;
+const MIN = 60000;
+const A = "d1|temp1|heat|gen1";
+const IDENTITIES = {
+  same: A,
+  "short pause": A,
+  "later pass": "d1|temp1|heat|gen2",
+  "entity change, same start": "d1|temp1|power|gen1",
+  "entity change, other entity": "d1|temp2|heat|gen1",
+} as const;
+type Event = keyof typeof IDENTITIES;
+
+const deferred = <T>(): { promise: Promise<T>; resolve: (v: T) => void } => {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+};
+
+const reply = (t: number): TempSample[] => [{ t, temp: 40 }];
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+};
+
+describe("PassHistory matrix", () => {
+  const EVENTS: Event[] = [
+    "same",
+    "short pause",
+    "later pass",
+    "entity change, same start",
+    "entity change, other entity",
+  ];
+  for (const event of EVENTS) {
+    for (const timing of ["before", "after"] as const) {
+      it(`${event} × reply ${timing} the event`, async () => {
+        const h = new PassHistory();
+        h.open(A, T);
+        const d = deferred<TempSample[]>();
+        void h.backfill(() => d.promise, T + 10 * MIN);
+        if (timing === "before") {
+          d.resolve(reply(T));
+          await flush();
+          h.open(IDENTITIES[event], T);
+        } else {
+          h.open(IDENTITIES[event], T);
+          d.resolve(reply(T));
+          await flush();
+        }
+        // A changed identity never keeps the old pass's points, whichever way
+        // the reply raced; the same identity (or a short pause) does.
+        const changed = event !== "same" && event !== "short pause";
+        expect(h.points.length).toBe(changed ? 0 : 1);
+      });
+    }
+  }
+
+  it("does nothing for the same identity", () => {
+    const h = new PassHistory();
+    h.open(A, T);
+    h.add(T, 40);
+    h.open(A, T);
+    expect(h.points).toHaveLength(1);
+  });
+
+  it("fetches once per identity, and again for an earlier from", async () => {
+    const h = new PassHistory();
+    h.open(A, T);
+    const fetch = vi.fn().mockResolvedValue([]);
+    await h.backfill(fetch, T + 10 * MIN);
+    await h.backfill(fetch, T + 20 * MIN);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    // The same or a later from needs nothing new; an earlier one does.
+    h.open(A, T + 5 * MIN);
+    await h.backfill(fetch, T + 20 * MIN);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    h.open(A, T - 30 * MIN);
+    await h.backfill(fetch, T + 20 * MIN);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry an error or an empty reply on every update", async () => {
+    const h = new PassHistory();
+    h.open(A, T);
+    const failing = vi.fn().mockRejectedValue(new Error("boom"));
+    await h.backfill(failing, T);
+    await h.backfill(failing, T);
+    expect(failing).toHaveBeenCalledTimes(1);
+
+    const h2 = new PassHistory();
+    h2.open(A, T);
+    const empty = vi.fn().mockResolvedValue([]);
+    await h2.backfill(empty, T);
+    await h2.backfill(empty, T);
+    expect(empty).toHaveBeenCalledTimes(1);
+
+    // A new identity tries again.
+    h.open("d1|temp1|heat|gen2", T);
+    const ok = vi.fn().mockResolvedValue(reply(T));
+    await h.backfill(ok, T);
+    expect(ok).toHaveBeenCalledTimes(1);
+    expect(h.points).toHaveLength(1);
+  });
+
+  it("merges a reply even when the caller shows nothing", async () => {
+    // The module has no visibility input: a hidden graph cannot discard it.
+    const h = new PassHistory();
+    h.open(A, T);
+    const d = deferred<TempSample[]>();
+    void h.backfill(() => d.promise, T + 10 * MIN);
+    d.resolve(reply(T));
+    await flush();
+    expect(h.points).toEqual(reply(T));
+  });
+
+  it("reset clears the curve and allows a new fetch", async () => {
+    const h = new PassHistory();
+    h.open(A, T);
+    h.add(T, 40);
+    h.reset();
+    expect(h.points).toHaveLength(0);
+    h.open(A, T);
+    const fetch = vi.fn().mockResolvedValue(reply(T));
+    await h.backfill(fetch, T);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("thins at the cap instead of dropping the beginning", () => {
+    const h = new PassHistory(10);
+    for (let i = 0; i < 25; i++) h.add(T + i * MIN, 20 + i);
+    const pts = h.points;
+    expect(pts.length).toBeLessThanOrEqual(10);
+    expect(pts[0].t).toBe(T);
+    expect(pts[pts.length - 1].t).toBe(T + 24 * MIN);
+  });
+});
