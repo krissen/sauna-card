@@ -7,9 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- **Statistics-only cards.** A new `show_main` option (on by default) hides the main area: the big temperature, target, progress bar or dial, graphs and every control. Only the header and the selected tiles remain, so one card can run the sauna while another shows statistics. It has no effect in the compact layout. `show_status: false` also hides the status badge in the header. Refs #54.
 - **Fahrenheit support.** The card and badge now show temperatures in the unit set in Home Assistant, and the target steps by about 5 °F. Starting a session with Home Assistant set to °F could previously request a higher temperature than the one shown. Refs #41, thanks to @jcotney for the report.
 
 ### Fixed
+- **Section view sizing.** The card now reports an automatic grid height, so in Home Assistant's section view it is as tall as its content and no longer overlaps the card below. Refs #54.
 - **Smart preheat confirmation.** Choosing a date or time could start
   the preheat directly; now the Schedule button is required. Refs #42,
   thanks to @g33km4n for the report and the fix.

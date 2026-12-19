@@ -102,6 +102,18 @@ export interface SaunaCardConfig {
   compact_slots?: { left?: string; mid?: string; right?: string };
   /** Interactive controls shown across layouts (default "power+temp"). */
   controls?: ControlsMode;
+  /** Show the main area: the big temperature, target and progress/dial, plus
+   * every control and the temperature graphs. When false only the header (name
+   * and status badge) and the selected tiles remain, so a card can be
+   * statistics-only. Applies to `status-dashboard` and `thermostat-hero`; the
+   * compact layout has no main area and ignores it. Default true. */
+  show_main?: boolean;
+  /** Show the status badge in the header. Applies to `status-dashboard` and
+   * `thermostat-hero`, independent of `show_main`; compact picks its status via
+   * `compact_slots` and ignores it. It only hides the header badge: the
+   * `status` tile item, the remote-off lock behaviour and the warnings are
+   * unaffected. Default true. */
+  show_status?: boolean;
   /** Show climate-preset chips when the thermostat exposes presets. Default on;
    * has no effect when the integration has no presets configured. */
   show_presets?: boolean;

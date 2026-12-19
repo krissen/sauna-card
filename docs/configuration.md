@@ -24,6 +24,8 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `entity_map` | `object` | *(none)* | `manual` source only: logical key → entity ID. See [Manual mapping](#manual-mapping). |
 | `layout` | `string` | `status-dashboard` | `status-dashboard`, `thermostat-hero`, or `compact`. |
 | `controls` | `string` | `power+temp` | Interactive controls: `none`, `power`, or `power+temp`. See [Controls](#controls). |
+| `show_main` | `boolean` | `true` | Show the main area (temperature, target, progress bar or dial, graphs and every control). When `false` only the header and the selected tiles remain. No effect in `compact`. See [Statistics only](#statistics-only). |
+| `show_status` | `boolean` | `true` | Show the status badge in the header. No effect in `compact` (its status comes from `compact_slots`). Only the header badge: the `status` tile and the remote-off behaviour are unaffected. |
 | `show_presets` | `boolean` | `true` | Show preset chips when the thermostat exposes climate presets. No effect when the integration has no presets configured. See [Presets](#presets). |
 | `show_preheat` | `boolean` | `false` | Show the smart-preheat scheduling control. Requires the integration's preheat opt-in. See [Smart preheat](#smart-preheat). |
 | `remote_off_action` | `string` | `disable_start` | What the card does while the mapped "remote control allowed" entity is off (and the sauna is off, so a start is what's blocked). See [Remote-off action](#remote-off-action). |
@@ -104,8 +106,7 @@ A `compact_slots` value may also be `name` (the device name) or `none`/empty.
 Items **hide when their entity is absent or disabled** in the integration — many
 diagnostics are disabled by default, so they only appear once you enable them.
 
-Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`,
-`sessions`.
+Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `sessions`. `thermostat-hero` has no default tiles: `hero_items` is empty, so the tile row appears only once you pick items.
 
 ### Value catalog
 
@@ -148,6 +149,10 @@ On `compact`, any value other than `none` adds a controls row (so the compact
 layout becomes interactive).
 
 The heater only accepts whole °C, so with Home Assistant in °F the target moves by 5 or 6 °F per press (one press is 3 °C).
+
+### Statistics only
+
+`show_main: false` keeps only the header (name and status badge) and the selected tiles. The big temperature, target, progress bar or dial, graphs, temperature stepper, presets, preheat control, chips, start button, door warning and start notices are all hidden, so `controls` does not also need to be `none`. It applies to `status-dashboard` and `thermostat-hero`; in `compact` it has no effect. A card without the main area keeps its layout when `remote_off_action` is `compact` or `compact_locked`, since it has no controls to lock. Set `show_status: false` as well to drop the status badge from the header, leaving only the name and the tiles.
 
 ## Presets
 
@@ -278,6 +283,21 @@ compact_slots:
   left: status
   mid: current_temp
   right: door
+```
+
+A statistics-only card: header and tiles only, no temperature, controls or graphs. Use one card like this for statistics and a normal one to run the sauna:
+
+```yaml
+type: custom:sauna-card
+show_main: false
+show_status: false
+dashboard_tiles:
+  - sessions
+  - sessions_week
+  - power
+  - energy
+  - total_hours
+  - total_sessions
 ```
 
 A gauge badge, and a labelled multi-value badge:
