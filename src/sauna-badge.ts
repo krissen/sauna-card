@@ -123,6 +123,10 @@ export class SaunaBadge extends LitElement {
   // Set once the version banner has been printed, so re-renders don't spam it.
   private _versionLogged = false;
 
+  // A re-attachment must restart the pass state even when hass and the config
+  // are the same objects (no property change would otherwise trigger it).
+  private _reconnected = false;
+
   static getStubConfig(): Record<string, unknown> {
     // Empty config → autodetect device + integration, default content/visual.
     return {};
@@ -283,6 +287,7 @@ export class SaunaBadge extends LitElement {
     // Revive the cost controller after a disconnect and request an update, so
     // the readouts are synced again even without a new hass or config.
     if (this._costs.disposed) this._costs = this._newCostsController();
+    this._reconnected = true;
     this.requestUpdate();
     window.addEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
   }
@@ -291,9 +296,24 @@ export class SaunaBadge extends LitElement {
     window.removeEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
     this._runningLatch.dispose();
     // A re-attached badge looks the session up afresh.
-    this._sessionStart.reset();
+    this._resetDeviceState();
     this._costs.dispose();
     super.disconnectedCallback();
+  }
+
+  /** The one place that drops what belongs to the shown device and pass. The
+   * running latch keys its own context, and the cost controller is disposed
+   * with the connection and re-synced every update, so neither is dropped
+   * here. */
+  private _resetDeviceState(): void {
+    this._sessionStart.reset();
+  }
+
+  /** The one place that restarts it: advance the latch from the raw state and
+   * feed the session-start tracker again. */
+  private _restartDeviceState(): void {
+    this._runningLatch.advance(this._rawState());
+    this._trackSessionStart();
   }
 
   // Advance the hold-phase latch once per update, from the raw state, before
@@ -303,9 +323,9 @@ export class SaunaBadge extends LitElement {
   // resets itself once advance() sees the new state).
   protected override willUpdate(changed: PropertyValues): void {
     if (!this.hass) return;
-    if (changed.has("hass") || changed.has("_config")) {
-      this._runningLatch.advance(this._rawState());
-      this._trackSessionStart();
+    if (changed.has("hass") || changed.has("_config") || this._reconnected) {
+      this._reconnected = false;
+      this._restartDeviceState();
     }
     // Sync on every update, whatever triggered it (hass, config, a latch
     // release, a reconnect): one place instead of an event-by-event call.

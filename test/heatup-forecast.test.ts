@@ -2868,3 +2868,317 @@ describe("the learned heat-up estimate", () => {
       }
     });
 });
+
+describe("device and connection state", () => {
+  const settle = async (el: {
+    updateComplete: Promise<unknown>;
+  }): Promise<void> => {
+    await el.updateComplete;
+    await flush();
+    await el.updateComplete;
+  };
+  const heatupPoints = (
+    card: SaunaCard,
+  ): ReadonlyArray<{ t: number; temp: number }> =>
+    (
+      card as unknown as {
+        _heatup: { points: ReadonlyArray<{ t: number; temp: number }> };
+      }
+    )._heatup.points;
+  const anchor = (card: SaunaCard): { startedAt: number } | undefined =>
+    (card as unknown as { _cooldownAnchor?: { startedAt: number } })
+      ._cooldownAnchor;
+
+  /** Hass at `minute` whose recorder answers with the pass start at T0. */
+  function recHass(
+    minute: number,
+    calls: Array<{ entity: string }>,
+    opts: Opts = {},
+  ): Hass {
+    const h = hassAt(minute, { target: 200, ...opts });
+    (h as { callWS?: unknown }).callWS = vi.fn(
+      (msg: { entity_ids?: string[] }) => {
+        const entity = msg.entity_ids?.[0] ?? "";
+        calls.push({ entity });
+        if (entity.startsWith("binary_sensor")) {
+          return Promise.resolve({
+            [entity]: [
+              { s: "off", lu: Math.round((T0 - 60 * MIN) / 1000) },
+              { s: "on", lu: Math.round(T0 / 1000) },
+            ],
+          });
+        }
+        return Promise.resolve({
+          [entity]: [{ s: "40", lu: Math.round(T0 / 1000) }],
+        });
+      },
+    );
+    return h;
+  }
+
+  it("card: a detach and re-attach with the same hass restarts the graph", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const calls: Array<{ entity: string }> = [];
+      const card = mountCard();
+      card.hass = recHass(40, calls);
+      await settle(card);
+      expect(startOf(card)).toBe(T0);
+      expect(axisLabels(card)[0]).toBe(clock(T0));
+
+      document.body.removeChild(card);
+      document.body.appendChild(card);
+      // The same hass object: no property change, only the reconnection.
+      await settle(card);
+      expect(startOf(card)).toBe(T0);
+      expect(axisLabels(card)[0]).toBe(clock(T0));
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("badge: a detach and re-attach with the same hass restarts the start lookup", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const calls: Array<{ entity: string }> = [];
+      const badge = new SaunaBadge();
+      badge.setConfig({
+        type: "custom:sauna-badge",
+        integration: "manual",
+        entity_map: MAP,
+        content: "single",
+        single_item: "eta",
+      });
+      document.body.appendChild(badge);
+      badge.hass = recHass(40, calls);
+      await settle(badge);
+      const startOfBadge = (): number | undefined =>
+        (badge as unknown as { _sessionStart: { start?: number } })
+          ._sessionStart.start;
+      expect(startOfBadge()).toBe(T0);
+      document.body.removeChild(badge);
+      document.body.appendChild(badge);
+      await settle(badge);
+      expect(startOfBadge()).toBe(T0);
+      document.body.removeChild(badge);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("card: re-pointing drops the old device's cooldown window", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const calls: Array<{ entity: string }> = [];
+      const card = mountCard({ ...CONFIG, cooldown_target_temp: 25 });
+      card.hass = recHass(0, calls, { power: "off" });
+      await settle(card);
+      card.hass = recHass(0, calls);
+      await settle(card);
+      vi.advanceTimersByTime(30 * MIN);
+      card.hass = recHass(30, calls, { power: "off" });
+      await settle(card);
+      expect(anchor(card)).toBeDefined();
+      // Re-point to another running entity: the old window is not inherited.
+      card.setConfig({
+        ...CONFIG,
+        cooldown_target_temp: 25,
+        entity_map: { ...MAP, heating: "binary_sensor.heat2" },
+      });
+      const h2 = recHass(30, calls, { power: "off" });
+      h2.states["binary_sensor.heat2"] = {
+        entity_id: "binary_sensor.heat2",
+        state: "off",
+        attributes: {},
+      };
+      card.hass = h2;
+      await settle(card);
+      expect(anchor(card)).toBeUndefined();
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("card: a new config for the same device keeps the curve", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 20 * MIN));
+    try {
+      const calls: Array<{ entity: string }> = [];
+      const card = mountCard();
+      card.hass = recHass(20, calls);
+      await settle(card);
+      const before = heatupPoints(card).length;
+      expect(before).toBeGreaterThan(0);
+      card.setConfig({ ...CONFIG, dashboard_tiles: ["humidity"] });
+      await settle(card);
+      expect(heatupPoints(card).length).toBeGreaterThanOrEqual(before);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("card: a reply from the previous device never lands in the new curve", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 20 * MIN));
+    try {
+      let oldReply: (() => void) | undefined;
+      const ws = (entity: string): Promise<unknown> => {
+        if (entity === "sensor.cur") {
+          return new Promise((r) => {
+            oldReply = () =>
+              r({ "sensor.cur": [{ s: "99", lu: Math.round(T0 / 1000) }] });
+          });
+        }
+        if (entity.startsWith("binary_sensor")) {
+          return Promise.resolve({
+            [entity]: [
+              { s: "off", lu: Math.round((T0 - 60 * MIN) / 1000) },
+              { s: "on", lu: Math.round(T0 / 1000) },
+            ],
+          });
+        }
+        return Promise.resolve({});
+      };
+      const mk = (): Hass => {
+        const h = hassAt(20, { target: 200 });
+        (h as { callWS?: unknown }).callWS = vi.fn(
+          (msg: { entity_ids?: string[] }) => ws(msg.entity_ids?.[0] ?? ""),
+        );
+        return h;
+      };
+      const card = mountCard();
+      card.hass = mk();
+      await settle(card);
+      expect(oldReply).toBeDefined();
+      // Re-point to another device before the old reply lands.
+      card.setConfig({
+        ...CONFIG,
+        entity_map: {
+          ...MAP,
+          currentTemperature: "sensor.cur2",
+          heating: "binary_sensor.heat2",
+        },
+      });
+      const h2 = mk();
+      h2.states["sensor.cur2"] = h2.states["sensor.cur"];
+      h2.states["binary_sensor.heat2"] = h2.states["binary_sensor.heat"];
+      card.hass = h2;
+      await settle(card);
+      oldReply!();
+      await settle(card);
+      // The old device's 99° never enters the new curve.
+      expect(heatupPoints(card).every((p) => p.temp !== 99)).toBe(true);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("the learned estimate without a session start", () => {
+  const etaOf = (card: SaunaCard): number | undefined => {
+    const text = card.shadowRoot?.querySelector(".eta")?.textContent ?? "";
+    const m = text.match(/(\d{1,2}:\d{2})/);
+    return m ? minutesOf(m[1]) : undefined;
+  };
+
+  for (const start of ["known", "unknown"] as const)
+    for (const learned of ["present", "missing"] as const)
+      it(`start ${start} × learned ${learned}: text, graph and badge agree`, async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(T0));
+        try {
+          const h = (minute: number): Hass => {
+            const base = hassAt(minute, { target: 200 });
+            if (learned === "present") {
+              base.states["sensor.est"] = {
+                entity_id: "sensor.est",
+                state: "25",
+                attributes: { unit_of_measurement: "min" },
+              };
+            }
+            (base as { callWS?: unknown }).callWS = vi.fn(
+              (msg: { entity_ids?: string[] }) =>
+                msg.entity_ids?.[0] === "sensor.cur"
+                  ? Promise.resolve({})
+                  : Promise.resolve({}),
+            );
+            return base;
+          };
+          const card = mountCard({
+            ...CONFIG,
+            entity_map: { ...MAP, estimatedHeatUpTime: "sensor.est" },
+          });
+          const badge = new SaunaBadge();
+          badge.setConfig({
+            type: "custom:sauna-badge",
+            integration: "manual",
+            entity_map: { ...MAP, estimatedHeatUpTime: "sensor.est" },
+            content: "single",
+            single_item: "eta",
+          });
+          document.body.appendChild(badge);
+          const minutes = start === "known" ? [0, 1, 2] : [2, 3];
+          for (const m of minutes) {
+            vi.setSystemTime(new Date(T0 + m * MIN));
+            const next = h(m);
+            if (start === "known" && m === 0) {
+              next.states["switch.power"].state = "off";
+              next.states["binary_sensor.heat"].state = "off";
+            }
+            card.hass = next;
+            badge.hass = next;
+            await card.updateComplete;
+            await badge.updateComplete;
+            await flush();
+            await card.updateComplete;
+            await badge.updateComplete;
+          }
+          const nowMin = minutes.at(-1)!;
+          const etaRaw = Number(hassAt(nowMin).states["sensor.eta"].state);
+          const eta = Number.isFinite(etaRaw) ? etaRaw : undefined;
+          const expected =
+            learned === "present"
+              ? nowMin + 25
+              : start === "known"
+                ? 1 + 90
+                : eta === undefined
+                  ? undefined
+                  : nowMin + eta;
+          expect(etaOf(card)).toBe(expected);
+          // The graph reaches the same time (its axis rounds up to 5 min), or
+          // ends at now when there is no forecast.
+          const axisEnd = minutesOf(axisLabels(card).at(-1)!);
+          if (expected === undefined) {
+            expect(axisEnd).toBeGreaterThanOrEqual(nowMin);
+            expect(axisEnd).toBeLessThanOrEqual(nowMin + 5);
+          } else {
+            expect(Math.abs(axisEnd - expected)).toBeLessThanOrEqual(5);
+          }
+          // The badge's shared calculation says the same.
+          const ds = (
+            badge as unknown as {
+              _displayState(x: SaunaState): SaunaState;
+              _state(): SaunaState;
+            }
+          )._displayState(
+            (badge as unknown as { _state(): SaunaState })._state(),
+          );
+          expect(ds.readyAtIso).toBe(
+            expected === undefined
+              ? undefined
+              : new Date(T0 + expected * MIN).toISOString(),
+          );
+          document.body.removeChild(card);
+          document.body.removeChild(badge);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+});

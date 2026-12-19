@@ -234,9 +234,13 @@ export class SaunaCard extends LitElement {
   // Previous status, for edge detection in _trackGraph.
   private _prevStatus?: SaunaStatus;
   // Device and running entity the graph state belongs to; a change (the card
-  // re-pointed) resets the recovered session start and buffers.
+  // re-pointed) resets the recovered session start and buffers. Kept out of
+  // _resetDeviceState so a reset can never make every later update look new.
   private _prevDeviceId?: string;
   private _prevStartEntity?: string;
+  // A re-attachment must restart the pass state even when hass and the config
+  // are the same objects (no property change would otherwise trigger it).
+  private _reconnected = false;
   // Whether we've already tried to reconstruct a cooldown for the current
   // off-episode from the recorder (so we attempt it once, not every update).
   // Reset when the sauna is powered on again.
@@ -795,16 +799,31 @@ export class SaunaCard extends LitElement {
     // hass or config arrives (HA reuses the instance when a dashboard is
     // edited or the card moves).
     if (this._costs.disposed) this._costs = this._newCostsController();
+    this._reconnected = true;
     this.requestUpdate();
     window.addEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
   }
 
   override disconnectedCallback(): void {
     window.removeEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
-    this._clearStartTimer();
     this._runningLatch.dispose();
     // A detached card keeps its fields; drop everything tied to the pass so a
     // re-attachment in a later pass cannot show the old start or curve.
+    this._resetDeviceState();
+    this._costs.dispose();
+    super.disconnectedCallback();
+  }
+
+  /**
+   * The one place that drops everything tied to the shown device and pass: the
+   * session start, the graph curves, the cooldown window and its lookups, the
+   * local trend samples and the pending control state. Runs on disconnect and
+   * when the card is re-pointed (another device or running entity). A new
+   * config for the same device does NOT run it: the PassHistory identities
+   * decide what that config changes, so the graph is not cleared in vain.
+   * The device detector fields are kept out on purpose.
+   */
+  private _resetDeviceState(): void {
     this._sessionStart.reset();
     this._sessionStartTemp = undefined;
     this._heatup.reset();
@@ -814,10 +833,11 @@ export class SaunaCard extends LitElement {
     this._startLookup = undefined;
     this._prevGraphPhase = undefined;
     this._prevStatus = undefined;
-    this._prevDeviceId = undefined;
-    this._prevStartEntity = undefined;
-    this._costs.dispose();
-    super.disconnectedCallback();
+    this._tempSamples = [];
+    this._trendCtx = undefined;
+    this._pendingTarget = undefined;
+    this._startFailed = undefined;
+    this._clearStartTimer();
   }
 
   // Clear the optimistic target once the device reports the value we set, and
@@ -842,7 +862,10 @@ export class SaunaCard extends LitElement {
     // entity_map selects a different raw state, and without advancing here the
     // old device's armed latch would be applied to it (stale "ready"/on). The
     // latch's context key resets itself once advance() sees the new state.
-    if (changed.has("hass") || changed.has("_config")) {
+    // A re-attachment restarts it too: the pass state was dropped on disconnect
+    // and no property changed in between.
+    if (changed.has("hass") || changed.has("_config") || this._reconnected) {
+      this._reconnected = false;
       this._advanceLatchAndGraph();
     }
     // The cost readouts follow every update, whatever triggered it: a hass
@@ -938,11 +961,26 @@ export class SaunaCard extends LitElement {
   // window); the graph needs longer, phase-specific buffers.
   private _trackGraph(s: SaunaState | null): void {
     const now = Date.now();
-    // A re-pointed card (another device or running entity) must not keep the
-    // previous one's session start, buffers or status edge.
     const startEntity = s
       ? (s.entities.heating ?? s.entities.power ?? s.entities.thermostat)
       : undefined;
+    // A re-pointed card (another device or running entity) must not keep the
+    // previous one's session start, buffers or status edge. A momentary
+    // unavailability has nothing to compare, so it never counts as a re-point.
+    if (
+      s &&
+      this._prevDeviceId !== undefined &&
+      (s.deviceId !== this._prevDeviceId ||
+        startEntity !== this._prevStartEntity)
+    ) {
+      this._prevDeviceId = s.deviceId;
+      this._prevStartEntity = startEntity;
+      this._resetDeviceState();
+    } else if (s && this._prevDeviceId === undefined) {
+      // First sighting: adopt the identity (nothing to drop yet).
+      this._prevDeviceId = s.deviceId;
+      this._prevStartEntity = startEntity;
+    }
     // The tracker owns the session boundaries (start, short pauses, end).
     this._sessionStart.track(s?.deviceId, startEntity, s?.powerOn, now);
     // The heat-up curve belongs to one pass. Its identity is everything that
@@ -969,14 +1007,6 @@ export class SaunaCard extends LitElement {
         ...this._cooldownAnchor,
         heatupStart: this._sessionStart.start,
       };
-    }
-    if (
-      s?.deviceId !== this._prevDeviceId ||
-      startEntity !== this._prevStartEntity
-    ) {
-      this._prevDeviceId = s?.deviceId;
-      this._prevStartEntity = startEntity;
-      this._prevStatus = undefined;
     }
     const status = s?.status;
     const prev = this._prevStatus;
@@ -1900,10 +1930,11 @@ export class SaunaCard extends LitElement {
 
     const now = Date.now();
     const start = phase === "heatup" ? this._sessionStart.start : undefined;
+    // The shared estimate decides on its own: the learned sensor gives a
+    // ready time even when the start is unknown, and the axis keeps the
+    // first-sample reserve below for that case.
     const readyAt =
-      phase === "heatup" &&
-      start !== undefined &&
-      this._config.show_heatup_forecast !== false
+      phase === "heatup" && this._config.show_heatup_forecast !== false
         ? this._forecastReadyAt(s, now)
         : undefined;
     // Axis: for the heat-up, from the session start (or the first sample the
