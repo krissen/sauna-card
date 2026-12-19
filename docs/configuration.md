@@ -147,7 +147,7 @@ Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `
 
 ## Session counts
 
-Today and this week come from the integration's own counters. This month, this year and the lifetime total are read from the records sensor's recorder statistics, so they also cover sessions from before the sensor existed and survive it being reset. The total prefers the integration's lifetime counter (Fenix), then the statistics, then the records sensor's value. A figure that cannot be read is left out, never shown as 0; a real zero (a month without a sauna) is shown as 0. `records` is the old name for `sessions_total` and keeps working in existing configurations.
+Today and this week come from the integration's own counters. This month, this year and the lifetime total are read from the records sensor's recorder statistics: they cover the visits since Home Assistant began storing statistics for that sensor (also before this version of the card) and survive the sensor starting over from zero. The total prefers the integration's lifetime counter (Fenix), then the statistics, then the records sensor's value. A figure that cannot be read is left out, never shown as 0; a real zero (a month without a sauna) is shown as 0. `records` is the old name for `sessions_total` and keeps working in existing configurations.
 
 ## Costs
 

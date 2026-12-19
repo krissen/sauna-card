@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import {
   SESSION_STAT_PERIODS,
   SessionStatsController,
+  sessionEntityKey,
   sessionStatKeyOfItem,
   withSessions,
 } from "../../src/utils/sessions";
@@ -221,15 +222,92 @@ describe("SessionStatsController", () => {
     c.sync(hassWith(ws.callWS, "42"), stateWith(), new Set(["month"]), now);
     expect(ws.messages).toHaveLength(0);
   });
+
+  it("points month and year at the records sensor", () => {
+    const ws = deferredWS();
+    const c = new SessionStatsController(() => {});
+    c.sync(
+      hassWith(ws.callWS, "42"),
+      stateWith(),
+      new Set(["month", "year"]),
+      now,
+    );
+    expect(c.snapshot.entities).toEqual({
+      sessionsMonth: RECORDS,
+      sessionsYear: RECORDS,
+    });
+    c.dispose();
+  });
+
+  it("points the total at the records sensor when there is no lifetime counter", () => {
+    const ws = deferredWS();
+    const c = new SessionStatsController(() => {});
+    c.sync(hassWith(ws.callWS, "42"), stateWith(), new Set(["total"]), now);
+    expect(c.snapshot.entities).toEqual({ sessionsTotal: RECORDS });
+    c.dispose();
+  });
+
+  it("points the total at the lifetime counter when there is one", () => {
+    const ws = deferredWS();
+    const c = new SessionStatsController(() => {});
+    c.sync(
+      hassWith(ws.callWS, "42"),
+      stateWith({
+        totalSessions: 100,
+        entities: { records: RECORDS, totalSessions: "sensor.lifetime" },
+      }),
+      new Set(["total"]),
+      now,
+    );
+    expect(c.snapshot.entities).toEqual({ sessionsTotal: "sensor.lifetime" });
+    c.dispose();
+  });
+
+  it("resolves a lifetime counter even when records is not mapped", () => {
+    const c = new SessionStatsController(() => {});
+    c.sync(
+      undefined,
+      stateWith({
+        totalSessions: 100,
+        entities: { totalSessions: "sensor.lifetime" },
+      }),
+      new Set(["total"]),
+      now,
+    );
+    expect(c.snapshot.entities).toEqual({ sessionsTotal: "sensor.lifetime" });
+    c.dispose();
+  });
+
+  it("resolves nothing for a hidden figure", () => {
+    const ws = deferredWS();
+    const c = new SessionStatsController(() => {});
+    c.sync(hassWith(ws.callWS, "42"), stateWith(), new Set(), now);
+    expect(c.snapshot.entities).toEqual({});
+    c.dispose();
+  });
+});
+
+describe("sessionEntityKey", () => {
+  it("names the source key per figure", () => {
+    expect(sessionEntityKey("month")).toBe("sessionsMonth");
+    expect(sessionEntityKey("year")).toBe("sessionsYear");
+    expect(sessionEntityKey("total")).toBe("sessionsTotal");
+  });
 });
 
 describe("withSessions", () => {
   it("folds the statistics onto the state without touching the rest", () => {
     const s = stateWith({ sessionsToday: 1, recordsTotal: 42 });
-    expect(withSessions(s, { stats: { month: 5 } })).toMatchObject({
+    expect(
+      withSessions(s, {
+        stats: { month: 5 },
+        entities: { sessionsTotal: "sensor.lifetime" },
+      }),
+    ).toMatchObject({
       sessionsToday: 1,
       recordsTotal: 42,
       sessionStats: { month: 5 },
+      entities: { records: RECORDS, sessionsTotal: "sensor.lifetime" },
     });
   });
 });

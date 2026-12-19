@@ -204,6 +204,27 @@ const badgeValues = (badge: SaunaBadge): string[] =>
     norm(el.textContent),
   );
 
+/** Capture hass-more-info events and click the card tile with a given label. */
+function tileTap(card: SaunaCard): {
+  events: string[];
+  click: (label: string) => void;
+} {
+  const events: string[] = [];
+  card.addEventListener("hass-more-info", (e) =>
+    events.push((e as CustomEvent<{ entityId: string }>).detail.entityId),
+  );
+  return {
+    events,
+    click: (label) => {
+      const tile = [
+        ...card.shadowRoot!.querySelectorAll<HTMLElement>(".tile.mi"),
+      ].find((el) => norm(el.querySelector(".k")?.textContent) === label);
+      if (!tile) throw new Error(`no clickable tile labelled ${label}`);
+      tile.click();
+    },
+  };
+}
+
 // ---- the matrix ----
 
 const SOURCES: Source[] = ["xenio", "fenix", "manual"];
@@ -416,5 +437,78 @@ describe("session counts in the badge", () => {
       makeHass({ model: "xenio", records: "42" }, ws.callWS),
     );
     expect(ws.calls).toHaveLength(0);
+  });
+
+  it("the total follows the same order for every source", async () => {
+    const cases: Array<[Source, string]> = [
+      ["xenio", "150"], // statistics over the records sensor
+      ["fenix", "100"], // the lifetime counter wins
+      ["manual", "150"],
+    ];
+    for (const [source, expected] of cases) {
+      const ws = statsWS({ total: 150 });
+      const world = worldFor(source, "exists");
+      const badge = await mountBadge(
+        { content: "single", single_item: "sessions_total" },
+        makeHass(world, ws.callWS),
+      );
+      expect(badgeValues(badge), source).toEqual([expected]);
+    }
+  });
+
+  it("manual with only a lifetime counter shows it", async () => {
+    const world: World = { model: "manual", lifetime: "100" };
+    const badge = await mountBadge(
+      { content: "single", single_item: "sessions_total" },
+      makeHass(world),
+    );
+    expect(badgeValues(badge)).toEqual(["100"]);
+  });
+});
+
+// The card opens more-info per tile. The sensor behind the total depends on
+// where the value came from, so the tap must follow it (and still work when
+// records is not mapped at all).
+describe("tapping the session total opens the sensor behind it", () => {
+  const cases: Array<[Source, string]> = [
+    ["xenio", "sensor.records"],
+    ["fenix", "sensor.lifetime"],
+    ["manual", "sensor.records"],
+  ];
+  for (const [source, expected] of cases) {
+    it(`${source}`, async () => {
+      const ws = statsWS({ total: 150 });
+      const world = worldFor(source, "exists");
+      const card = await mountCard(
+        { dashboard_tiles: ["sessions_total"], ...cardConfig(world) },
+        makeHass(world, ws.callWS),
+      );
+      const tap = tileTap(card);
+      tap.click("Sessions in total");
+      expect(tap.events).toEqual([expected]);
+    });
+  }
+
+  it("the old records item follows the same source", async () => {
+    const ws = statsWS({ total: 150 });
+    const world = worldFor("fenix", "exists");
+    const card = await mountCard(
+      { dashboard_tiles: ["records"] },
+      makeHass(world, ws.callWS),
+    );
+    const tap = tileTap(card);
+    tap.click("Records");
+    expect(tap.events).toEqual(["sensor.lifetime"]);
+  });
+
+  it("manual with only a lifetime counter still opens it", async () => {
+    const world: World = { model: "manual", lifetime: "100" };
+    const card = await mountCard(
+      { dashboard_tiles: ["sessions_total"], ...cardConfig(world) },
+      makeHass(world),
+    );
+    const tap = tileTap(card);
+    tap.click("Sessions in total");
+    expect(tap.events).toEqual(["sensor.lifetime"]);
   });
 });

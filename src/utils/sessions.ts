@@ -1,8 +1,9 @@
 // Session counts shared by the card and the badge. Today and this week come
 // straight from the integration's own sensors; this month, this year and the
 // lifetime total are read from the records sensor's recorder statistics (see
-// utils/statistics), which also cover sessions from before the sensor existed
-// and survive it being reset.
+// utils/statistics). The statistics cover visits since Home Assistant began
+// storing them for the sensor (also before this version of the card) and
+// survive the sensor starting over from zero.
 
 import type { Hass, SaunaState, SessionStatKey } from "../types";
 import { StatisticTracker, type StatisticPeriod } from "./statistics";
@@ -41,9 +42,18 @@ export function sessionStatKeyOfItem(
   }
 }
 
+/** Logical key in SaunaState.entities for a statistics-backed item's source
+ * entity, so a readout can open more-info for the sensor its count came from
+ * (filled in by the controller, like the cost items). */
+export function sessionEntityKey(key: SessionStatKey): string {
+  return `sessions${key.charAt(0).toUpperCase()}${key.slice(1)}`;
+}
+
 export interface SessionSnapshot {
   /** Statistics-derived counts, only those that could be read. */
   stats: Partial<Record<SessionStatKey, number>>;
+  /** sessionEntityKey → source entity id, for more-info. */
+  entities: Record<string, string>;
 }
 
 /**
@@ -53,8 +63,9 @@ export interface SessionSnapshot {
  */
 export class SessionStatsController {
   private _tracker: StatisticTracker;
+  private _state: SaunaState | null = null;
   private _visible: ReadonlySet<SessionStatKey> = new Set();
-  private _snapshot: SessionSnapshot = { stats: {} };
+  private _snapshot: SessionSnapshot = { stats: {}, entities: {} };
 
   constructor(private _onUpdate: () => void) {
     this._tracker = new StatisticTracker(() => {
@@ -83,6 +94,7 @@ export class SessionStatsController {
     visible: ReadonlySet<SessionStatKey>,
     now = Date.now(),
   ): void {
+    this._state = state;
     this._visible = visible;
     const recordsId = state?.entities.records;
     const recordsValue = numericEntityState(hass, recordsId);
@@ -114,12 +126,29 @@ export class SessionStatsController {
 
   private _recompute(): void {
     const stats: Partial<Record<SessionStatKey, number>> = {};
+    const entities: Record<string, string> = {};
     for (const key of SESSION_STAT_KEYS) {
       if (!this._visible.has(key)) continue;
       const v = this._tracker.value(key);
       if (v !== undefined) stats[key] = v;
     }
-    this._snapshot = { stats };
+    const recordsId = this._state?.entities.records;
+    if (this._visible.has("month") && recordsId) {
+      entities[sessionEntityKey("month")] = recordsId;
+    }
+    if (this._visible.has("year") && recordsId) {
+      entities[sessionEntityKey("year")] = recordsId;
+    }
+    if (this._visible.has("total")) {
+      // The sensor the shown total comes from: the integration's lifetime
+      // counter first, then the records sensor the statistics read.
+      const source =
+        this._state?.totalSessions !== undefined
+          ? (this._state.entities.totalSessions ?? recordsId)
+          : recordsId;
+      if (source) entities[sessionEntityKey("total")] = source;
+    }
+    this._snapshot = { stats, entities };
   }
 }
 
@@ -128,5 +157,9 @@ export function withSessions(
   state: SaunaState,
   snapshot: SessionSnapshot,
 ): SaunaState {
-  return { ...state, sessionStats: snapshot.stats };
+  return {
+    ...state,
+    sessionStats: snapshot.stats,
+    entities: { ...state.entities, ...snapshot.entities },
+  };
 }

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { BADGE_ITEMS, BADGE_ITEM_KEYS, isBadgeItemKey } from "../src/status";
 import { HARVIA_ENTITIES } from "../src/adapters/harvia";
 import { COST_KEYS, costEntityKey } from "../src/utils/costs";
+import { SESSION_STAT_KEYS, sessionEntityKey } from "../src/utils/sessions";
 import type { SaunaState } from "../src/types";
 
 // Identity translate: returns the key, so on/off assertions read "common.on".
@@ -175,18 +176,27 @@ describe("status item catalog", () => {
 
   // The card opens more-info via def.entityKey → s.entities[key]. Every item
   // that maps to a real entity must point at a key the adapter actually
-  // resolves (HARVIA_ENTITIES), or a cost item's key the cost layer fills in
-  // (costStart, costWeek, …); a typo would silently make a readout dead.
+  // resolves (HARVIA_ENTITIES), a cost item's key the cost layer fills in
+  // (costStart, costWeek, …), or a session key the session layer fills in
+  // (sessionsMonth, …); a typo would silently make a readout dead.
   it("maps every item to a resolvable entity key", () => {
     const valid = new Set([
       ...Object.keys(HARVIA_ENTITIES),
       ...COST_KEYS.map(costEntityKey),
+      ...SESSION_STAT_KEYS.map(sessionEntityKey),
     ]);
     for (const k of BADGE_ITEM_KEYS) {
       const ek = BADGE_ITEMS[k].entityKey;
       expect(ek, `${k} should have an entityKey`).toBeTruthy();
       expect(valid.has(ek as string), `${k} → ${ek} unknown`).toBe(true);
     }
+  });
+
+  it("points the session total and its old records name at the resolved source", () => {
+    expect(BADGE_ITEMS.sessions_total.entityKey).toBe(
+      sessionEntityKey("total"),
+    );
+    expect(BADGE_ITEMS.records.entityKey).toBe(sessionEntityKey("total"));
   });
 
   // eta prefers the integration's live time_to_ready sensor (clickable → more-info)

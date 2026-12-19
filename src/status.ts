@@ -4,6 +4,7 @@
 import type { CostKey, SaunaState, SaunaStatus } from "./types";
 import { fromCelsius } from "./utils/temperature";
 import { costEntityKey } from "./utils/costs";
+import { sessionEntityKey } from "./utils/sessions";
 
 export const STATUS_ICON: Record<SaunaStatus, string> = {
   off: "mdi:power",
@@ -438,19 +439,19 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     icon: () => "mdi:calendar-month",
     labelKey: "label.sessions_month",
     value: numVal((s) => s.sessionStats?.month),
-    entityKey: "records",
+    entityKey: sessionEntityKey("month"),
   },
   sessions_year: {
     icon: () => "mdi:calendar",
     labelKey: "label.sessions_year",
     value: numVal((s) => s.sessionStats?.year),
-    entityKey: "records",
+    entityKey: sessionEntityKey("year"),
   },
   sessions_total: {
     icon: () => "mdi:counter",
     labelKey: "label.sessions_total",
     value: sessionsTotalValue,
-    entityKey: "records",
+    entityKey: sessionEntityKey("total"),
   },
   last_session_duration: {
     icon: () => "mdi:history",
@@ -476,7 +477,7 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     // The old name for sessions_total, kept so existing configs keep working.
     // New configs pick sessions_total; the editor no longer offers this key.
     value: sessionsTotalValue,
-    entityKey: "records",
+    entityKey: sessionEntityKey("total"),
   },
   record_max_temp: {
     icon: () => "mdi:thermometer-high",
