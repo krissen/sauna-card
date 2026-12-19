@@ -29,6 +29,12 @@ import { detectLang, t } from "./i18n";
 import { fireMoreInfo } from "./utils/more-info";
 import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
 import {
+  SessionStatsController,
+  sessionStatKeyOfItem,
+  withSessions,
+} from "./utils/sessions";
+import type { SessionStatKey } from "./types";
+import {
   RunningLatch,
   SESSION_STOPPED_EVENT,
   sessionKey,
@@ -113,6 +119,14 @@ export class SaunaBadge extends LitElement {
 
   private _newCostsController(): CostsController {
     return new CostsController(() => this.requestUpdate());
+  }
+
+  // Session counts from the records sensor's statistics (month, year, total).
+  // Same lifecycle as the cost controller.
+  private _sessions = this._newSessionsController();
+
+  private _newSessionsController(): SessionStatsController {
+    return new SessionStatsController(() => this.requestUpdate());
   }
 
   // Set once the version banner has been printed, so re-renders don't spam it.
@@ -278,6 +292,7 @@ export class SaunaBadge extends LitElement {
     // Revive the cost controller after a disconnect and request an update, so
     // the readouts are synced again even without a new hass or config.
     if (this._costs.disposed) this._costs = this._newCostsController();
+    if (this._sessions.disposed) this._sessions = this._newSessionsController();
     this.requestUpdate();
     window.addEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
   }
@@ -286,6 +301,7 @@ export class SaunaBadge extends LitElement {
     window.removeEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
     this._runningLatch.dispose();
     this._costs.dispose();
+    this._sessions.dispose();
     super.disconnectedCallback();
   }
 
@@ -301,11 +317,12 @@ export class SaunaBadge extends LitElement {
     }
     // Sync on every update, whatever triggered it (hass, config, a latch
     // release, a reconnect): one place instead of an event-by-event call.
-    this._syncCosts();
+    this._syncFigures();
   }
 
-  /** Refresh the cost readouts from the current config. */
-  private _syncCosts(): void {
+  /** Refresh the cost and session readouts from the current config. */
+  private _syncFigures(): void {
+    const s = this._runningLatch.apply(this._rawState());
     this._costs.sync(
       this.hass,
       {
@@ -317,6 +334,7 @@ export class SaunaBadge extends LitElement {
       this._visibleCostKeys(),
       this._lang,
     );
+    this._sessions.sync(this.hass, s, this._visibleSessionStats());
   }
 
   /** Cost figures the badge shows: the single item, or the row's items. */
@@ -334,6 +352,23 @@ export class SaunaBadge extends LitElement {
     return keys;
   }
 
+  /** Statistics-backed session figures the badge shows: the single item, or
+   * the row's items (the primary content shows no session count). */
+  private _visibleSessionStats(): Set<SessionStatKey> {
+    const figures = new Set<SessionStatKey>();
+    const items =
+      this._content === "single"
+        ? [this._config.single_item]
+        : this._content === "row"
+          ? (this._config.items ?? [])
+          : [];
+    for (const item of items) {
+      const figure = sessionStatKeyOfItem(item);
+      if (figure) figures.add(figure);
+    }
+    return figures;
+  }
+
   // Raw derived state, straight from the adapter (no hold-phase latch).
   private _rawState(): SaunaState | null {
     if (!this.hass) return null;
@@ -348,10 +383,15 @@ export class SaunaBadge extends LitElement {
   }
 
   // The state render reads: raw state corrected by the hold-phase latch, with
-  // the cost readouts folded in for the cost items.
+  // the cost and session readouts folded in for their items.
   private _state(): SaunaState | null {
     const s = this._runningLatch.apply(this._rawState());
-    return s ? withCosts(s, this._costs.snapshot) : s;
+    return s
+      ? withSessions(
+          withCosts(s, this._costs.snapshot),
+          this._sessions.snapshot,
+        )
+      : s;
   }
 
   private _units(s: SaunaState): Unit[] {

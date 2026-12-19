@@ -60,6 +60,9 @@ export type BadgeItemKey =
   | "cost_365d"
   | "sessions"
   | "sessions_week"
+  | "sessions_month"
+  | "sessions_year"
+  | "sessions_total"
   | "last_session_duration"
   | "last_session_max_temp"
   | "last_session_energy"
@@ -124,10 +127,12 @@ export const BADGE_ITEM_KEYS: BadgeItemKey[] = [
   "cost_365d",
   "sessions",
   "sessions_week",
+  "sessions_month",
+  "sessions_year",
+  "sessions_total",
   "last_session_duration",
   "last_session_max_temp",
   "last_session_energy",
-  "records",
   "record_max_temp",
   "record_duration",
   "aroma_level",
@@ -294,6 +299,14 @@ function isoTimeVal(get: Get<string>): (s: SaunaState) => ItemValue | null {
   };
 }
 
+/** The lifetime session total, in order: the integration's lifetime counter
+ * (Fenix), the statistics sum, the records sensor. undefined when none exists,
+ * so the item hides instead of showing 0. */
+function sessionsTotalValue(s: SaunaState): ItemValue | null {
+  const v = s.totalSessions ?? s.sessionStats?.total ?? s.recordsTotal;
+  return v === undefined ? null : { text: `${Math.round(v)}` };
+}
+
 export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   status: {
     icon: (s) => STATUS_ICON[s.status],
@@ -421,6 +434,24 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     value: numVal((s) => s.sessionsWeek),
     entityKey: "sessionsWeek",
   },
+  sessions_month: {
+    icon: () => "mdi:calendar-month",
+    labelKey: "label.sessions_month",
+    value: numVal((s) => s.sessionStats?.month),
+    entityKey: "records",
+  },
+  sessions_year: {
+    icon: () => "mdi:calendar",
+    labelKey: "label.sessions_year",
+    value: numVal((s) => s.sessionStats?.year),
+    entityKey: "records",
+  },
+  sessions_total: {
+    icon: () => "mdi:counter",
+    labelKey: "label.sessions_total",
+    value: sessionsTotalValue,
+    entityKey: "records",
+  },
   last_session_duration: {
     icon: () => "mdi:history",
     labelKey: "label.last_session",
@@ -442,7 +473,9 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   records: {
     icon: () => "mdi:trophy-outline",
     labelKey: "label.records",
-    value: numVal((s) => s.recordsTotal),
+    // The old name for sessions_total, kept so existing configs keep working.
+    // New configs pick sessions_total; the editor no longer offers this key.
+    value: sessionsTotalValue,
     entityKey: "records",
   },
   record_max_temp: {

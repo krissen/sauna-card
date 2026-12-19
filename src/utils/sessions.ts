@@ -1,0 +1,132 @@
+// Session counts shared by the card and the badge. Today and this week come
+// straight from the integration's own sensors; this month, this year and the
+// lifetime total are read from the records sensor's recorder statistics (see
+// utils/statistics), which also cover sessions from before the sensor existed
+// and survive it being reset.
+
+import type { Hass, SaunaState, SessionStatKey } from "../types";
+import { StatisticTracker, type StatisticPeriod } from "./statistics";
+import { numericEntityState } from "./costs";
+
+/** Figures read from statistics, in catalog order. */
+export const SESSION_STAT_KEYS: readonly SessionStatKey[] = [
+  "month",
+  "year",
+  "total",
+];
+
+/** The statistics period behind each figure. The total sends no period: the
+ * recorder then sums since statistics began, so a reset sensor loses nothing. */
+export const SESSION_STAT_PERIODS: Record<SessionStatKey, StatisticPeriod> = {
+  month: { calendar: "month" },
+  year: { calendar: "year" },
+  total: { all: true },
+};
+
+/** The statistics figure behind an item key, or undefined when the item does
+ * not read statistics. `records` is the old name for `sessions_total`. */
+export function sessionStatKeyOfItem(
+  item: string | undefined,
+): SessionStatKey | undefined {
+  switch (item) {
+    case "sessions_month":
+      return "month";
+    case "sessions_year":
+      return "year";
+    case "sessions_total":
+    case "records":
+      return "total";
+    default:
+      return undefined;
+  }
+}
+
+export interface SessionSnapshot {
+  /** Statistics-derived counts, only those that could be read. */
+  stats: Partial<Record<SessionStatKey, number>>;
+}
+
+/**
+ * Keeps the statistics-backed session counts in sync with hass and the config.
+ * One instance per element, like CostsController: `sync` on every update,
+ * `snapshot` when rendering, `dispose` when the element is disconnected.
+ */
+export class SessionStatsController {
+  private _tracker: StatisticTracker;
+  private _visible: ReadonlySet<SessionStatKey> = new Set();
+  private _snapshot: SessionSnapshot = { stats: {} };
+
+  constructor(private _onUpdate: () => void) {
+    this._tracker = new StatisticTracker(() => {
+      this._recompute();
+      this._onUpdate();
+    });
+  }
+
+  get snapshot(): SessionSnapshot {
+    return this._snapshot;
+  }
+
+  get disposed(): boolean {
+    return this._tracker.disposed;
+  }
+
+  /**
+   * Refresh from a hass/state change. Month and year are fetched while they are
+   * shown and the records sensor is readable; the lifetime total only when the
+   * integration has no lifetime counter of its own (that one is preferred) and
+   * the records sensor exists.
+   */
+  sync(
+    hass: Hass | undefined,
+    state: SaunaState | null,
+    visible: ReadonlySet<SessionStatKey>,
+    now = Date.now(),
+  ): void {
+    this._visible = visible;
+    const recordsId = state?.entities.records;
+    const recordsValue = numericEntityState(hass, recordsId);
+    for (const key of SESSION_STAT_KEYS) {
+      const wanted =
+        visible.has(key) &&
+        recordsId !== undefined &&
+        recordsValue !== undefined &&
+        (key !== "total" || state?.totalSessions === undefined);
+      this._tracker.sync(
+        hass,
+        key,
+        wanted
+          ? {
+              statisticId: recordsId,
+              period: SESSION_STAT_PERIODS[key],
+              token: String(recordsValue),
+            }
+          : undefined,
+        now,
+      );
+    }
+    this._recompute();
+  }
+
+  dispose(): void {
+    this._tracker.dispose();
+  }
+
+  private _recompute(): void {
+    const stats: Partial<Record<SessionStatKey, number>> = {};
+    for (const key of SESSION_STAT_KEYS) {
+      if (!this._visible.has(key)) continue;
+      const v = this._tracker.value(key);
+      if (v !== undefined) stats[key] = v;
+    }
+    this._snapshot = { stats };
+  }
+}
+
+/** The extra state the session layer folds into SaunaState before rendering. */
+export function withSessions(
+  state: SaunaState,
+  snapshot: SessionSnapshot,
+): SaunaState {
+  return { ...state, sessionStats: snapshot.stats };
+}

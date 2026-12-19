@@ -17,9 +17,14 @@ const base: SaunaState = {
 };
 
 describe("status item catalog", () => {
-  it("has a definition for every advertised key, and no extras", () => {
+  it("has a definition for every advertised key, and only the legacy alias beyond", () => {
     for (const k of BADGE_ITEM_KEYS) expect(BADGE_ITEMS[k]).toBeTruthy();
-    expect(BADGE_ITEM_KEYS.length).toBe(Object.keys(BADGE_ITEMS).length);
+    // `records` stays defined for existing configs (it shows sessions_total),
+    // but is no longer offered: the editor lists only the new name.
+    const unadvertised = Object.keys(BADGE_ITEMS).filter(
+      (k) => !(BADGE_ITEM_KEYS as string[]).includes(k),
+    );
+    expect(unadvertised).toEqual(["records"]);
   });
 
   it("hides items whose datum is absent (null value)", () => {

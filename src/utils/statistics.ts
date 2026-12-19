@@ -11,10 +11,15 @@
 
 import type { Hass, HassWsMessage } from "../types";
 
-/** A period to aggregate over: a local calendar period or a rolling window. */
+/**
+ * A period to aggregate over: a local calendar period, a rolling window, or the
+ * whole statistics range (`{ all: true }`, which sends no period at all so the
+ * recorder sums since statistics began).
+ */
 export type StatisticPeriod =
   | { calendar: "week" | "month" | "year" }
-  | { days: number };
+  | { days: number }
+  | { all: true };
 
 /**
  * The WebSocket message for one statistic's change over one period. Exported
@@ -30,7 +35,9 @@ export function statisticRequest(
     types: ["change"],
     ...("calendar" in period
       ? { calendar: { period: period.calendar } }
-      : { rolling_window: { duration: { days: period.days } } }),
+      : "days" in period
+        ? { rolling_window: { duration: { days: period.days } } }
+        : {}),
   };
 }
 
@@ -87,6 +94,7 @@ export function periodKey(
   now: Date,
   timeZone?: string,
 ): string {
+  if ("all" in period) return "all";
   if ("days" in period) return `rolling:${period.days}`;
   const { year, month, day } = zonedDate(now, timeZone);
   if (period.calendar === "year") return `year:${year}`;
