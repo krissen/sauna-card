@@ -498,6 +498,50 @@ describe("LastSessionController", () => {
     vi.restoreAllMocks();
   });
 
+  it("re-asks when a value has no usable session, then shows the right pass", async () => {
+    let clock = Date.UTC(2026, 5, 17, 19, 10, 0);
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    let rows: Array<{ s: string; lu: number }> = [
+      // An older pass of another length: no match for the 30 min shown.
+      { s: "on", lu: (clock - 900_000) / 1000 },
+      { s: "off", lu: (clock - 600_000) / 1000 },
+    ];
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      if (msg.type === "history/history_during_period") {
+        return Promise.resolve(rows.length ? { [HEAT]: rows } : {});
+      }
+      return Promise.resolve({});
+    });
+    const c = new LastSessionController(() => {});
+    const hass = (): Hass =>
+      makeHass(callWS as unknown as Hass["callWS"], clock);
+    const run = (): void =>
+      c.sync(hass(), stateWith(), new Set(["start"]), { lang: "en" });
+    const asks = (): number =>
+      callWS.mock.calls.filter(
+        (m) => (m[0] as HassWsMessage).type === "history/history_during_period",
+      ).length;
+    run();
+    await flush();
+    await flush();
+    // The value had no usable session: not final.
+    expect(c.snapshot.start).toBeUndefined();
+    const asked = asks();
+    // The recorder writes the right pass.
+    const onAt = clock - 3600_000;
+    rows = [
+      { s: "on", lu: onAt / 1000 },
+      { s: "off", lu: (clock - 1800_000) / 1000 },
+    ];
+    clock += 5 * min(1);
+    run();
+    for (let i = 0; i < 3; i++) await flush();
+    expect(asks()).toBe(asked + 1);
+    expect(c.snapshot.start).toBe(onAt);
+    c.dispose();
+    vi.restoreAllMocks();
+  });
+
   // ---- an answer that belongs to the previous session ----
 
   /** A counter that can move, with hour rows the test can replace. */
@@ -784,5 +828,56 @@ describe("LastSessionController", () => {
     const c = controller(makeHass(ws.callWS, min(100)), stateWith(), []);
     expect(ws.calls).toHaveLength(0);
     c.dispose();
+  });
+});
+
+describe("the history retry is bounded", () => {
+  it("stops re-asking when the candidate keeps falling on the energy check", async () => {
+    const ENERGY = "sensor.energy";
+    let clock = Date.UTC(2026, 5, 17, 19, 10, 0);
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    let history = 0;
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      if (msg.type === "history/history_during_period") {
+        history++;
+        return Promise.resolve({
+          [HEAT]: [
+            { s: "on", lu: (clock - 3600_000) / 1000 },
+            { s: "off", lu: (clock - 1800_000) / 1000 },
+          ],
+        });
+      }
+      if (msg.type === "recorder/statistics_during_period") {
+        return Promise.resolve({});
+      }
+      if (msg.type === "recorder/statistic_during_period") {
+        // Never matches the integration's last-session energy.
+        return Promise.resolve({ change: 999 });
+      }
+      return Promise.resolve({});
+    });
+    const c = new LastSessionController(() => {});
+    const run = (): void =>
+      c.sync(
+        makeHass(callWS as unknown as Hass["callWS"], clock),
+        stateWith({
+          lastSessionEnergy: 5,
+          entities: { heating: HEAT, energy: ENERGY },
+        }),
+        new Set(["last_session_start", "last_session_cost"] as never[]),
+        { lang: "en", cost: { entities: { total: COST } } },
+      );
+    const counts: number[] = [];
+    for (let step = 1; step <= 48; step++) {
+      clock += 5 * min(1);
+      run();
+      for (let i = 0; i < 5; i++) await flush();
+      if (step % 12 === 0) counts.push(history);
+    }
+    // Bounded, and it stops growing once the hour horizon has passed.
+    expect(counts[0]).toBeLessThanOrEqual(4);
+    expect(counts[3]).toBe(counts[2]);
+    c.dispose();
+    vi.restoreAllMocks();
   });
 });
