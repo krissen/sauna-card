@@ -2032,4 +2032,545 @@ describe("cooldown window: late start and include choice", () => {
       vi.useRealTimers();
     }
   });
+  // ---- the cell matrix: start knowledge x include x live/reconstructed ----
+  interface Cell {
+    start: "known" | "after" | "never";
+    include: "on" | "off" | "to-off" | "to-on";
+    kind: "live" | "reconstructed";
+  }
+
+  async function runCell(
+    c: Cell,
+  ): Promise<{ first?: number; fetches: number }> {
+    vi.useFakeTimers();
+    // The reconstructed shutoff lies 40 min back, so its clock is 80 min in.
+    vi.setSystemTime(new Date(c.kind === "live" ? T0 : T0 + 80 * MIN));
+    try {
+      const calls: WsCall[] = [];
+      let startReply: ((rows: Record<string, Row[]>) => void) | undefined;
+      const ws = (
+        entity: string,
+        startMs: number,
+      ): Promise<Record<string, Row[]>> => {
+        if (entity === "binary_sensor.heat") {
+          if (c.start === "known") {
+            return Promise.resolve({
+              "binary_sensor.heat": [
+                { s: "off", lu: Math.round((T0 - 60 * MIN) / 1000) },
+                { s: "on", lu: Math.round(T0 / 1000) },
+              ],
+            });
+          }
+          return new Promise((r) => {
+            startReply = r;
+          });
+        }
+        if (entity === "switch.power" && c.kind === "reconstructed") {
+          return Promise.resolve({
+            "switch.power": [
+              { s: "on", lu: Math.round(T0 / 1000) },
+              { s: "off", lu: Math.round((T0 + 40 * MIN) / 1000) },
+            ],
+          });
+        }
+        return echoTemp(entity, startMs);
+      };
+      const include = c.include === "on" || c.include === "to-off";
+      const card = mountCard({
+        ...PASS_CONFIG,
+        cooldown_include_heatup: include,
+      });
+      if (c.kind === "live") {
+        card.hass = passHass(40, { power: "off", cur: 25 }, ws, calls);
+        await card.updateComplete;
+        if (c.start !== "known") {
+          (
+            card as unknown as { _sessionStart: { reset(): void } }
+          )._sessionStart.reset();
+        }
+        card.hass = passHass(40, { power: "on", cur: 40 }, ws, calls);
+        await card.updateComplete;
+        vi.advanceTimersByTime(30 * MIN);
+        card.hass = passHass(70, { power: "off", cur: 70 }, ws, calls);
+        await card.updateComplete;
+      } else {
+        card.hass = passHass(80, { power: "off", cur: 70 }, ws, calls);
+        await card.updateComplete;
+      }
+      await flush();
+      await card.updateComplete;
+      if (c.start === "after" && startReply) {
+        startReply({
+          "binary_sensor.heat": [
+            { s: "off", lu: Math.round((T0 - 60 * MIN) / 1000) },
+            { s: "on", lu: Math.round(T0 / 1000) },
+          ],
+        });
+        await flush();
+        await card.updateComplete;
+      }
+      if (c.include === "to-off" || c.include === "to-on") {
+        await reconfigure(card, {
+          cooldown_include_heatup: c.include === "to-on",
+        });
+        await flush();
+        await card.updateComplete;
+      }
+      const out = {
+        first: cooldownPoints(card)[0]?.t,
+        fetches: tempStarts(calls).length,
+      };
+      if (process.env.DBG_CELL)
+        console.log(
+          "DBGCELL",
+          c,
+          out,
+          anchorOf(card),
+          cooldownPoints(card),
+          calls.map((x) => [x.entity, x.startMs]),
+        );
+      document.body.removeChild(card);
+      return out;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  const expectedCell = (c: Cell): { first?: number; fetches: number } => {
+    const shutoff = c.kind === "live" ? T0 + 30 * MIN : T0 + 40 * MIN;
+    // The reconstructed anchor always carries the heat-up start from the
+    // recorder, so the start rows collapse there.
+    const start = c.kind === "reconstructed" ? "known" : c.start;
+    switch (c.include) {
+      case "on":
+        // A late start refetches with the earlier from.
+        return {
+          first: start === "never" ? shutoff : T0,
+          fetches: start === "after" ? 2 : 1,
+        };
+      case "off":
+        return { first: shutoff, fetches: 1 };
+      case "to-off":
+        // The start arrives before the switch: it refetches, then the switch
+        // to off refetches from the shutoff.
+        return { first: shutoff, fetches: start === "after" ? 3 : 2 };
+      case "to-on":
+        // With the start still unknown the switch refetches from the shutoff.
+        return { first: start === "never" ? shutoff : T0, fetches: 2 };
+    }
+  };
+
+  for (const start of ["known", "after", "never"] as const)
+    for (const include of ["on", "off", "to-off", "to-on"] as const)
+      for (const kind of ["live", "reconstructed"] as const) {
+        const c: Cell = { start, include, kind };
+        it(`start ${start} × include ${include} × ${kind}`, async () => {
+          expect(await runCell(c)).toEqual(expectedCell(c));
+        });
+      }
+});
+
+describe("the pass owns the heat-up curve through the card", () => {
+  interface Row {
+    s: string;
+    lu: number;
+  }
+  interface WsCall {
+    entity: string;
+    startMs: number;
+  }
+
+  const startRows = (entity: string): Record<string, Row[]> => ({
+    [entity]: [
+      { s: "off", lu: Math.round((T0 - 60 * MIN) / 1000) },
+      { s: "on", lu: Math.round(T0 / 1000) },
+    ],
+  });
+
+  /** Hass at `minute` with a recorder that logs every history call. */
+  function recHass(
+    minute: number,
+    calls: WsCall[],
+    ws: (entity: string, startMs: number) => Promise<Record<string, Row[]>>,
+    opts: Opts = {},
+    extra: Record<string, HassEntityState> = {},
+  ): Hass {
+    const h = hassAt(minute, opts);
+    Object.assign(h.states, extra);
+    (h as { callWS?: unknown }).callWS = vi.fn(
+      (msg: { entity_ids?: string[]; start_time: string }) => {
+        const entity = msg.entity_ids?.[0] ?? "";
+        const startMs = Date.parse(msg.start_time);
+        calls.push({ entity, startMs });
+        return ws(entity, startMs);
+      },
+    );
+    return h;
+  }
+
+  const tempCalls = (calls: WsCall[]): WsCall[] =>
+    calls.filter((c) => c.entity.startsWith("sensor.cur"));
+  const startCalls = (
+    calls: WsCall[],
+    entity = "binary_sensor.heat",
+  ): WsCall[] => calls.filter((c) => c.entity === entity);
+
+  /** The recorder echoes one row at the window start, so the first drawn
+   * point reveals the window the card asked for. */
+  const echo = (
+    entity: string,
+    startMs: number,
+  ): Promise<Record<string, Row[]>> =>
+    entity.startsWith("binary_sensor")
+      ? Promise.resolve(startRows(entity))
+      : Promise.resolve({ [entity]: [{ s: "40", lu: startMs / 1000 }] });
+
+  const settle = async (card: SaunaCard): Promise<void> => {
+    await card.updateComplete;
+    await flush();
+    await card.updateComplete;
+  };
+
+  const axisStart = (card: SaunaCard): number | undefined => {
+    const first = axisLabels(card)[0];
+    return first === undefined ? undefined : T0 + minutesOf(first) * MIN;
+  };
+
+  it("detach and back in the same pass starts the curve afresh", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const calls: WsCall[] = [];
+      const card = mountCard();
+      card.hass = recHass(40, calls, echo, { target: 200 });
+      await settle(card);
+      expect(startOf(card)).toBe(T0);
+      expect(axisStart(card)).toBe(T0);
+      expect(tempCalls(calls)).toHaveLength(1);
+
+      document.body.removeChild(card);
+      document.body.appendChild(card);
+      card.hass = recHass(41, calls, echo, { target: 200 });
+      await settle(card);
+      // The same pass is looked up again and fetched again from its start.
+      expect(startOf(card)).toBe(T0);
+      expect(axisStart(card)).toBe(T0);
+      expect(tempCalls(calls)).toHaveLength(2);
+      expect(tempCalls(calls)[1].startMs).toBe(T0);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("detach and back in a later pass drops the old curve", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const calls: WsCall[] = [];
+      // The recorder knows the old pass: it ended long before the new one.
+      const ws = (
+        entity: string,
+        startMs: number,
+      ): Promise<Record<string, Row[]>> =>
+        entity === "binary_sensor.heat"
+          ? Promise.resolve({
+              [entity]: [
+                { s: "off", lu: Math.round((T0 - 60 * MIN) / 1000) },
+                { s: "on", lu: Math.round(T0 / 1000) },
+                { s: "off", lu: Math.round((T0 + 90 * MIN) / 1000) },
+              ],
+            })
+          : echo(entity, startMs);
+      const card = mountCard();
+      card.hass = recHass(40, calls, ws, { target: 200 });
+      await settle(card);
+      expect(axisStart(card)).toBe(T0);
+
+      document.body.removeChild(card);
+      vi.advanceTimersByTime(90 * MIN);
+      document.body.appendChild(card);
+      card.hass = recHass(130, calls, ws, { target: 200, power: "off" });
+      await settle(card);
+      card.hass = recHass(130, calls, ws, { target: 200 });
+      await settle(card);
+      // A new pass: the old points are gone and the curve starts at the new
+      // session, seen live; the ended old session is not adopted.
+      const start = T0 + 130 * MIN;
+      expect(axisStart(card)).toBe(start);
+      expect(tempCalls(calls).at(-1)?.startMs).toBe(start);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a running-entity change with the same start fetches again", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const calls: WsCall[] = [];
+      const card = mountCard();
+      card.hass = recHass(40, calls, echo, { target: 200 });
+      await settle(card);
+      expect(tempCalls(calls)).toHaveLength(1);
+      expect(startOf(card)).toBe(T0);
+
+      card.setConfig({
+        ...CONFIG,
+        entity_map: { ...MAP, heating: "binary_sensor.heat2" },
+      });
+      card.hass = recHass(
+        41,
+        calls,
+        echo,
+        { target: 200 },
+        {
+          "binary_sensor.heat2": {
+            entity_id: "binary_sensor.heat2",
+            state: "on",
+            attributes: {},
+          },
+        },
+      );
+      await settle(card);
+      // Same start time, other entity: a new window and a new fetch.
+      expect(startCalls(calls, "binary_sensor.heat2")).toHaveLength(1);
+      expect(tempCalls(calls)).toHaveLength(2);
+      expect(tempCalls(calls)[1].startMs).toBe(T0);
+      expect(axisStart(card)).toBe(T0);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a temperature-sensor change fetches from the new entity", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const calls: WsCall[] = [];
+      const card = mountCard();
+      card.hass = recHass(40, calls, echo, { target: 200 });
+      await settle(card);
+      expect(tempCalls(calls)).toHaveLength(1);
+
+      card.setConfig({
+        ...CONFIG,
+        entity_map: { ...MAP, currentTemperature: "sensor.cur2" },
+      });
+      card.hass = recHass(
+        41,
+        calls,
+        echo,
+        { target: 200 },
+        {
+          "sensor.cur2": {
+            entity_id: "sensor.cur2",
+            state: "42",
+            attributes: { unit_of_measurement: "°C" },
+          },
+        },
+      );
+      await settle(card);
+      expect(tempCalls(calls)).toHaveLength(2);
+      expect(tempCalls(calls)[1].entity).toBe("sensor.cur2");
+      expect(tempCalls(calls)[1].startMs).toBe(T0);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a graph hidden during the fetch keeps the reply without refetching", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const calls: WsCall[] = [];
+      let reply: (() => void) | undefined;
+      const ws = (
+        entity: string,
+        startMs: number,
+      ): Promise<Record<string, Row[]>> => {
+        if (entity !== "sensor.cur") return echo(entity, startMs);
+        return new Promise((r) => {
+          reply = () => r({ "sensor.cur": [{ s: "41", lu: startMs / 1000 }] });
+        });
+      };
+      const card = mountCard();
+      card.hass = recHass(40, calls, ws, { target: 200 });
+      await settle(card);
+      expect(tempCalls(calls)).toHaveLength(1);
+
+      card.setConfig({ ...CONFIG, show_heatup_graph: false });
+      await card.updateComplete;
+      reply!();
+      await flush();
+      await card.updateComplete;
+
+      card.setConfig({ ...CONFIG, show_heatup_graph: true });
+      await settle(card);
+      expect(tempCalls(calls)).toHaveLength(1);
+      expect(axisStart(card)).toBe(T0);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a graph hidden 40 minutes keeps the whole pass when shown", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const calls: WsCall[] = [];
+      const card = mountCard({ ...CONFIG, show_heatup_graph: false });
+      card.hass = recHass(40, calls, echo, { target: 200 });
+      await settle(card);
+      expect(tempCalls(calls)).toHaveLength(0);
+
+      vi.advanceTimersByTime(40 * MIN);
+      card.setConfig({ ...CONFIG, show_heatup_graph: true });
+      card.hass = recHass(80, calls, echo, { target: 200 });
+      await settle(card);
+      // The fetch covers the pass from its start, not just from now.
+      expect(tempCalls(calls)).toHaveLength(1);
+      expect(tempCalls(calls)[0].startMs).toBe(T0);
+      expect(axisStart(card)).toBe(T0);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a short pause keeps the curve and fetches nothing", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const calls: WsCall[] = [];
+      const card = mountCard({ ...CONFIG, show_cooldown_graph: false });
+      card.hass = recHass(40, calls, echo, { target: 200 });
+      await settle(card);
+      const points = (
+        card as unknown as { _heatup: { points: ReadonlyArray<unknown> } }
+      )._heatup.points.length;
+      expect(tempCalls(calls)).toHaveLength(1);
+
+      card.hass = recHass(40, calls, echo, { target: 200, power: "off" });
+      await settle(card);
+      vi.advanceTimersByTime(6 * MIN);
+      card.hass = recHass(46, calls, echo, { target: 200 });
+      await settle(card);
+      const after = (
+        card as unknown as { _heatup: { points: ReadonlyArray<unknown> } }
+      )._heatup.points;
+      expect(after.length).toBeGreaterThan(points);
+      expect(axisStart(card)).toBe(T0);
+      expect(tempCalls(calls)).toHaveLength(1);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a failed fetch is not retried on every update", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const calls: WsCall[] = [];
+      const ws = (
+        entity: string,
+        startMs: number,
+      ): Promise<Record<string, Row[]>> =>
+        entity === "sensor.cur"
+          ? Promise.reject(new Error("boom"))
+          : echo(entity, startMs);
+      const card = mountCard();
+      card.hass = recHass(40, calls, ws, { target: 200 });
+      await settle(card);
+      expect(tempCalls(calls)).toHaveLength(1);
+      card.hass = recHass(41, calls, ws, { target: 200 });
+      await settle(card);
+      card.hass = recHass(42, calls, ws, { target: 200 });
+      await settle(card);
+      expect(tempCalls(calls)).toHaveLength(1);
+      // The card's own points still feed the curve.
+      expect(axisStart(card)).toBe(T0);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("B matrix through card and badge", () => {
+  const NOW = T0 + 120 * MIN;
+  type Clock = "future" | "missing" | "passed" | "unreadable";
+  const CLOCKS: Clock[] = ["future", "missing", "passed", "unreadable"];
+  const clockMs = (c: Clock): number | undefined =>
+    c === "future"
+      ? NOW + 40 * MIN
+      : c === "passed"
+        ? NOW - 10 * MIN
+        : undefined;
+  const clockIso = (c: Clock): string | undefined =>
+    c === "missing"
+      ? undefined
+      : c === "unreadable"
+        ? "not-a-date"
+        : new Date(clockMs(c)!).toISOString();
+  /** The shared rule: minutes first, then a valid future clock. */
+  const at = (minutes: number | undefined, c: Clock): number | undefined => {
+    const eta = minutes ?? (c === "future" ? 40 : undefined);
+    return eta === undefined ? undefined : NOW + eta * MIN;
+  };
+
+  for (const minutes of [80, undefined])
+    for (const c of CLOCKS)
+      for (const start of [NOW - 60 * MIN, undefined])
+        for (const el of ["card", "badge"] as const)
+          it(`${minutes === undefined ? "minutes missing" : "minutes 80"} × clock ${c} × start ${start === undefined ? "unknown" : "known"} × ${el}`, () => {
+            vi.useFakeTimers();
+            vi.setSystemTime(new Date(NOW));
+            try {
+              const s = {
+                integration: "manual",
+                deviceId: "d1",
+                serviceDeviceId: "d1",
+                available: true,
+                status: "heating",
+                currentTemp: 40,
+                targetTemp: 72,
+                heatUpMinutes: 90,
+                readyEtaMinutes: minutes,
+                readyAtIso: clockIso(c),
+                entities: {},
+              } as unknown as SaunaState;
+              const hass = {
+                states: {},
+                config: { unit_system: { temperature: "°C" } },
+              } as unknown as Hass;
+              const widget = el === "card" ? new SaunaCard() : new SaunaBadge();
+              const priv = widget as unknown as {
+                hass: Hass;
+                _sessionStart: { _start?: number };
+                _displayState(x: SaunaState): SaunaState;
+              };
+              priv.hass = hass;
+              priv._sessionStart._start = start;
+              const ds = priv._displayState(s);
+              const expected = at(minutes, c);
+              expect(ds.readyAtIso).toBe(
+                expected === undefined
+                  ? undefined
+                  : new Date(expected).toISOString(),
+              );
+              expect(ds.readyEtaMinutes).toBe(
+                expected === undefined
+                  ? undefined
+                  : Math.max(1, Math.round((expected - NOW) / MIN)),
+              );
+            } finally {
+              vi.useRealTimers();
+            }
+          });
 });
