@@ -22,6 +22,7 @@ class CounterModel {
   visits = 0;
   minutes = 0;
   readonly gap = 5;
+  readonly outage = 60;
   minVisit = 10;
 
   /** Move the clock, finishing the gap timer when it falls due. */
@@ -77,9 +78,9 @@ class CounterModel {
       if (this.open) {
         const last = this.lastOn ?? 0;
         const started = this.started ?? 0;
-        // A restored visit that is older than the gap, or began after the
-        // last sighting (a crash), is not this one.
-        if (last < started || last < this.now - this.gap * 60_000) {
+        // A restored visit that is older than the outage limit, or began
+        // after the last sighting (a crash), is not this one.
+        if (last < started || last < this.now - this.outage * 60_000) {
           this.settle();
         }
       }
@@ -290,48 +291,58 @@ describe("the counter example's rules", () => {
 });
 
 describe("a restored visit after an interruption", () => {
-  // Hand-written outcomes: [visits, minutes] after the world settles.
-  // The visit opens at 0 and the sauna runs to 30; the interruption comes then.
-  // After it the copy is on (the sauna runs to 120) or off.
+  // Hand-written outcomes: [visits, minutes] after the world settles. The
+  // visit opens at 0 and the sauna runs to 30; the interruption comes then,
+  // and after it the copy is on (the sauna runs 30 more minutes) or off.
   const expected: Record<string, [number, number]> = {
-    // At shutdown last_on is saved as 30, so the old time is known.
-    "shutdown short on": [1, 120],
-    "shutdown short off": [1, 30],
+    // At shutdown (and at unavailability) last_on is saved as 30.
+    "shutdown short on": [1, 62],
+    "shutdown middle on": [1, 90],
     "shutdown long on": [2, 60],
+    "shutdown short off": [1, 30],
+    "shutdown middle off": [1, 30],
     "shutdown long off": [1, 30],
-    // A crash saves nothing: last_on (from before the visit) is behind the
-    // start, so the time is unknown and never counted.
-    "crash short on": [1, 88],
-    "crash short off": [0, 0],
+    // A crash saves nothing: last_on is behind the start, so that time is
+    // unknown and never counted, and the visit starts over.
+    "crash short on": [1, 30],
+    "crash middle on": [1, 30],
     "crash long on": [1, 30],
+    "crash short off": [0, 0],
+    "crash middle off": [0, 0],
     "crash long off": [0, 0],
-    // The source goes unavailable: last_on is saved at 30, like a shutdown.
-    "unavailable short on": [1, 120],
-    "unavailable short off": [1, 30],
+    "unavailable short on": [1, 62],
+    "unavailable middle on": [1, 90],
     "unavailable long on": [2, 60],
+    "unavailable short off": [1, 30],
+    "unavailable middle off": [1, 30],
     "unavailable long off": [1, 30],
   };
+  const lengths = {
+    short: 2, // shorter than the gap
+    middle: 30, // between the gap and the outage limit
+    long: 120, // longer than the outage limit
+  } as const;
 
   for (const kind of ["shutdown", "crash", "unavailable"] as const)
-    for (const length of ["short", "long"] as const)
+    for (const length of ["short", "middle", "long"] as const)
       for (const after of ["on", "off"] as const)
         it(`${kind}, ${length} interruption, sauna ${after} afterwards`, () => {
           const c = m();
-          c.lastOn = -20; // the last sighting of the previous round
+          c.lastOn = min(-20); // the last sighting of the previous round
           c.setRunning("on"); // the visit opens at 0
           c.advance(min(30));
           if (kind === "shutdown") c.shutdown();
           else if (kind === "unavailable") c.setRunning("unavailable");
           // A crash writes nothing.
-          const back = min(30 + (length === "short" ? 2 : 60));
+          const back = min(30 + lengths[length]);
           c.advance(back);
           c.running = after;
           c.restart();
           if (after === "on") {
-            c.advance(min(120));
+            c.advance(back + min(30));
             c.setRunning("off");
           }
-          c.advance(min(200));
+          c.advance(back + min(35));
           expect([c.visits, c.minutes]).toEqual(
             expected[`${kind} ${length} ${after}`],
           );
@@ -359,14 +370,14 @@ describe("a restored visit after an interruption", () => {
     c.setRunning("on");
     c.advance(min(30));
     c.shutdown(); // last_on = 30
-    c.advance(min(90));
+    c.advance(min(120)); // beyond the outage limit
     c.running = "on";
     c.restart(); // stale: the old 30 minutes are counted, a new visit opens
     c.timerFires(); // the old event arrives late
     expect(c.open).toBe(true);
-    c.advance(min(120));
+    c.advance(min(150));
     c.setRunning("off");
-    c.advance(min(125));
+    c.advance(min(155));
     expect(c.visits).toBe(2);
     expect(c.minutes).toBe(60);
   });

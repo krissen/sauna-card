@@ -20,7 +20,7 @@ The example names your running entity exactly once, in the template that makes `
 
 ## 2. The helpers
 
-The helpers hold the state: the visit flag, the start and the last moment the sauna was seen on, the two limits (10 minutes for the shortest visit, 5 for the gap), and the two accumulators. The limits are ordinary numbers you can change, but change them in the YAML: the initial value is applied at every restart. Everything else is restored at every restart.
+The helpers hold the state: the visit flag, the start and the last moment the sauna was seen on, the three limits (10 minutes for the shortest visit, 5 for the gap, 60 for the longest outage inside one visit), and the two accumulators. The limits are ordinary numbers you can change, but change them in the YAML: the initial value is applied at every restart. Everything else is restored at every restart.
 
 ## 3. When a visit ends
 
@@ -30,7 +30,7 @@ Every time the running copy becomes on or off, from any state, the automation re
 
 Every time the copy leaves on, and at shutdown while it is on, the moment is saved as the last time the sauna was seen on. That is always the end of a visit, so the counted time is the time the sauna is known to have run, never the downtime. A visit that ended during a downtime is counted up to the last sighting instead of being dropped.
 
-After a restart the state is reconciled only once the copy is on or off again, which a cloud integration may take a while to report. An interruption longer than the gap becomes a new visit, and the time before a crash is never counted.
+After a restart the state is reconciled only once the copy is on or off again, which a cloud integration may take a while to report. A visit survives an interruption shorter than the outage limit, such as a source that blinks or a slow restart, and an interruption longer than it becomes a new visit. After a crash there is no shutdown event, so the last sighting can be missing: an open visit may then be dropped or shortened, but it is never guessed longer than known, and a length that would come out negative is never counted.
 
 ## 4. The sensors the card reads
 
@@ -146,7 +146,7 @@ input_datetime:
     has_time: true
 
 input_number:
-  # The two limits. Change them here in the YAML, not in the UI: the initial
+  # The three limits. Change them here in the YAML, not in the UI: the initial
   # value is applied at every restart, so a UI change would be lost.
   sauna_gap_minutes:
     name: Sauna gap before a visit ends
@@ -154,6 +154,15 @@ input_number:
     max: 59
     step: 1
     initial: 5
+    unit_of_measurement: "min"
+  # A source that is away (cloud down, slow restart) is unknown time, not off
+  # time: only a longer outage starts a new visit.
+  sauna_outage_minutes:
+    name: Longest outage inside one visit
+    min: 1
+    max: 720
+    step: 1
+    initial: 60
     unit_of_measurement: "min"
   sauna_min_visit_minutes:
     name: Shortest counted visit
@@ -275,12 +284,15 @@ automation:
                         entity_id: input_boolean.sauna_visit_open
                         state: "on"
                       - condition: template
+                        # shortcut: sauna off, HA restarted and the sauna on
+                        # again after the gap but within the outage counts as
+                        # one visit.
                         value_template: >-
                           {{ as_timestamp(states('input_datetime.sauna_last_on'), 0)
                              < as_timestamp(states('input_datetime.sauna_visit_started'), 0)
                              or as_timestamp(states('input_datetime.sauna_last_on'), 0)
                                 < now().timestamp()
-                                  - states('input_number.sauna_gap_minutes') | int(5) * 60 }}
+                                  - states('input_number.sauna_outage_minutes') | int(60) * 60 }}
                     then:
                       - action: script.sauna_settle_visit
                   - if:
