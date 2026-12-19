@@ -147,8 +147,7 @@ Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`,
 On `compact`, any value other than `none` adds a controls row (so the compact
 layout becomes interactive).
 
-The target is stored as whole °C, so with Home Assistant in °F the shown value
-moves by 5 or 6 °F per stepper press (one press is 3 °C).
+The heater only accepts whole °C, so with Home Assistant in °F the target moves by 5 or 6 °F per press (one press is 3 °C).
 
 ## Presets
 
