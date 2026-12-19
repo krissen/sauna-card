@@ -21,8 +21,9 @@ interface HistoryRow {
 }
 
 /**
- * Raw recorded rows for one entity over [start, end], or [] when history is
- * unavailable (no `callWS`, recorder gap, entity not recorded).
+ * Raw recorded rows for one entity over [start, end], or [] when there is
+ * nothing recorded (no `callWS`, recorder gap, entity not recorded). A failed
+ * recorder call rejects: an error is not an empty answer.
  */
 async function fetchRows(
   hass: Hass,
@@ -31,24 +32,20 @@ async function fetchRows(
   end: Date,
 ): Promise<HistoryRow[]> {
   if (!hass.callWS) return [];
-  try {
-    const res = await hass.callWS<Record<string, HistoryRow[]>>({
-      type: "history/history_during_period",
-      start_time: start.toISOString(),
-      end_time: end.toISOString(),
-      entity_ids: [entityId],
-      // Include the state at start_time so a curve that began before the window
-      // still has a leading point; take every change for a smooth line; drop
-      // attributes — we only read the state.
-      include_start_time_state: true,
-      significant_changes_only: false,
-      minimal_response: true,
-      no_attributes: true,
-    });
-    return res?.[entityId] ?? [];
-  } catch {
-    return [];
-  }
+  const res = await hass.callWS<Record<string, HistoryRow[]>>({
+    type: "history/history_during_period",
+    start_time: start.toISOString(),
+    end_time: end.toISOString(),
+    entity_ids: [entityId],
+    // Include the state at start_time so a curve that began before the window
+    // still has a leading point; take every change for a smooth line; drop
+    // attributes - we only read the state.
+    include_start_time_state: true,
+    significant_changes_only: false,
+    minimal_response: true,
+    no_attributes: true,
+  });
+  return res?.[entityId] ?? [];
 }
 
 /**

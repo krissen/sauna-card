@@ -93,12 +93,12 @@ describe("fetchHistory", () => {
     ).toEqual([]);
   });
 
-  it("returns [] when the websocket call rejects", async () => {
+  it("rejects when the websocket call rejects (an error is not empty)", async () => {
     const callWS = vi.fn().mockRejectedValue(new Error("boom"));
     const hass = { states: {}, callWS } as unknown as Hass;
-    expect(
-      await fetchHistory(hass, "sensor.t", new Date(0), new Date(1)),
-    ).toEqual([]);
+    await expect(
+      fetchHistory(hass, "sensor.t", new Date(0), new Date(1)),
+    ).rejects.toThrow("boom");
   });
 
   it.each(NUMERIC_CASES)(
