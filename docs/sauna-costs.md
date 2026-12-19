@@ -76,7 +76,13 @@ The example is also a file you can download: [sauna_costs.yaml](examples/sauna_c
 
 A package gathers configuration for several integrations in one file, and Home Assistant's [package documentation](https://www.home-assistant.io/docs/configuration/packages/) explains how to include it. To install the example:
 
-1. Enable packages in `configuration.yaml` with `packages: !include_dir_named packages`.
+1. Enable packages in `configuration.yaml`. The line belongs under `homeassistant:`; if you already have that section, add only the second line to it:
+
+   ```yaml
+   homeassistant:
+     packages: !include_dir_named packages
+   ```
+
 2. Save the example as `packages/sauna_costs.yaml`.
 3. Replace `sensor.YOUR_SAUNA_ENERGY` with your sauna's energy sensor, and the example values with your own.
 4. Restart Home Assistant.
