@@ -121,6 +121,25 @@ export function pickSession(
   return undefined;
 }
 
+/** A history candidate that must be checked against the energy before use. */
+interface Candidate {
+  historyKey: string;
+  energyId: string;
+  unit?: string;
+  session: SwitchSession;
+  retryAt: number;
+  tries: number;
+  inflight: boolean;
+}
+
+const windowOf = (s: SwitchSession): SessionWindow => ({
+  start: s.onTime,
+  end: s.offTime,
+  costStart: s.onTime,
+  costEnd: s.offTime,
+  approximate: false,
+});
+
 interface SessionWindow {
   /** The times shown to the user. */
   start: number;
@@ -176,6 +195,10 @@ export class LastSessionController {
   private _seq = 0;
   private _now = 0;
   private _costReady = false;
+  /** Set on dispose, so a late answer is dropped. */
+  private _disposed = false;
+  /** A history candidate waiting for its energy check. */
+  private _candidate?: Candidate;
   private _snapshot: LastSessionSnapshot = {};
   /** Re-runs the last sync, so an async answer is used at once. */
   private _resync?: () => void;
@@ -192,10 +215,12 @@ export class LastSessionController {
   }
 
   get disposed(): boolean {
-    return this._tracker.disposed;
+    return this._disposed || this._tracker.disposed;
   }
 
   dispose(): void {
+    this._disposed = true;
+    this._candidate = undefined;
     this._tracker.dispose();
   }
 
@@ -283,18 +308,28 @@ export class LastSessionController {
     const durId = state?.entities.lastSessionDuration;
     // The duration alone does not change between two sessions of the same
     // length, but the running entity's last change does.
-    const key = `${entityId}|${hass.states[entityId]?.last_changed ?? ""}|${durId ? (hass.states[durId]?.last_updated ?? "") : ""}`;
-    if (key === this._historyKey) return;
+    const key = this._currentHistoryKey()!;
+    if (key === this._historyKey) {
+      this._checkCandidate();
+      return;
+    }
     const attempt = this._historyAttempt;
-    if (attempt && attempt.key === key && this._now < attempt.retryAt) return;
+    if (attempt && attempt.key === key && this._now < attempt.retryAt) {
+      this._checkCandidate();
+      return;
+    }
     // One request per key at a time; a new key asks at once and a bumped
     // sequence drops the old key's answer.
     this._historyAttempt = { key, retryAt: Infinity };
+    // Another session or another length: nothing built for the old one is
+    // shown, and a pending candidate is dropped.
+    this._exact = undefined;
+    this._candidate = undefined;
     const seq = ++this._seq;
     const end = new Date(this._now);
     const start = new Date(end.getTime() - HISTORY_DAYS * 86_400_000);
     void fetchSessionsAnswer(hass, entityId, start, end).then((answer) => {
-      if (seq !== this._seq) return; // a newer request is out
+      if (this._disposed || seq !== this._seq) return; // gone, or a newer one
       if (answer.status === "error") {
         // Not "no session": retry at the tracker's pace.
         this._historyAttempt = { key, retryAt: this._now + RETRY_MS };
@@ -313,56 +348,91 @@ export class LastSessionController {
           !(durId !== undefined && duration === undefined)
             ? pickSession(mergeSessions(answer.value.sessions), duration)
             : undefined;
-        const accept = (): void => {
-          if (!match) return;
-          this._exact = {
-            start: match.onTime,
-            end: match.offTime,
-            costStart: match.onTime,
-            costEnd: match.offTime,
-            approximate: false,
-          };
-          this._exactFor = duration;
-        };
-        this._exact = undefined;
         const energyId = this._state?.entities.energy;
         const wantEnergy = this._state?.lastSessionEnergy;
-        if (
-          match &&
-          durId === undefined &&
-          wantEnergy !== undefined &&
-          energyId === undefined
-        ) {
-          // Nothing to check the candidate against, and the energy shown is
-          // the integration's: rather no times than another session's.
-          return;
-        }
-        if (
-          match &&
-          durId === undefined &&
-          energyId !== undefined &&
-          wantEnergy !== undefined
-        ) {
+        if (match && durId === undefined && wantEnergy !== undefined) {
           // No length to compare with, but the energy still comes from the
           // integration's last session: the candidate's own energy must agree
-          // before its times are shown.
-          void fetchStatisticChange(
-            hass,
-            energyId,
-            { fixed: { start: match.onTime, end: match.offTime } },
-            ENERGY_UNITS,
-          ).then((result) => {
-            const got = result.status === "value" ? result.value : undefined;
-            const slack = Math.max(1, wantEnergy * 0.2);
-            if (got !== undefined && Math.abs(got - wantEnergy) <= slack) {
-              accept();
-              this._resync?.();
-              this._onUpdate();
-            }
-          });
-        } else {
-          accept();
+          // before its times are shown. Without an energy sensor there is
+          // nothing to check it against, so the times stay hidden.
+          if (energyId !== undefined) {
+            this._candidate = {
+              historyKey: key,
+              energyId,
+              unit: entityUnit(hass, energyId),
+              session: match,
+              retryAt: 0,
+              tries: 0,
+              inflight: false,
+            };
+          }
+        } else if (match) {
+          this._exact = windowOf(match);
+          this._exactFor = duration;
         }
+      }
+      this._resync?.();
+      this._onUpdate();
+    });
+  }
+
+  /**
+   * Check a pending history candidate against the energy statistic, with the
+   * same rules as the other requests: one at a time, a retry after a failure or
+   * before the statistics can cover the session, and a dropped answer when the
+   * candidate is no longer the current one.
+   */
+  private _checkCandidate(): void {
+    const cand = this._candidate;
+    const hass = this._hass;
+    const energyId = this._state?.entities.energy;
+    const want = this._state?.lastSessionEnergy;
+    if (
+      !cand ||
+      !hass?.callWS ||
+      energyId === undefined ||
+      want === undefined
+    ) {
+      return;
+    }
+    if (cand.inflight) return;
+    if (
+      energyId !== cand.energyId ||
+      entityUnit(hass, energyId) !== cand.unit
+    ) {
+      // The energy source changed: an answer would be for another figure.
+      this._candidate = undefined;
+      return;
+    }
+    if (
+      this._now < Math.max(cand.session.offTime + COST_MARGIN_MS, cand.retryAt)
+    ) {
+      // The statistics cannot cover the session's end yet, or it is backing off.
+      return;
+    }
+    cand.inflight = true;
+    void fetchStatisticChange(
+      hass,
+      energyId,
+      { fixed: { start: cand.session.onTime, end: cand.session.offTime } },
+      ENERGY_UNITS,
+    ).then((result) => {
+      cand.inflight = false;
+      if (this._disposed || this._candidate !== cand) return;
+      if (!this._candidateCurrent(cand)) {
+        this._candidate = undefined;
+        return;
+      }
+      const got = result.status === "value" ? result.value : undefined;
+      const slack = Math.max(1, want * 0.2);
+      if (got !== undefined && Math.abs(got - want) <= slack) {
+        this._exact = windowOf(cand.session);
+        this._exactFor = this._state?.lastSessionDuration;
+        this._candidate = undefined;
+      } else {
+        cand.tries += 1;
+        if (cand.tries >= MAX_INCREASE_TRIES) this._candidate = undefined;
+        else cand.retryAt = this._now + RETRY_MS;
       }
       this._resync?.();
       this._onUpdate();
@@ -383,12 +453,14 @@ export class LastSessionController {
     if (duration === undefined || !countId) return;
     const key = `${countId}|${hass.states[countId]?.state ?? ""}`;
     if (key === this._increaseKey || this._fetchingIncrease) return;
-    const attempt = this._increaseAttempt;
-    if (attempt && attempt.key === key && this._now < attempt.retryAt) return;
-    const tries = attempt && attempt.key === key ? attempt.tries + 1 : 0;
-    this._increaseAttempt = { key, retryAt: Infinity, tries };
+    const prev = this._increaseAttempt;
+    if (prev && prev.key === key && this._now < prev.retryAt) return;
+    const tries = prev && prev.key === key ? prev.tries + 1 : 0;
+    const attempt = { key, retryAt: Infinity, tries };
+    this._increaseAttempt = attempt;
     this._fetchingIncrease = true;
     void lastIncreaseTime(hass, countId, this._now).then((answer) => {
+      if (this._disposed || this._increaseAttempt !== attempt) return;
       this._fetchingIncrease = false;
       if (answer.failed) {
         this._increaseAttempt = { key, retryAt: this._now + RETRY_MS, tries };
@@ -396,9 +468,9 @@ export class LastSessionController {
         // Never keep a previous session's window under a new counter value.
         this._lastIncreaseHour = undefined;
         this._fallback = undefined;
-        const count = Number.parseFloat(hass.states[countId]?.state ?? "0");
+        const count = toNumber(hass.states[countId]?.state);
         const more =
-          Number.isFinite(count) && count > 0 && tries < MAX_INCREASE_TRIES;
+          count !== undefined && count > 0 && tries < MAX_INCREASE_TRIES;
         if (more) {
           this._increaseAttempt = { key, retryAt: this._now + RETRY_MS, tries };
         } else {
@@ -437,6 +509,27 @@ export class LastSessionController {
       this._resync?.();
       this._onUpdate();
     });
+  }
+
+  /** Whether the candidate still belongs to the current history key and
+   * energy source. */
+  private _candidateCurrent(cand: Candidate): boolean {
+    const energyId = this._state?.entities.energy;
+    return (
+      cand.historyKey === this._currentHistoryKey() &&
+      energyId === cand.energyId &&
+      entityUnit(this._hass, energyId) === cand.unit
+    );
+  }
+
+  /** The history request key for the current state. */
+  private _currentHistoryKey(): string | undefined {
+    const hass = this._hass;
+    const state = this._state;
+    const entityId = state?.entities.power ?? state?.entities.heating;
+    if (!hass || !entityId) return undefined;
+    const durId = state?.entities.lastSessionDuration;
+    return `${entityId}|${hass.states[entityId]?.last_changed ?? ""}|${durId ? (hass.states[durId]?.last_updated ?? "") : ""}`;
   }
 
   private _recompute(): void {

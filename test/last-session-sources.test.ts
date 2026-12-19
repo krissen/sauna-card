@@ -34,7 +34,12 @@ const ALL_MAP: Record<string, string> = {
 
 function makeHass(
   callWS: Hass["callWS"],
-  opts: { duration?: string; durationUpdated?: number } = {},
+  opts: {
+    duration?: string;
+    durationUpdated?: number;
+    energyId?: string;
+    energyUnit?: string;
+  } = {},
 ): Hass {
   const reg: Record<string, [string, string]> = {
     [POWER]: ["harvia_sauna", "power"],
@@ -48,10 +53,10 @@ function makeHass(
   const states: Record<string, HassEntityState> = {
     [POWER]: { entity_id: POWER, state: "off", attributes: {} },
     [RECORDS]: { entity_id: RECORDS, state: "15", attributes: {} },
-    [ENERGY]: {
-      entity_id: ENERGY,
+    [opts.energyId ?? ENERGY]: {
+      entity_id: opts.energyId ?? ENERGY,
       state: "500",
-      attributes: { unit_of_measurement: "kWh" },
+      attributes: { unit_of_measurement: opts.energyUnit ?? "kWh" },
     },
     [BATHING]: {
       entity_id: BATHING,
@@ -197,6 +202,177 @@ describe("last session sources", () => {
       });
     });
   }
+
+  // ---- the energy check of a candidate without a length ----
+
+  /** A callWS whose energy check the test answers, with every message kept. */
+  function deferredEnergyWS(): {
+    callWS: Hass["callWS"];
+    resolveEnergy: (v: unknown) => void;
+    rejectEnergy: (e: unknown) => void;
+  } {
+    let pending:
+      | { resolve: (v: unknown) => void; reject: (e: unknown) => void }
+      | undefined;
+    const mock = vi.fn((msg: HassWsMessage) => {
+      if (msg.type === "history/history_during_period") {
+        return Promise.resolve({
+          [POWER]: [
+            { s: "on", lu: on / 1000 },
+            { s: "off", lu: off / 1000 },
+          ],
+        });
+      }
+      if (msg.type === "recorder/statistics_during_period") {
+        const id = (msg.statistic_ids as string[])[0];
+        return Promise.resolve({ [id]: [{ start: base, change: 1 }] });
+      }
+      if (msg.type === "recorder/statistic_during_period") {
+        return new Promise((resolve, reject) => {
+          pending = { resolve, reject };
+        });
+      }
+      return Promise.resolve({});
+    });
+    return {
+      callWS: mock as unknown as Hass["callWS"],
+      resolveEnergy: (v) => pending!.resolve(v),
+      rejectEnergy: (e) => pending!.reject(e),
+    };
+  }
+
+  /** A card without a length entity, so the history candidate is checked
+   * against the energy. */
+  async function mountWithoutLength(
+    callWS: Hass["callWS"],
+    map: Record<string, string> = {
+      power: POWER,
+      energy: ENERGY,
+      lastSessionEnergy: LAST_ENERGY,
+    },
+  ): Promise<SaunaCard> {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: map,
+      dashboard_tiles: ["last_session_start", "last_session_end"],
+    } as Partial<SaunaCardConfig>);
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = makeHass(callWS);
+    await settle(card);
+    return card;
+  }
+
+  for (const [name, change] of [
+    [
+      "unit change",
+      (card: SaunaCard) =>
+        (card.hass = makeHass((card.hass as Hass).callWS!, {
+          energyUnit: "MWh",
+        })),
+    ],
+    [
+      "config change",
+      (card: SaunaCard) => {
+        card.setConfig({
+          type: "custom:sauna-card",
+          integration: "manual",
+          entity_map: {
+            power: POWER,
+            energy: "sensor.other_energy",
+            lastSessionEnergy: LAST_ENERGY,
+          },
+          dashboard_tiles: ["last_session_start", "last_session_end"],
+        } as Partial<SaunaCardConfig>);
+      },
+    ],
+    [
+      "new session",
+      (card: SaunaCard) => {
+        (card.hass!.states[POWER] as { last_changed: string }).last_changed =
+          new Date(on + 1000).toISOString();
+      },
+    ],
+  ] as const) {
+    it(`drops the energy check after a ${name} while it is out`, async () => {
+      const ws = deferredEnergyWS();
+      const card = await mountWithoutLength(ws.callWS);
+      change(card);
+      card.hass = { ...card.hass! }; // one update with the change
+      ws.resolveEnergy({ change: 6 });
+      await settle(card);
+      expect(snapshot(card).start).toBeUndefined();
+      expect(snapshot(card).end).toBeUndefined();
+    });
+  }
+
+  it("drops the energy check after a disconnection", async () => {
+    const ws = deferredEnergyWS();
+    const card = await mountWithoutLength(ws.callWS);
+    card.remove(); // disconnected: the controllers are disposed
+    ws.resolveEnergy({ change: 6 });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(snapshot(card).start).toBeUndefined();
+  });
+
+  it("retries the energy check after a failure", async () => {
+    const ws = deferredEnergyWS();
+    const card = await mountWithoutLength(ws.callWS);
+    ws.rejectEnergy(new Error("boom"));
+    await settle(card);
+    expect(snapshot(card).start).toBeUndefined();
+    // Five minutes later it asks again and the answer is good.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5 * 60_000);
+    card.hass = { ...card.hass! };
+    await settle(card);
+    ws.resolveEnergy({ change: 6 });
+    await settle(card);
+    expect(snapshot(card).start).toBe(on);
+    expect(snapshot(card).end).toBe(off);
+  });
+
+  it("waits for the statistics to cover a session that just ended", async () => {
+    const ws = deferredEnergyWS();
+    // The session ends right now: the energy check must wait for the margin.
+    const card = await mountWithoutLength(ws.callWS);
+    expect(snapshot(card).start).toBeUndefined();
+    // Once the clock is past the margin, the check goes out and is accepted.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60_000);
+    card.hass = { ...card.hass! };
+    await settle(card);
+    ws.resolveEnergy({ change: 6 });
+    await settle(card);
+    expect(snapshot(card).start).toBeDefined();
+  });
+
+  it("clears a shown window when the energy value has no sensor", async () => {
+    const ws = sourceWS();
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: ALL_MAP,
+      dashboard_tiles: ["last_session_start", "last_session_end"],
+    } as Partial<SaunaCardConfig>);
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = makeHass(ws.callWS);
+    await settle(card);
+    expect(snapshot(card).start).toBe(on);
+    // The length goes away and the energy sensor is not mapped: nothing left
+    // to verify a candidate with, so the shown window must go too.
+    card.setConfig({
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: { power: POWER, lastSessionEnergy: LAST_ENERGY },
+      dashboard_tiles: ["last_session_start", "last_session_end"],
+    } as Partial<SaunaCardConfig>);
+    card.hass = { ...card.hass! };
+    await settle(card);
+    expect(snapshot(card).start).toBeUndefined();
+  });
 
   it("shows nothing from history while the length is unavailable, then looks up again", async () => {
     const ws = sourceWS();
