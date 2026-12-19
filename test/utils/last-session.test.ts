@@ -428,6 +428,76 @@ describe("LastSessionController", () => {
     vi.restoreAllMocks();
   });
 
+  it("re-asks an empty history answer while the fallback shows, then stops", async () => {
+    let rows: Array<{ s: string; lu: number }> = [];
+    let clock = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      if (msg.type === "history/history_during_period") {
+        return Promise.resolve(rows.length ? { [HEAT]: rows } : {});
+      }
+      return Promise.resolve({});
+    });
+    const hass = makeHass(callWS as unknown as Hass["callWS"], clock);
+    const c = new LastSessionController(() => {});
+    const run = (): void =>
+      c.sync(hass, stateWith(), new Set(["start"]), { lang: "en" });
+    const asks = (): number =>
+      callWS.mock.calls.filter(
+        (m) => (m[0] as HassWsMessage).type === "history/history_during_period",
+      ).length;
+    run();
+    await flush();
+    await flush();
+    expect(c.snapshot.start).toBeUndefined();
+    const asked = asks();
+    // Within the interval nothing is asked again, however many updates.
+    clock += 60_000;
+    for (let i = 0; i < 20; i++) {
+      run();
+      await flush();
+    }
+    expect(asks()).toBe(asked);
+    // The recorder catches up: the retry finds the session.
+    const onAt = clock - 3600_000;
+    rows = [
+      { s: "on", lu: onAt / 1000 },
+      { s: "off", lu: (clock - 1800_000) / 1000 },
+    ];
+    clock += 5 * 60_000;
+    run();
+    for (let i = 0; i < 3; i++) await flush();
+    expect(c.snapshot.start).toBe(onAt);
+    c.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("stops re-asking an empty history answer after the hour horizon", async () => {
+    let clock = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const callWS = vi.fn(() => Promise.resolve({}) as Promise<unknown>);
+    const hass = makeHass(callWS as unknown as Hass["callWS"], clock);
+    const c = new LastSessionController(() => {});
+    const run = (): void =>
+      c.sync(hass, stateWith(), new Set(["start"]), { lang: "en" });
+    const asks = (): number => callWS.mock.calls.length;
+    run();
+    await flush();
+    await flush();
+    const asked = asks();
+    // Past the horizon the retry runs once and then stops.
+    clock += 61 * 60_000;
+    run();
+    await flush();
+    expect(asks()).toBe(asked + 1);
+    clock += 5 * 60_000;
+    run();
+    await flush();
+    expect(asks()).toBe(asked + 1);
+    c.dispose();
+    vi.restoreAllMocks();
+  });
+
   // ---- an answer that belongs to the previous session ----
 
   /** A counter that can move, with hour rows the test can replace. */

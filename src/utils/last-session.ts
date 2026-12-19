@@ -50,6 +50,10 @@ const HISTORY_DAYS = 10;
 
 /** A failed request is retried at the tracker's revalidation pace. */
 const RETRY_MS = 5 * 60_000;
+/** How long after the first empty history answer the recorder is asked again.
+ * It writes with a delay, so the answer right after a pass can be empty, but
+ * an installation without any history must not be asked forever. */
+const EMPTY_RETRY_HORIZON_MS = 60 * 60_000;
 
 /**
  * How many times an empty increase answer is retried while the counter is
@@ -180,6 +184,9 @@ export class LastSessionController {
   /** The history request in flight or waiting to be retried, per key: at
    * most one is out. */
   private _historyAttempt?: { key: string; retryAt: number };
+  /** When the first empty history answer for this pass came: the recorder is
+   * given at most EMPTY_RETRY_HORIZON_MS from then to catch up. */
+  private _emptySince?: number;
   /** The counter key already answered, and the hour it last moved in. */
   private _increaseKey?: string;
   /** The increase request in flight or waiting to be retried, per key. */
@@ -309,11 +316,14 @@ export class LastSessionController {
     // The duration alone does not change between two sessions of the same
     // length, but the running entity's last change does.
     const key = this._currentHistoryKey()!;
-    if (key === this._historyKey) {
+    const attempt = this._historyAttempt;
+    // A retry for the same key is due after an empty answer even though the
+    // key is already answered: the fallback keeps showing meanwhile.
+    const retryDue = attempt?.key === key && this._now >= attempt.retryAt;
+    if (key === this._historyKey && !retryDue) {
       this._checkCandidate();
       return;
     }
-    const attempt = this._historyAttempt;
     if (attempt && attempt.key === key && this._now < attempt.retryAt) {
       this._checkCandidate();
       return;
@@ -321,10 +331,14 @@ export class LastSessionController {
     // One request per key at a time; a new key asks at once and a bumped
     // sequence drops the old key's answer.
     this._historyAttempt = { key, retryAt: Infinity };
-    // Another session or another length: nothing built for the old one is
-    // shown, and a pending candidate is dropped.
-    this._exact = undefined;
-    this._candidate = undefined;
+    if (key !== this._historyKey) {
+      // Another session or another length: nothing built for the old one is
+      // shown, and a pending candidate is dropped. A retry for the same key
+      // keeps them.
+      this._emptySince = undefined;
+      this._exact = undefined;
+      this._candidate = undefined;
+    }
     const seq = ++this._seq;
     const end = new Date(this._now);
     const start = new Date(end.getTime() - HISTORY_DAYS * 86_400_000);
@@ -336,6 +350,15 @@ export class LastSessionController {
       } else {
         this._historyKey = key;
         this._historyAnswered = true;
+        if (answer.status === "empty") {
+          // The fallback shows now, but the recorder may still be writing:
+          // ask again for a while (never on every update).
+          this._emptySince ??= this._now;
+          this._historyAttempt =
+            this._now - this._emptySince > EMPTY_RETRY_HORIZON_MS
+              ? { key, retryAt: Infinity }
+              : { key, retryAt: this._now + RETRY_MS };
+        }
         // Only a session that can be the integration's last one is used; the
         // displayed length and energy are the integration's, so the times must
         // belong to the same session.
