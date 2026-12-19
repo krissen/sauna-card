@@ -1403,6 +1403,7 @@ export class SaunaCard extends LitElement {
           ? this._t("action.turn_off")
           : cost
             ? html`<span>${this._t("action.start_session")}</span
+                ><span class="cta-gap" aria-hidden="true"></span
                 ><span class="cost"
                   >(${cost.text}${cost.unit ? ` ${cost.unit}` : ""})</span
                 >`
@@ -2349,16 +2350,26 @@ export class SaunaCard extends LitElement {
       opacity: 0.5;
       cursor: default;
     }
-    /* Start button with the cost of starting now: label and amount spread
-       evenly (equal air before, between and after), wrapping instead of
-       overflowing on a narrow card. */
+    /* Start button with the cost of starting now. The free width is split
+       5:2:5: a sixth between the label and the amount (half of the old
+       space-evenly third), five twelfths on each side, so the two stay centred
+       together. It wraps instead of overflowing on a narrow card, and never
+       puts the label and amount closer than 8 px on one line. */
     .btn.with-cost {
       display: flex;
       align-items: center;
-      justify-content: space-evenly;
       flex-wrap: wrap;
-      gap: 2px 8px;
+      gap: 2px 0;
       text-align: center;
+    }
+    .btn.with-cost::before,
+    .btn.with-cost::after {
+      content: "";
+      flex: 5 1 0;
+    }
+    .btn.with-cost .cta-gap {
+      flex: 2 1 0;
+      min-width: 8px;
     }
     .btn.with-cost span {
       min-width: 0;

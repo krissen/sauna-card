@@ -243,6 +243,11 @@ describe("cost items in the card", () => {
     expect(btn.classList.contains("with-cost")).toBe(true);
     expect(norm(btn.querySelector(".cost")?.textContent)).toBe("(25 kr)");
     expect(btn.textContent).toContain("Starta session");
+    // label, a single spacing element, amount: the free width is split 5:2:5
+    // (the middle gap is half of the sides' pair), not 1:1:1.
+    const kids = [...btn.children] as HTMLElement[];
+    expect(kids.map((el) => el.className)).toEqual(["", "cta-gap", "cost"]);
+    expect(kids[1].getAttribute("aria-hidden")).toBe("true");
     // Running: the button stops the sauna, so no cost is shown on it.
     card.hass = makeHass({
       power: "on",
@@ -323,6 +328,8 @@ describe("cost items in the card", () => {
     );
     const btn = card.shadowRoot!.querySelector(".cta button")!;
     expect(btn.querySelector(".cost")).toBeNull();
+    expect(btn.querySelector(".cta-gap")).toBeNull();
+    expect(btn.classList.contains("with-cost")).toBe(false);
     expect(btn.textContent?.trim()).toBe("Starta session");
   });
 
