@@ -61,16 +61,61 @@ export async function fetchStatisticChange(
  * Identity of the period containing `now`: stable inside one calendar week,
  * month or year, so a shift can be told apart from a value refresh. Rolling
  * windows have no boundary and keep one key (they move with the clock).
+ *
+ * The calendar is Home Assistant's, not the browser's: the recorder resolves
+ * week, month and year in the HA instance's time zone (statistics.py aligns
+ * with `dt_util.as_local`, and the week starts on Monday, see
+ * `statistics_during_period` and `resolve_period`). `timeZone` is
+ * `hass.config.time_zone`; when it is missing or not a valid IANA name the
+ * browser's zone is used.
  */
-export function periodKey(period: StatisticPeriod, now: Date): string {
+export function periodKey(
+  period: StatisticPeriod,
+  now: Date,
+  timeZone?: string,
+): string {
   if ("days" in period) return `rolling:${period.days}`;
-  const y = now.getFullYear();
-  if (period.calendar === "year") return `year:${y}`;
-  if (period.calendar === "month") return `month:${y}-${now.getMonth()}`;
-  // Week: Monday-based, matching Home Assistant's default first weekday.
-  const d = new Date(y, now.getMonth(), now.getDate());
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  return `week:${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  const { year, month, day } = zonedDate(now, timeZone);
+  if (period.calendar === "year") return `year:${year}`;
+  // 0-based month, like Date.getMonth(), so the key format is unchanged.
+  if (period.calendar === "month") return `month:${year}-${month - 1}`;
+  // Week: Monday-based, matching the recorder (`weekday()` in statistics.py and
+  // WEEKDAYS[0] == "mon" as resolve_period's default).
+  const d = new Date(Date.UTC(year, month - 1, day));
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return `week:${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`;
+}
+
+/** The calendar date `now` has in a time zone (the browser's when absent or
+ * invalid). */
+function zonedDate(
+  now: Date,
+  timeZone?: string,
+): { year: number; month: number; day: number } {
+  const opts: Intl.DateTimeFormatOptions = {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  };
+  let fmt: Intl.DateTimeFormat;
+  try {
+    fmt = new Intl.DateTimeFormat(
+      "en-US",
+      timeZone ? { ...opts, timeZone } : opts,
+    );
+  } catch {
+    // An invalid IANA name must not break the card: use the browser's zone.
+    fmt = new Intl.DateTimeFormat("en-US", opts);
+  }
+  const parts: Record<string, string> = {};
+  for (const p of fmt.formatToParts(now)) {
+    if (p.type !== "literal") parts[p.type] = p.value;
+  }
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+  };
 }
 
 /** What one tracker slot should show. */
@@ -218,6 +263,7 @@ export class StatisticTracker {
     const identity = `${slot.query.statisticId}|${periodKey(
       slot.query.period,
       new Date(now),
+      this._hass?.config?.time_zone,
     )}`;
     if (slot.identity !== identity) {
       slot.identity = identity;
@@ -264,6 +310,7 @@ export class StatisticTracker {
       const current = `${slot.query.statisticId}|${periodKey(
         slot.query.period,
         new Date(),
+        this._hass?.config?.time_zone,
       )}`;
       if (current !== identity) {
         this._maybeFetch(slotId, slot, Date.now());

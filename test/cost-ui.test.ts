@@ -35,6 +35,7 @@ function makeHass(
     sensors?: Record<string, SensorSpec>;
     power?: string;
     currency?: string;
+    timeZone?: string;
   } = {},
 ): Hass {
   const entities: Record<string, HassRegistryEntry> = {};
@@ -68,7 +69,10 @@ function makeHass(
     entities,
     devices: { [DEVICE]: { id: DEVICE, name: "Bastu" } },
     locale: { language: "sv" },
-    config: opts.currency ? { currency: opts.currency } : {},
+    config: {
+      ...(opts.currency ? { currency: opts.currency } : {}),
+      ...(opts.timeZone ? { time_zone: opts.timeZone } : {}),
+    },
     callWS: opts.callWS,
   } as unknown as Hass;
 }
@@ -462,6 +466,41 @@ describe("cost items in the card", () => {
     await vi.advanceTimersByTimeAsync(0);
     await card.updateComplete;
     expect(tileValues(card)).toEqual([]); // never the old month's 5 kr
+  });
+
+  it("hides a period when the shift happens in Home Assistant's time zone", async () => {
+    vi.useFakeTimers();
+    // Sunday afternoon in Stockholm, but already Monday in Auckland.
+    vi.setSystemTime(new Date("2026-06-21T11:30:00Z"));
+    const ws = deferredWS({ "history/history_during_period": {} });
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      cost_entities: { total: TOTAL },
+      dashboard_tiles: ["cost_week"],
+    });
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = makeHass({
+      callWS: ws.callWS,
+      timeZone: "Pacific/Auckland",
+      sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+    });
+    await card.updateComplete;
+    ws.resolve(0, { change: 5 });
+    await vi.advanceTimersByTimeAsync(0);
+    await card.updateComplete;
+    expect(tileValues(card)).toEqual(["5 kr"]);
+
+    // 12:30Z: Monday 00:30 in Auckland, still Sunday in the browser's zone.
+    vi.setSystemTime(new Date("2026-06-21T12:30:00Z"));
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await card.updateComplete;
+    expect(tileValues(card)).toEqual([]);
+    ws.reject(1, new Error("boom"));
+    await vi.advanceTimersByTimeAsync(0);
+    await card.updateComplete;
+    expect(tileValues(card)).toEqual([]);
   });
 });
 

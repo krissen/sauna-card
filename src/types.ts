@@ -47,6 +47,8 @@ export interface Hass {
   config?: {
     unit_system?: { temperature?: string };
     currency?: string;
+    /** Home Assistant's time zone (IANA name), for calendar periods. */
+    time_zone?: string;
   };
   callService?: (
     domain: string,

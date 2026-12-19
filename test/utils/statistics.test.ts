@@ -125,6 +125,215 @@ describe("periodKey", () => {
   });
 });
 
+// The calendar belongs to Home Assistant, not the browser: these instants
+// straddle a week/month/year boundary in the given zone. The expected keys were
+// computed independently with Python's zoneinfo (Monday-based weeks, 0-based
+// month in the key).
+const ZONE_CASES: Array<
+  [string, "week" | "month" | "year", string, string, string, string]
+> = [
+  [
+    "Europe/Stockholm",
+    "week",
+    "2026-06-21T21:30:00Z",
+    "2026-06-21T22:30:00Z",
+    "week:2026-5-15",
+    "week:2026-5-22",
+  ],
+  [
+    "Europe/Stockholm",
+    "month",
+    "2026-06-30T21:30:00Z",
+    "2026-06-30T22:30:00Z",
+    "month:2026-5",
+    "month:2026-6",
+  ],
+  [
+    "Europe/Stockholm",
+    "year",
+    "2026-12-31T22:30:00Z",
+    "2026-12-31T23:30:00Z",
+    "year:2026",
+    "year:2027",
+  ],
+  [
+    "Europe/Stockholm",
+    "week",
+    "2026-10-25T22:30:00Z",
+    "2026-10-25T23:30:00Z",
+    "week:2026-9-19",
+    "week:2026-9-26",
+  ],
+  [
+    "Europe/Stockholm",
+    "week",
+    "2026-09-27T21:30:00Z",
+    "2026-09-27T22:30:00Z",
+    "week:2026-8-21",
+    "week:2026-8-28",
+  ],
+  [
+    "Europe/Stockholm",
+    "week",
+    "2026-11-01T22:30:00Z",
+    "2026-11-01T23:30:00Z",
+    "week:2026-9-26",
+    "week:2026-10-2",
+  ],
+  [
+    "America/Los_Angeles",
+    "week",
+    "2026-06-22T06:30:00Z",
+    "2026-06-22T07:30:00Z",
+    "week:2026-5-15",
+    "week:2026-5-22",
+  ],
+  [
+    "America/Los_Angeles",
+    "month",
+    "2026-07-01T06:30:00Z",
+    "2026-07-01T07:30:00Z",
+    "month:2026-5",
+    "month:2026-6",
+  ],
+  [
+    "America/Los_Angeles",
+    "year",
+    "2027-01-01T07:30:00Z",
+    "2027-01-01T08:30:00Z",
+    "year:2026",
+    "year:2027",
+  ],
+  [
+    "America/Los_Angeles",
+    "week",
+    "2026-10-26T06:30:00Z",
+    "2026-10-26T07:30:00Z",
+    "week:2026-9-19",
+    "week:2026-9-26",
+  ],
+  [
+    "America/Los_Angeles",
+    "week",
+    "2026-09-28T06:30:00Z",
+    "2026-09-28T07:30:00Z",
+    "week:2026-8-21",
+    "week:2026-8-28",
+  ],
+  [
+    "America/Los_Angeles",
+    "week",
+    "2026-11-02T07:30:00Z",
+    "2026-11-02T08:30:00Z",
+    "week:2026-9-26",
+    "week:2026-10-2",
+  ],
+  [
+    "Pacific/Auckland",
+    "week",
+    "2026-06-21T11:30:00Z",
+    "2026-06-21T12:30:00Z",
+    "week:2026-5-15",
+    "week:2026-5-22",
+  ],
+  [
+    "Pacific/Auckland",
+    "month",
+    "2026-06-30T11:30:00Z",
+    "2026-06-30T12:30:00Z",
+    "month:2026-5",
+    "month:2026-6",
+  ],
+  [
+    "Pacific/Auckland",
+    "year",
+    "2026-12-31T10:30:00Z",
+    "2026-12-31T11:30:00Z",
+    "year:2026",
+    "year:2027",
+  ],
+  [
+    "Pacific/Auckland",
+    "week",
+    "2026-10-25T10:30:00Z",
+    "2026-10-25T11:30:00Z",
+    "week:2026-9-19",
+    "week:2026-9-26",
+  ],
+  [
+    "Pacific/Auckland",
+    "week",
+    "2026-09-27T10:30:00Z",
+    "2026-09-27T11:30:00Z",
+    "week:2026-8-21",
+    "week:2026-8-28",
+  ],
+  [
+    "Pacific/Auckland",
+    "week",
+    "2026-11-01T10:30:00Z",
+    "2026-11-01T11:30:00Z",
+    "week:2026-9-26",
+    "week:2026-10-2",
+  ],
+];
+
+describe("periodKey in Home Assistant's time zone", () => {
+  it.each(ZONE_CASES)(
+    "shifts at the %s boundary for %s",
+    (zone, calendar, beforeIso, afterIso, beforeKey, afterKey) => {
+      const period: StatisticPeriod = { calendar };
+      expect(periodKey(period, new Date(beforeIso), zone)).toBe(beforeKey);
+      expect(periodKey(period, new Date(afterIso), zone)).toBe(afterKey);
+    },
+  );
+
+  it("uses the HA zone, not the browser's, when they disagree", () => {
+    // Monday 00:30 in Auckland, still Sunday afternoon in Stockholm and LA.
+    const at = new Date("2026-06-21T12:30:00Z");
+    expect(periodKey({ calendar: "week" }, at, "Europe/Stockholm")).toBe(
+      "week:2026-5-15",
+    );
+    expect(periodKey({ calendar: "week" }, at, "America/Los_Angeles")).toBe(
+      "week:2026-5-15",
+    );
+    expect(periodKey({ calendar: "week" }, at, "Pacific/Auckland")).toBe(
+      "week:2026-5-22",
+    );
+  });
+
+  it("falls back to the browser's zone when the HA zone is missing or invalid", () => {
+    const browser = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const at = new Date("2026-06-21T22:30:00Z");
+    const periods: StatisticPeriod[] = [
+      { calendar: "week" },
+      { calendar: "month" },
+      { calendar: "year" },
+      { days: 7 },
+    ];
+    for (const period of periods) {
+      const expected = periodKey(period, at, browser);
+      expect(periodKey(period, at)).toBe(expected);
+      expect(periodKey(period, at, "Not/AZone")).toBe(expected);
+    }
+  });
+
+  it("changes the year key but not the week key at a new year mid-week", () => {
+    // 2026-12-31 is a Thursday; 2027-01-01 a Friday, same week.
+    const before = new Date("2026-12-31T22:30:00Z");
+    const after = new Date("2026-12-31T23:30:00Z");
+    expect(periodKey({ calendar: "year" }, before, "Europe/Stockholm")).toBe(
+      "year:2026",
+    );
+    expect(periodKey({ calendar: "year" }, after, "Europe/Stockholm")).toBe(
+      "year:2027",
+    );
+    expect(periodKey({ calendar: "week" }, before, "Europe/Stockholm")).toBe(
+      periodKey({ calendar: "week" }, after, "Europe/Stockholm"),
+    );
+  });
+});
+
 /** A callWS whose answers are resolved by the test, in any order. */
 function deferredWS(): {
   callWS: Hass["callWS"];
@@ -382,6 +591,123 @@ describe("StatisticTracker", () => {
       await vi.advanceTimersByTimeAsync(0);
       tr.sync(hass, "month", { ...a, token: "2" });
       expect(tr.value("month")).toBe(5);
+      tr.dispose();
+    });
+  });
+
+  describe("period shift in Home Assistant's time zone", () => {
+    const shiftCases: Array<
+      [string, "week" | "month" | "year", string, string]
+    > = [
+      [
+        "Europe/Stockholm",
+        "week",
+        "2026-06-21T21:30:00Z",
+        "2026-06-21T22:30:00Z",
+      ],
+      [
+        "Europe/Stockholm",
+        "month",
+        "2026-06-30T21:30:00Z",
+        "2026-06-30T22:30:00Z",
+      ],
+      [
+        "Europe/Stockholm",
+        "year",
+        "2026-12-31T22:30:00Z",
+        "2026-12-31T23:30:00Z",
+      ],
+      [
+        "America/Los_Angeles",
+        "week",
+        "2026-06-22T06:30:00Z",
+        "2026-06-22T07:30:00Z",
+      ],
+      [
+        "America/Los_Angeles",
+        "month",
+        "2026-07-01T06:30:00Z",
+        "2026-07-01T07:30:00Z",
+      ],
+      [
+        "America/Los_Angeles",
+        "year",
+        "2027-01-01T07:30:00Z",
+        "2027-01-01T08:30:00Z",
+      ],
+      [
+        "Pacific/Auckland",
+        "week",
+        "2026-06-21T11:30:00Z",
+        "2026-06-21T12:30:00Z",
+      ],
+      [
+        "Pacific/Auckland",
+        "month",
+        "2026-06-30T11:30:00Z",
+        "2026-06-30T12:30:00Z",
+      ],
+      [
+        "Pacific/Auckland",
+        "year",
+        "2026-12-31T10:30:00Z",
+        "2026-12-31T11:30:00Z",
+      ],
+    ];
+
+    it.each(shiftCases)(
+      "clears the value across the shift in %s (%s), even when the refetch fails",
+      async (zone, calendar, beforeIso, afterIso) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(beforeIso));
+        const ws = deferredWS();
+        const tr = new StatisticTracker(() => {}, { minInterval: 0 });
+        const hass = {
+          states: {},
+          callWS: ws.callWS,
+          config: { time_zone: zone },
+        } as unknown as Hass;
+        const q = {
+          statisticId: "sensor.total",
+          period: { calendar } as StatisticPeriod,
+        };
+        tr.sync(hass, "s", q);
+        ws.resolve(0, { change: 5 });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(tr.value("s")).toBe(5);
+        vi.setSystemTime(new Date(afterIso));
+        tr.sync(hass, "s", q);
+        expect(tr.value("s")).toBeUndefined();
+        ws.reject(1, new Error("boom"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(tr.value("s")).toBeUndefined();
+        tr.dispose();
+      },
+    );
+
+    it("keeps a rolling window's value across an error (no shift)", async () => {
+      vi.useFakeTimers();
+      const ws = deferredWS();
+      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
+      const hass = {
+        states: {},
+        callWS: ws.callWS,
+        config: { time_zone: "Pacific/Auckland" },
+      } as unknown as Hass;
+      tr.sync(hass, "s", {
+        statisticId: "sensor.total",
+        period: { days: 7 },
+      });
+      ws.resolve(0, { change: 5 });
+      await vi.advanceTimersByTimeAsync(0);
+      tr.sync(hass, "s", {
+        statisticId: "sensor.total",
+        period: { days: 7 },
+        token: "2",
+      });
+      ws.reject(1, new Error("boom"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tr.value("s")).toBe(5);
       tr.dispose();
     });
   });
