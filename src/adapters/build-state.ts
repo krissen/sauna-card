@@ -339,6 +339,7 @@ export function buildSaunaState(
     targetHumidity: n("targetHumidity", e.targetHumidity),
     aromaLevel: n("aromaLevelSet", e.aromaLevelSet),
     sessionLength: n("sessionLength", e.sessionLength),
+    heatUpMinutes: n("heatUpTime", e.heatUpTime),
     lastSessionDuration: n("lastSessionDuration", e.lastSessionDuration),
     lastSessionMaxTemp: temp("lastSessionMaxTemp", e.lastSessionMaxTemp),
     heaterPowerActual: n("heaterPowerActual", e.heaterPowerActual),

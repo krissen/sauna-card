@@ -1,0 +1,421 @@
+import { describe, it, expect, vi } from "vitest";
+import { SaunaCard } from "../src/sauna-card";
+import type { Hass, HassEntityState } from "../src/types";
+import rawFixture from "./fixtures/heatup-session.json";
+
+// One real warm-up, recorded as (minute, °C) and (minute, time_to_ready).
+interface SessionFixture {
+  targetC: number;
+  heatUpTimeMin: number;
+  readyAtMin: number;
+  temperatureC: Array<[number, number]>;
+  timeToReadyMin: Array<[number, number | null]>;
+}
+const fx = rawFixture as unknown as SessionFixture;
+const T0 = new Date(2026, 11, 19, 10, 0, 0).getTime();
+const MIN = 60000;
+
+/** The fixture's value at `minute` (the last entry at or before it). */
+function sampleAt(
+  series: Array<[number, number | null]>,
+  minute: number,
+): number | null {
+  let v: number | null = null;
+  for (const [m, x] of series) {
+    if (m > minute) break;
+    v = x;
+  }
+  return v;
+}
+
+const MAP = {
+  power: "switch.power",
+  heating: "binary_sensor.heat",
+  currentTemperature: "sensor.cur",
+  targetTemperature: "sensor.tgt",
+  timeToReady: "sensor.eta",
+  heatUpTime: "sensor.heat_up",
+};
+
+interface Opts {
+  unit?: "°C" | "°F";
+  target?: number;
+  withoutHeatUp?: boolean;
+  power?: "on" | "off";
+  /** Heat_on override; defaults to on unless the power switch is off. */
+  heat?: "on" | "off";
+}
+
+function hassAt(minute: number, opts: Opts = {}): Hass {
+  const cur = sampleAt(fx.temperatureC, minute) ?? fx.temperatureC[0][1];
+  const eta = sampleAt(fx.timeToReadyMin, minute);
+  const states: Record<string, HassEntityState> = {
+    "switch.power": {
+      entity_id: "switch.power",
+      state: opts.power ?? "on",
+      attributes: {},
+    },
+    "binary_sensor.heat": {
+      entity_id: "binary_sensor.heat",
+      state: opts.heat ?? (opts.power === "off" ? "off" : "on"),
+      attributes: {},
+    },
+    "sensor.cur": {
+      entity_id: "sensor.cur",
+      state: String(cur),
+      attributes: { unit_of_measurement: "°C" },
+    },
+    "sensor.tgt": {
+      entity_id: "sensor.tgt",
+      state: String(opts.target ?? fx.targetC),
+      attributes: { unit_of_measurement: "°C" },
+    },
+    "sensor.eta": {
+      entity_id: "sensor.eta",
+      state: eta === null ? "unknown" : String(eta),
+      attributes: { unit_of_measurement: "min" },
+    },
+    "sensor.heat_up": {
+      entity_id: "sensor.heat_up",
+      state: String(fx.heatUpTimeMin),
+      attributes: { unit_of_measurement: "min" },
+    },
+  };
+  if (opts.withoutHeatUp) delete states["sensor.heat_up"];
+  return {
+    states,
+    entities: {},
+    devices: { d1: { id: "d1", name: "Bastu" } },
+    config: { unit_system: { temperature: opts.unit ?? "°C" } },
+  } as unknown as Hass;
+}
+
+const CONFIG = {
+  type: "custom:sauna-card",
+  integration: "manual",
+  entity_map: MAP,
+};
+
+function mountCard(config: Record<string, unknown> = CONFIG): SaunaCard {
+  const card = new SaunaCard();
+  card.setConfig(config);
+  document.body.appendChild(card);
+  return card;
+}
+
+const clock = (ms: number): string =>
+  new Date(ms).toLocaleTimeString("en", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+/** A clock label (12- or 24-hour, as the locale renders it) → minutes after T0. */
+function minutesOf(label: string): number {
+  const m = label.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+  if (!m) return NaN;
+  let h = Number(m[1]);
+  if (m[3]) {
+    h %= 12;
+    if (m[3].toUpperCase() === "PM") h += 12;
+  }
+  const day = new Date(T0);
+  day.setHours(h, Number(m[2]), 0, 0);
+  let ms = day.getTime() - T0;
+  if (ms < -12 * 60 * MIN) ms += 24 * 60 * MIN;
+  return ms / MIN;
+}
+
+const axisLabels = (card: SaunaCard): string[] =>
+  [...(card.shadowRoot?.querySelectorAll(".graph-axis span") ?? [])].map(
+    (el) => el.textContent ?? "",
+  );
+
+/** Minutes until ready as the status badge text says. */
+function badgeMinutes(card: SaunaCard): number | undefined {
+  const text = card.shadowRoot?.querySelector(".badge")?.textContent ?? "";
+  const m = text.match(/(\d+)\s*minute/);
+  return m ? Number(m[1]) : undefined;
+}
+
+/** The ready time the graph's aria text announces, in minutes after T0. */
+function ariaReadyMinutes(card: SaunaCard): number | undefined {
+  const aria =
+    card.shadowRoot
+      ?.querySelector("figure.graph")
+      ?.getAttribute("aria-label") ?? "";
+  const m = aria.match(/ready at (\d{2}:\d{2})/);
+  return m ? minutesOf(m[1]) : undefined;
+}
+
+describe("heat-up forecast through the whole fixture session", () => {
+  it("never misses the ready time by more than 30 min", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard();
+      card.hass = hassAt(0, { power: "off" });
+      await card.updateComplete;
+      card.hass = hassAt(0);
+      await card.updateComplete;
+
+      for (let minute = 1; minute < fx.readyAtMin; minute++) {
+        vi.advanceTimersByTime(MIN);
+        card.hass = hassAt(minute);
+        await card.updateComplete;
+
+        const labels = axisLabels(card);
+        if (labels.length === 0) continue; // no graph yet (first samples)
+        // Axis starts at the session start and ends after now.
+        expect(labels[0]).toBe(clock(T0));
+        const end = minutesOf(labels[labels.length - 1]);
+        expect(end).toBeGreaterThanOrEqual(minute);
+
+        const ready = Math.max(ariaReadyMinutes(card) ?? -Infinity, end);
+        expect(Math.abs(ready - fx.readyAtMin)).toBeLessThanOrEqual(30);
+
+        // Text and graph agree (the axis rounds up to 5 min).
+        const text = badgeMinutes(card);
+        if (text !== undefined) {
+          expect(Math.abs(minute + text - end)).toBeLessThanOrEqual(6);
+        }
+      }
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("session start after a reload or an app start", () => {
+  const mountMidSession = async (
+    minute: number,
+    power: "on" | "off",
+  ): Promise<SaunaCard> => {
+    // heat_on has been on since T0; the power switch may never have flipped
+    // (app/panel start). Temperature rows are dense during the session.
+    const callWS = vi
+      .fn()
+      .mockImplementation((msg: { entity_ids: string[] }) => {
+        if (msg.entity_ids[0] === "binary_sensor.heat") {
+          return Promise.resolve({
+            "binary_sensor.heat": [
+              { s: "off", lu: Math.round((T0 - 60 * MIN) / 1000) },
+              { s: "on", lu: Math.round(T0 / 1000) },
+            ],
+          });
+        }
+        return Promise.resolve({ "sensor.cur": [] });
+      });
+    const card = mountCard();
+    card.hass = {
+      ...hassAt(minute, { power, heat: "on" }),
+      callWS,
+    } as unknown as Hass;
+    await card.updateComplete;
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    // A second sample so the graph renders at all.
+    vi.advanceTimersByTime(MIN);
+    card.hass = {
+      ...hassAt(minute + 1, { power, heat: "on" }),
+      callWS,
+    } as unknown as Hass;
+    await card.updateComplete;
+    return card;
+  };
+
+  it("finds the start from heat_on history when the card mounted mid-session", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const card = await mountMidSession(40, "on");
+      expect(axisLabels(card)[0]).toBe(clock(T0));
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("finds an app start even when the power switch never flipped", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const card = await mountMidSession(40, "off");
+      expect(axisLabels(card)[0]).toBe(clock(T0));
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("forecast edge cases", () => {
+  const runTo = async (card: SaunaCard, minute: number): Promise<void> => {
+    for (let m = 0; m <= minute; m++) {
+      if (m > 0) vi.advanceTimersByTime(MIN);
+      card.hass = hassAt(m);
+      await card.updateComplete;
+    }
+  };
+
+  it("keeps the measured curve when the target changes mid-session", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard();
+      card.hass = hassAt(0, { power: "off" });
+      await card.updateComplete;
+      await runTo(card, 30);
+      const before =
+        card.shadowRoot?.querySelectorAll(".graph polyline").length;
+      expect(before).toBeGreaterThan(0);
+      card.hass = hassAt(30, { target: 80 });
+      await card.updateComplete;
+      const line = card.shadowRoot?.querySelector(".graph polyline");
+      expect(line?.getAttribute("points")?.split(" ").length).toBeGreaterThan(
+        5,
+      );
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never draws the forecast backwards when the ETA has passed", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard();
+      card.hass = hassAt(0, { power: "off" });
+      await card.updateComplete;
+      await runTo(card, 20);
+      // An unrealistically short ETA while still far from target.
+      const h = hassAt(20);
+      h.states["sensor.eta"] = {
+        entity_id: "sensor.eta",
+        state: "1",
+        attributes: {},
+      };
+      card.hass = h;
+      await card.updateComplete;
+      const fc = card.shadowRoot?.querySelector(".graph-forecast");
+      if (fc) {
+        const x1 = Number(fc.getAttribute("x1"));
+        const x2 = Number(fc.getAttribute("x2"));
+        expect(x2).toBeGreaterThan(x1);
+      }
+      const labels = axisLabels(card);
+      expect(minutesOf(labels[labels.length - 1])).toBeGreaterThanOrEqual(20);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("has no forecast while holding temperature", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 90 * MIN));
+    try {
+      const card = mountCard();
+      card.hass = hassAt(90); // current 68, target 72 → still heating
+      await card.updateComplete;
+      card.hass = hassAt(96, { heat: "off" }); // 70 → ready band, heater off
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".graph")).toBeFalsy();
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("draws no forecast on the cooldown graph", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard();
+      card.hass = hassAt(0, { power: "off" });
+      await card.updateComplete;
+      await runTo(card, 30);
+      card.hass = hassAt(30, { power: "off" });
+      await card.updateComplete;
+      vi.advanceTimersByTime(5 * MIN);
+      card.hass = hassAt(35, { power: "off" });
+      await card.updateComplete;
+      expect(card.shadowRoot?.querySelector(".graph.cooldown")).toBeTruthy();
+      expect(card.shadowRoot?.querySelector(".graph-forecast")).toBeFalsy();
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows temperatures in °F when Home Assistant does", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard();
+      card.hass = hassAt(0, { unit: "°F", power: "off" });
+      await card.updateComplete;
+      for (let m = 1; m <= 30; m++) {
+        vi.advanceTimersByTime(MIN);
+        card.hass = hassAt(m, { unit: "°F" });
+        await card.updateComplete;
+      }
+      const aria =
+        card.shadowRoot
+          ?.querySelector("figure.graph")
+          ?.getAttribute("aria-label") ?? "";
+      // 31 °C at minute 31 → 88 °F.
+      const shown = Math.round(
+        (sampleAt(fx.temperatureC, 31) ?? 15) * 1.8 + 32,
+      );
+      expect(aria).toContain(`${shown}°`);
+      expect(aria).toContain("ready at");
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("draws no forecast when show_heatup_forecast is off", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard({ ...CONFIG, show_heatup_forecast: false });
+      card.hass = hassAt(0, { power: "off" });
+      await card.updateComplete;
+      await runTo(card, 30);
+      expect(card.shadowRoot?.querySelector(".graph")).toBeTruthy();
+      expect(card.shadowRoot?.querySelector(".graph-forecast")).toBeFalsy();
+      const aria =
+        card.shadowRoot
+          ?.querySelector("figure.graph")
+          ?.getAttribute("aria-label") ?? "";
+      expect(aria).not.toContain("ready at");
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits 20 min for an ETA when heat_up_time is missing", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard();
+      card.hass = hassAt(0, { power: "off", withoutHeatUp: true });
+      await card.updateComplete;
+      for (let m = 1; m <= 25; m++) {
+        vi.advanceTimersByTime(MIN);
+        card.hass = hassAt(m, { withoutHeatUp: true });
+        await card.updateComplete;
+        if (m < 20) {
+          expect(card.shadowRoot?.querySelector(".graph-forecast")).toBeFalsy();
+        }
+      }
+      expect(card.shadowRoot?.querySelector(".graph-forecast")).toBeTruthy();
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -25,13 +25,20 @@ import {
   cooldownAnchorOnStop,
   isCooldownExpired,
   mergeHistory,
+  lastOnClusterStart,
+  lastRunStart,
   HEATUP_WINDOW_MS,
   COOLDOWN_SAMPLE_INTERVAL_MS,
   COOLDOWN_MAX_MS,
+  SESSION_GAP_MS,
   type TempSample,
   type CooldownAnchor,
 } from "./graph-phase";
-import { fetchHistory, fetchLastSession } from "./utils/history";
+import {
+  fetchHistory,
+  fetchLastSession,
+  fetchStateHistory,
+} from "./utils/history";
 import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
 import { pickIntegration } from "./adapter-registry";
 import {
@@ -202,8 +209,12 @@ export class SaunaCard extends LitElement {
   // the off/idle → heating transition and reused as the cooldown baseline.
   private _sessionStartTemp?: number;
   // When the current session powered on (epoch ms) — the start of the recorder
-  // window used to backfill the heatup curve (Stage B).
+  // window used to backfill the heatup curve (Stage B). Found live from an
+  // off → powered edge, or from the running entity's history after a reload.
   private _sessionStartAt?: number;
+  // Device|entity key whose history we already searched for the session start,
+  // so the lookup runs once per session instead of on every update.
+  private _sessionStartFetched?: string;
   // Phase keys whose history has already been fetched, so Stage B runs once per
   // window instead of on every update.
   private _historyFetched = new Set<string>();
@@ -836,7 +847,10 @@ export class SaunaCard extends LitElement {
     }
 
     if (phase === "heatup" && s?.currentTemp !== undefined) {
-      const ctx = `${s.deviceId}|${s.targetTemp ?? ""}`;
+      // Re-pointing the device starts a fresh curve; a mid-session target
+      // change does not, so the measured curve survives and only the target
+      // line and the forecast move.
+      const ctx = s.deviceId;
       if (ctx !== this._graphCtx) {
         this._graphCtx = ctx;
         this._heatupSamples = [];
@@ -863,6 +877,8 @@ export class SaunaCard extends LitElement {
     // a disabled curve (show_*_graph: false) must not trigger history fetches.
     const shownPhase = s ? this._graphPhaseFor(s) : null;
     if (s && shownPhase) this._maybeFetchHistory(s, shownPhase, now);
+    // Only a heat-up graph that will actually be shown needs the session start.
+    if (s && shownPhase === "heatup") this._maybeFetchSessionStart(s, now);
 
     this._prevStatus = status;
   }
@@ -1010,6 +1026,40 @@ export class SaunaCard extends LitElement {
       .catch(() => undefined);
   }
 
+  /**
+   * Find when the running session started when the card did not see it start:
+   * a reload, or a session started from the app or the device panel. The
+   * running entity's history is the most direct evidence: heat_on is on
+   * whoever started it, the power switch/climate covers card-started sessions.
+   * Runs once per session; without a hit the graph falls back to the last
+   * continuous warm-up and draws no forecast.
+   */
+  private _maybeFetchSessionStart(s: SaunaState, now: number): void {
+    if (this._sessionStartAt !== undefined || !this.hass?.callWS) return;
+    const entityId =
+      s.entities.heating ?? s.entities.power ?? s.entities.thermostat;
+    if (!entityId) return;
+    const key = `${s.deviceId}|${entityId}`;
+    if (this._sessionStartFetched === key) return;
+    this._sessionStartFetched = key;
+    fetchStateHistory(
+      this.hass,
+      entityId,
+      new Date(now - COOLDOWN_MAX_MS),
+      new Date(now),
+    )
+      .then((rows) => {
+        if (this._sessionStartAt !== undefined) return;
+        const start = lastOnClusterStart(rows, SESSION_GAP_MS);
+        if (start !== undefined) {
+          this._sessionStartAt = start;
+          dlog(this._debug, "session start from history", { entityId, start });
+          this.requestUpdate();
+        }
+      })
+      .catch(() => undefined);
+  }
+
   // Append a sample to a buffer when due, and trim to a trailing time window.
   // `onChange` records on every temperature change (heatup, fast); otherwise the
   // sample is purely time-gated by `minGapMs` (cooldown, slow and sparse).
@@ -1057,6 +1107,34 @@ export class SaunaCard extends LitElement {
     // Prefer the integration's temp_trend-based estimate (smoother) when the
     // sensor is enabled; otherwise fall back to our own observed trend.
     return s.readyEtaMinutes ?? this._localEta(s);
+  }
+
+  /**
+   * The one ready-time rule the card's text and the graph share. Early in a
+   * session the trend ETA is unusable (measured mean error 278 min at minute
+   * 10, 112 at 15, 24 at 20), so a quarter of the heater's warm-up estimate is
+   * used instead: start + heat_up_time. From then on the current ETA wins
+   * (6-10 min mean error from minute 30). Without heat_up_time the first
+   * 20 minutes get no forecast. Returns epoch ms.
+   */
+  private _forecastReadyAt(s: SaunaState, now: number): number | undefined {
+    const start = this._sessionStartAt;
+    const heatUp = s.heatUpMinutes;
+    const hasHeatUp = heatUp !== undefined && heatUp > 0;
+    const earlyMs = hasHeatUp ? (heatUp / 4) * 60000 : 20 * 60000;
+    if (start !== undefined && now - start < earlyMs) {
+      return hasHeatUp ? start + heatUp * 60000 : undefined;
+    }
+    const eta = this._eta(s);
+    return eta === undefined ? undefined : now + eta * 60000;
+  }
+
+  /** Minutes until ready for the card's text, from the shared rule. */
+  private _etaMinutes(s: SaunaState, now: number): number | undefined {
+    const at = this._forecastReadyAt(s, now);
+    return at === undefined
+      ? undefined
+      : Math.max(1, Math.round((at - now) / 60000));
   }
 
   /** Ready-ETA derived from our own observed temperature samples. */
@@ -1261,7 +1339,8 @@ export class SaunaCard extends LitElement {
   // ---- shared partials ----
 
   private _statusBadge(s: SaunaState): TemplateResult {
-    const etaMin = s.status === "heating" ? this._eta(s) : undefined;
+    const etaMin =
+      s.status === "heating" ? this._etaMinutes(s, Date.now()) : undefined;
     const eta =
       etaMin !== undefined
         ? ` · ${this._t("common.minutes", { count: etaMin })}`
@@ -1479,7 +1558,7 @@ export class SaunaCard extends LitElement {
   private _heatProgress(s: SaunaState, progress: number): TemplateResult {
     const heating = s.status === "heating";
     const width = heating ? (progress * 100).toFixed(0) : "0";
-    const etaMin = heating ? this._eta(s) : undefined;
+    const etaMin = heating ? this._etaMinutes(s, Date.now()) : undefined;
     const showEta = etaMin !== undefined;
     // A start failure / "can't start" notice takes over the reserved ETA slot,
     // so a blocked start shows here instead of silently blinking off.
@@ -1558,15 +1637,40 @@ export class SaunaCard extends LitElement {
     const iW = W - PAD.l - PAD.r;
     const iH = H - PAD.t - PAD.b;
 
-    const temps = samples.map((p) => p.temp);
+    const now = Date.now();
+    const start = phase === "heatup" ? this._sessionStartAt : undefined;
+    const readyAt =
+      phase === "heatup" &&
+      start !== undefined &&
+      this._config.show_heatup_forecast !== false
+        ? this._forecastReadyAt(s, now)
+        : undefined;
+    // Axis: for the heat-up, from the session start (or the last continuous
+    // warm-up when the start is unknown) to the ready time, rounded up to
+    // 5 minutes and never below now + 5. Without a forecast it ends at now.
+    const tMin =
+      phase === "heatup"
+        ? (start ?? lastRunStart(samples) ?? samples[0].t)
+        : samples[0].t;
+    const tMax =
+      readyAt !== undefined
+        ? Math.max(
+            now + 5 * 60000,
+            Math.ceil(readyAt / (5 * 60000)) * 5 * 60000,
+          )
+        : Math.max(now, samples[samples.length - 1].t);
+    // Samples left of the axis start (history fetched before the start was
+    // known) would draw off the left edge; drop them.
+    const shown = samples.filter((p) => p.t >= tMin);
+    if (shown.length < 2) return nothing;
+
+    const temps = shown.map((p) => p.temp);
     const lo = Math.min(ref, ...temps);
     const hi = Math.max(ref, ...temps);
     const padY = Math.max(2, (hi - lo) * 0.12);
     const yMin = lo - padY;
     const yMax = hi + padY;
 
-    const tMin = samples[0].t;
-    const tMax = samples[samples.length - 1].t;
     const dt = tMax - tMin || 1;
     const dy = yMax - yMin || 1;
     const x = (t: number): number => PAD.l + ((t - tMin) / dt) * iW;
@@ -1579,7 +1683,7 @@ export class SaunaCard extends LitElement {
       `${x(arr[0].t).toFixed(1)},${baseY} ${ptsOf(arr)} ` +
       `${x(arr[arr.length - 1].t).toFixed(1)},${baseY}`;
     const refY = y(ref).toFixed(1);
-    const last = samples[samples.length - 1];
+    const last = shown[shown.length - 1];
     const cur = s.currentTemp ?? last.temp;
     const cd = phase === "cooldown" ? "cooldown" : "";
 
@@ -1587,14 +1691,14 @@ export class SaunaCard extends LitElement {
     // curve at its peak — the rising part in the heat colour, the falling part in
     // the cooldown colour.
     let peakIdx = 0;
-    for (let i = 1; i < samples.length; i++) {
-      if (samples[i].temp > samples[peakIdx].temp) peakIdx = i;
+    for (let i = 1; i < shown.length; i++) {
+      if (shown[i].temp > shown[peakIdx].temp) peakIdx = i;
     }
     const twoTone =
       phase === "cooldown" &&
       this._config.cooldown_include_heatup !== false &&
       peakIdx > 0 &&
-      peakIdx < samples.length - 1;
+      peakIdx < shown.length - 1;
 
     const dot = svg`<circle
       class="graph-dot ${cd}"
@@ -1611,11 +1715,36 @@ export class SaunaCard extends LitElement {
       y2=${refY}
       vector-effect="non-scaling-stroke"
     ></line>`;
+    // Where the sauna is now, and (with a forecast) a dashed straight line to
+    // the ready time at the target. Only the heat-up gets a forecast.
+    const nowX = x(now).toFixed(1);
+    const nowLine =
+      phase === "heatup"
+        ? svg`<line
+            class="graph-now"
+            x1=${nowX}
+            y1=${PAD.t}
+            x2=${nowX}
+            y2=${H - PAD.b}
+            vector-effect="non-scaling-stroke"
+          ></line>`
+        : nothing;
+    const forecast =
+      readyAt !== undefined && readyAt > now
+        ? svg`<line
+            class="graph-forecast"
+            x1=${x(now).toFixed(1)}
+            y1=${y(cur).toFixed(1)}
+            x2=${x(readyAt).toFixed(1)}
+            y2=${y(ref).toFixed(1)}
+            vector-effect="non-scaling-stroke"
+          ></line>`
+        : nothing;
 
     let body: SVGTemplateResult;
     if (twoTone) {
-      const rising = samples.slice(0, peakIdx + 1);
-      const falling = samples.slice(peakIdx);
+      const rising = shown.slice(0, peakIdx + 1);
+      const falling = shown.slice(peakIdx);
       body = svg`
         <polygon class="graph-area" points=${areaOf(rising)}></polygon>
         <polygon class="graph-area cooldown" points=${areaOf(falling)}></polygon>
@@ -1625,13 +1754,40 @@ export class SaunaCard extends LitElement {
         ${dot}`;
     } else {
       body = svg`
-        <polygon class="graph-area ${cd}" points=${areaOf(samples)}></polygon>
+        <polygon class="graph-area ${cd}" points=${areaOf(shown)}></polygon>
         ${refLine}
-        <polyline class="graph-line ${cd}" points=${ptsOf(samples)} vector-effect="non-scaling-stroke"></polyline>
+        ${forecast}
+        <polyline class="graph-line ${cd}" points=${ptsOf(shown)} vector-effect="non-scaling-stroke"></polyline>
+        ${nowLine}
         ${dot}`;
     }
 
-    const aria =
+    // Clock-time labels. Heat-up: start, now and ready; a colliding now is
+    // left out. Cooldown keeps its start / middle / end. Card locale.
+    const fmtTime = (t: number): string =>
+      new Date(t).toLocaleTimeString(this._lang, {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    const startLabel = fmtTime(tMin);
+    const nowLabel = fmtTime(now);
+    const endLabel = fmtTime(tMax);
+    const labels =
+      phase === "heatup"
+        ? [
+            startLabel,
+            ...[nowLabel].filter((l) => l !== startLabel && l !== endLabel),
+            ...[endLabel].filter((l) => l !== startLabel),
+          ]
+        : [startLabel, fmtTime((tMin + tMax) / 2), endLabel];
+    const axis =
+      tMax > tMin
+        ? html`<div class="graph-axis" aria-hidden="true">
+            ${labels.map((l) => html`<span>${l}</span>`)}
+          </div>`
+        : nothing;
+
+    const ariaBase =
       phase === "heatup"
         ? this._t("graph.aria_heatup", {
             cur: this._roundTemp(cur),
@@ -1641,27 +1797,15 @@ export class SaunaCard extends LitElement {
             cur: this._roundTemp(cur),
             base: this._roundTemp(ref),
           });
+    const aria =
+      readyAt !== undefined
+        ? `${ariaBase} ${this._t("graph.aria_ready", { time: endLabel })}`
+        : ariaBase;
     const captionKey = twoTone
       ? "graph.session"
       : phase === "heatup"
         ? "graph.heatup"
         : "graph.cooldown";
-
-    // A clock-time axis under the curve: start, middle and end, so the span is
-    // readable (especially a multi-hour cooldown). Wall-clock in the card locale.
-    const fmtTime = (t: number): string =>
-      new Date(t).toLocaleTimeString(this._lang, {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-    const axis =
-      tMax > tMin
-        ? html`<div class="graph-axis" aria-hidden="true">
-            <span>${fmtTime(tMin)}</span>
-            <span>${fmtTime((tMin + tMax) / 2)}</span>
-            <span>${fmtTime(tMax)}</span>
-          </div>`
-        : nothing;
 
     return html`<figure class="graph ${cd}" role="img" aria-label=${aria}>
       <figcaption>
@@ -2009,6 +2153,19 @@ export class SaunaCard extends LitElement {
     }
     .graph-ref.cooldown {
       stroke: var(--secondary-text-color);
+    }
+    .graph-forecast {
+      stroke: var(--sauna-heat-color);
+      stroke-width: 2;
+      stroke-dasharray: 3 3;
+      stroke-linecap: round;
+      opacity: 0.7;
+    }
+    .graph-now {
+      stroke: var(--secondary-text-color);
+      stroke-width: 1;
+      stroke-dasharray: 2 3;
+      opacity: 0.5;
     }
     .graph-dot {
       fill: var(--sauna-heat-color);

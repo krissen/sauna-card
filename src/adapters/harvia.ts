@@ -32,6 +32,9 @@ export const HARVIA_ENTITIES = {
   // Live "minutes until ready" countdown (v2.7.0); distinct from the static
   // heat_up_time estimate. Preferred over the card's local trend derivation.
   timeToReady: { domain: "sensor", translationKey: "time_to_ready" },
+  // The heater's own static warm-up estimate (minutes). Not a countdown; the
+  // card uses it only as an early horizon for the heat-up forecast.
+  heatUpTime: { domain: "sensor", translationKey: "heat_up_time" },
   // Timestamp the sauna is expected to reach the ready threshold (v2.7.0).
   readyAt: { domain: "sensor", translationKey: "ready_at" },
   // Computed heater start for an active preheat schedule (v2.8.0); its attributes

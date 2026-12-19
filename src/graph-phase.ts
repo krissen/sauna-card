@@ -26,6 +26,59 @@ export const COOLDOWN_SAMPLE_INTERVAL_MS = 5 * 60_000;
 /** A cooldown window never stays open longer than this, even if still warm. */
 export const COOLDOWN_MAX_MS = 24 * 3600_000;
 
+/** Gap that separates two sauna sessions in an on/off history or a sample
+ * buffer. Comfortably above the hold-phase PID gap (HOLD_GRACE_MS, 10 min). */
+export const SESSION_GAP_MS = 30 * 60_000;
+
+/** One row of an entity's state history: epoch ms and the raw state. */
+export interface StateSample {
+  t: number;
+  state: string;
+}
+
+/** A state that means "running": anything but the explicit off-ish values, so
+ * a climate's "heat" counts like a binary sensor's "on". */
+function isOnState(state: string): boolean {
+  return (
+    state !== "" && !["off", "unavailable", "unknown", "none"].includes(state)
+  );
+}
+
+/**
+ * Start of the last continuous on-cluster in an on/off history: an on edge
+ * after at least `gapMs` without being on. The heater PID-cycles during a
+ * session (gaps of minutes), so this finds the session start, not a pulse.
+ */
+export function lastOnClusterStart(
+  rows: readonly StateSample[],
+  gapMs: number = SESSION_GAP_MS,
+): number | undefined {
+  let start: number | undefined;
+  let lastOn: number | undefined;
+  for (const r of rows) {
+    if (!isOnState(r.state)) continue;
+    if (start === undefined || lastOn === undefined || r.t - lastOn > gapMs) {
+      start = r.t;
+    }
+    lastOn = r.t;
+  }
+  return start;
+}
+
+/** First sample of the last continuous run in a sample buffer (a gap larger
+ * than `gapMs` starts a new run) — the fallback start when no history is found. */
+export function lastRunStart(
+  samples: readonly TempSample[],
+  gapMs: number = SESSION_GAP_MS,
+): number | undefined {
+  if (!samples.length) return undefined;
+  let start = samples[0].t;
+  for (let i = 1; i < samples.length; i++) {
+    if (samples[i].t - samples[i - 1].t > gapMs) start = samples[i].t;
+  }
+  return start;
+}
+
 /**
  * Which graph window, if any, is open right now. Heatup takes precedence (a
  * fresh session supersedes a lingering cooldown). Cooldown stays open while an

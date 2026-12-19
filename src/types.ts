@@ -115,6 +115,9 @@ export interface SaunaCardConfig {
   remote_off_action?: RemoteOffAction;
   /** Show the rising temperature curve while heating (default on). */
   show_heatup_graph?: boolean;
+  /** Show the estimated ready time as a forecast on the heat-up graph
+   * (default on). Only applies while the graph is shown. */
+  show_heatup_forecast?: boolean;
   /** Show the falling temperature curve while cooling down (default on). */
   show_cooldown_graph?: boolean;
   /** Temperature, in Home Assistant's unit (°C or °F), the cooldown tracks
@@ -254,6 +257,9 @@ export interface SaunaState {
   aromaLevel?: number;
   /** Configured session length (minutes). */
   sessionLength?: number;
+  /** The heater's own warm-up estimate (minutes, heat_up_time). A static
+   * device value, not a countdown; used only as an early forecast horizon. */
+  heatUpMinutes?: number;
   /** Previous session's duration (minutes). */
   lastSessionDuration?: number;
   /** Previous session's peak temperature (°C). */

@@ -474,11 +474,14 @@ describe("sauna-card", () => {
     };
     // Recorder returns a multi-point heatup history, so the curve is drawable
     // from the very first update — before any second live sample exists.
+    // Timestamps inside the 2 h heat-up window: the axis now starts at the
+    // last continuous warm-up, so rows older than the window would be dropped.
+    const base = Math.round(Date.now() / 1000) - 600;
     const callWS = vi.fn().mockResolvedValue({
       "sensor.cur": [
-        { s: "30", lu: 1_699_999_000 },
-        { s: "45", lu: 1_699_999_500 },
-        { s: "58", lu: 1_699_999_900 },
+        { s: "30", lu: base },
+        { s: "45", lu: base + 300 },
+        { s: "58", lu: base + 540 },
       ],
     });
     const hass = {
@@ -510,11 +513,15 @@ describe("sauna-card", () => {
     await new Promise((r) => setTimeout(r, 0));
     await card.updateComplete;
 
-    expect(callWS).toHaveBeenCalledTimes(1);
-    expect(callWS.mock.calls[0][0]).toMatchObject({
-      type: "history/history_during_period",
-      entity_ids: ["sensor.cur"],
-    });
+    // Two fetches: the session-start lookup (heat_on) and the temperature
+    // backfill. The curve still comes from the latter.
+    expect(callWS).toHaveBeenCalledTimes(2);
+    expect(callWS).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "history/history_during_period",
+        entity_ids: ["sensor.cur"],
+      }),
+    );
     expect(card.shadowRoot?.querySelector(".graph polyline")).toBeTruthy();
 
     document.body.removeChild(card);
