@@ -28,7 +28,7 @@
   "label.time_30d": "Saunomisaika viimeiset 30 päivää",
   "label.time_365d": "Saunomisaika viimeiset 365 päivää",
   "label.time_total": "Saunomisaika yhteensä",
-  "label.average_length": "Keskimääräinen kesto",
+  "label.average_length": "Keskimääräinen saunomisaika",
   "label.average_energy": "Keskimääräinen energiankulutus",
   "label.average_cost": "Keskimääräinen kustannus",
   "label.average_window": "alkaen {date}",

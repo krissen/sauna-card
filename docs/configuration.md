@@ -40,6 +40,8 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `hero_items` | `array` | `[]` | Ordered entries shown as tiles in `thermostat-hero`. |
 | `compact_slots` | `object` | `{left: status, mid: name, right: current_temp}` | The compact layout's three slots: an item key, a custom sensor, `name`, or `none`. |
 | `cost_entities` | `object` | *(none)* | Cost sensors: `start`, `total`, `week`, `month`, `year`, `7d`, `30d`, `365d` → entity ID. See [Costs](#costs). |
+| `session_entities` · `energy_entities` · `time_entities` | `object` | *(none)* | Own sensors by period, like `cost_entities`. See [Session counts](#session-counts), [Energy per period](#energy-per-period) and [Sauna time](#sauna-time). |
+| `average_period` | `string` | `total` | The period the average-session items cover: `total`, `week`, `month`, `year`, `7d`, `30d` or `365d`. See [Averages and the last session](#averages-and-the-last-session). |
 | `show_start_cost` | `boolean` | `true` | Show the cost of a session on the start button. |
 | `show_tile_icons` | `boolean` | `false` | Show an icon on every tile in `dashboard_tiles` and `hero_items`. Compact and the badge always show icons. |
 | `cost_currency` | `string` | *(auto)* | Currency code or free text. Auto uses the sensor's unit, then Home Assistant's currency. |
@@ -296,6 +298,7 @@ defaults). A tidier alternative to hiding the whole card with a conditional card
 | `label_position` | `string` | `right` | `right` or `below` (when `show_label`). |
 | `scale` | `number` | `1` | Overall size multiplier (any positive number; the editor slider offers 0.5–3). |
 | `cost_entities` | `object` | *(none)* | Cost sensors by figure, as for the card. See [Costs](#costs). |
+| `session_entities` · `energy_entities` · `time_entities` · `average_period` | | | As for the card. |
 | `cost_currency` · `show_cost_currency` · `cost_decimals` | | | As for the card. |
 | `show_version` | `boolean` | `true` | Log a version banner to the browser console once on load. See [Advanced](#advanced). |
 | `debug` | `boolean` | `false` | Emit verbose `console.debug` logging for diagnostics. See [Advanced](#advanced). |

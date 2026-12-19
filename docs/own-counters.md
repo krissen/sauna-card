@@ -24,7 +24,7 @@ The helpers hold the state: the visit flag, the start and the last moment the sa
 
 ## 3. When a visit ends
 
-A visit is open from the moment the sauna starts until it has been off for longer than the gap, timed by a timer.
+A visit is open from the moment the sauna starts until it has been off for longer than the gap, timed by `timer.sauna_visit_gap`; the open flag is `input_boolean.sauna_visit_open` and the last sighting is stored in `input_datetime.sauna_last_on`.
 
 Every time the running copy becomes on or off, from any state, the automation reconciles: an on copy keeps a visit open, an off copy starts the gap timer for an open visit. Doing it twice changes nothing, so duplicate events are harmless.
 
