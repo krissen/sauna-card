@@ -22,6 +22,11 @@ import { entityUnit } from "./units";
 import { ENERGY_UNITS } from "./energy";
 import { TIME_UNITS } from "./time";
 
+/** How long a first-statistic answer (found, empty or failed) is trusted
+ * before asking again: the same five minutes as the tracker's revalidation of
+ * a settled query. */
+const REFRESH_MS = 5 * 60_000;
+
 /** The period choices, default first. */
 export const AVERAGE_PERIOD_CHOICES: readonly AveragePeriod[] = [
   "total",
@@ -93,9 +98,12 @@ export class AverageController {
   private _visible: ReadonlySet<AverageKey> = new Set();
   private _opts: AverageOptions = { lang: "en" };
   private _sources: AverageSources = {};
-  /** First statistics moment per statistic id; absent while it is fetched. */
-  private _firsts = new Map<string, number | undefined>();
-  /** When a failed first-statistic lookup may be retried, per statistic. */
+  /** First statistics moment per statistic id, once one was found. */
+  private _firsts = new Map<string, number>();
+  /** When a first-statistic lookup was last attempted, per statistic. */
+  private _askedAt = new Map<string, number>();
+  /** When a failed or empty first-statistic lookup may be retried, per
+   * statistic. */
   private _retryAt = new Map<string, number>();
   private _fetching = new Set<string>();
   private _snapshot: AverageSnapshot = {};
@@ -200,30 +208,40 @@ export class AverageController {
     return v === undefined ? undefined : String(v);
   }
 
-  /** The moment a statistic begins, fetched once (undefined while pending).
-   * A failed request is retried later, at the tracker's refresh pace. */
+  /** The moment a statistic begins (undefined while pending). A found moment
+   * is revalidated at the tracker's refresh pace, because an import of older
+   * statistics can move it earlier; a failed or empty answer is retried at the
+   * same pace, never on every update. */
   private _firstOf(
     hass: Hass | undefined,
     id: string,
     now: number,
   ): number | undefined {
-    if (this._firsts.has(id)) return this._firsts.get(id);
-    if ((this._retryAt.get(id) ?? 0) > now) return undefined;
+    const at = this._firsts.get(id);
+    const asked = this._askedAt.get(id);
+    if (at !== undefined && asked !== undefined && now - asked < REFRESH_MS) {
+      return at;
+    }
+    if (at === undefined && (this._retryAt.get(id) ?? 0) > now) {
+      return undefined;
+    }
     if (!this._fetching.has(id)) {
       this._fetching.add(id);
       void firstStatisticTime(hass, id).then((res) => {
         this._fetching.delete(id);
-        if (res.failed) {
-          // Five minutes, like the tracker's revalidation of a settled query.
-          this._retryAt.set(id, now + 5 * 60_000);
+        if (res.found && res.at !== undefined) {
+          // A later answer can only be the same or earlier; keep the earliest.
+          this._firsts.set(id, Math.min(at ?? Infinity, res.at));
+          this._askedAt.set(id, now);
         } else {
-          this._firsts.set(id, res.at);
+          // Empty and failed alike: try again after the refresh interval.
+          this._retryAt.set(id, now + REFRESH_MS);
         }
         this._resync?.();
         this._onUpdate();
       });
     }
-    return undefined;
+    return at;
   }
 
   private _recompute(): void {

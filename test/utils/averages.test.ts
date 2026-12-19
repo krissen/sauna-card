@@ -313,6 +313,71 @@ describe("AverageController", () => {
     vi.restoreAllMocks();
   });
 
+  it("retries an empty first-statistic answer after the refresh interval", async () => {
+    let hasData = false;
+    const calls: HassWsMessage[] = [];
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      calls.push(msg);
+      if (msg.type === "recorder/statistics_during_period") {
+        return Promise.resolve(
+          hasData
+            ? {
+                [COUNT]: [{ start: min(5) }],
+                [ENERGY]: [{ start: min(5) }],
+              }
+            : {},
+        );
+      }
+      if (msg.type === "recorder/statistic_during_period") {
+        return Promise.resolve({ change: msg.statistic_id === COUNT ? 2 : 4 });
+      }
+      return Promise.resolve({});
+    });
+    const hass: Hass = {
+      states: {
+        [COUNT]: { entity_id: COUNT, state: "1", attributes: {} },
+        [ENERGY]: { entity_id: ENERGY, state: "2", attributes: {} },
+      },
+      callWS: callWS as unknown as Hass["callWS"],
+    } as unknown as Hass;
+    let now = min(200);
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const c = new AverageController(() => run());
+    const run = (): void => {
+      c.sync(
+        hass,
+        { count: COUNT, energy: ENERGY },
+        new Set(["energy"]),
+        { lang: "en" },
+        now,
+      );
+    };
+    const firstCalls = (): number =>
+      calls.filter(
+        (m) =>
+          m.type === "recorder/statistics_during_period" &&
+          (m.statistic_ids as string[])[0] === ENERGY,
+      ).length;
+    run();
+    await flush();
+    // An empty answer is not final: nothing shows yet.
+    expect(c.snapshot.energy).toBeUndefined();
+    const asked = firstCalls();
+    now += min(1);
+    run();
+    await flush();
+    // Not asked again on every update, only after the interval.
+    expect(firstCalls()).toBe(asked);
+    hasData = true;
+    now += min(5);
+    run();
+    await flush();
+    // The later value is used without a reload.
+    expect(c.snapshot.energy).toBe(2);
+    c.dispose();
+    vi.restoreAllMocks();
+  });
+
   it("makes no request for a hidden average", () => {
     const ws = statsWS({});
     const hass = hassWith(ws.callWS, { [COUNT]: "1", [ENERGY]: "2" });
