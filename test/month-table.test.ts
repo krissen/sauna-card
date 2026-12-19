@@ -1,0 +1,440 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import {
+  MONTH_COLUMNS,
+  MonthTableController,
+  buildMonthRows,
+  monthSources,
+  monthWindowStart,
+  type MonthSources,
+} from "../src/utils/month-table";
+import { SaunaCard } from "../src/sauna-card";
+import { manualAdapter } from "../src/adapters/manual";
+import type {
+  Hass,
+  HassEntityState,
+  SaunaCardConfig,
+  SaunaState,
+} from "../src/types";
+
+const TZ = "Europe/Stockholm";
+
+interface HassOptions {
+  callWS?: Hass["callWS"];
+  timeZone?: string;
+  states?: Record<string, [string, string?]>;
+}
+
+function makeHass(o: HassOptions = {}): Hass {
+  const all: Record<string, [string, string?]> = {
+    "climate.t": ["heat"],
+    "switch.p": ["on"],
+    "sensor.records": ["10"],
+    "sensor.energy": ["100", "kWh"],
+    "sensor.bathing": ["5", "h"],
+    "sensor.cost": ["50", "SEK"],
+    ...(o.states ?? {}),
+  };
+  const states: Record<string, HassEntityState> = {};
+  for (const [id, [state, unit]] of Object.entries(all)) {
+    states[id] = {
+      entity_id: id,
+      state,
+      attributes: unit ? { unit_of_measurement: unit } : {},
+    };
+  }
+  return {
+    states,
+    entities: {},
+    devices: {},
+    locale: { language: "en" },
+    config: {
+      ...(o.timeZone ? { time_zone: o.timeZone } : {}),
+      currency: "SEK",
+    },
+    callWS: o.callWS,
+  } as unknown as Hass;
+}
+
+const MANUAL: SaunaCardConfig = {
+  type: "custom:sauna-card",
+  integration: "manual",
+  entity_map: {
+    thermostat: "climate.t",
+    power: "switch.p",
+    records: "sensor.records",
+    energy: "sensor.energy",
+    totalBathingHours: "sensor.bathing",
+  },
+};
+
+const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+function deferredWS(): {
+  callWS: Hass["callWS"];
+  resolve: (i: number, value: unknown) => void;
+  reject: (i: number, err: unknown) => void;
+  calls: () => number;
+  lastMessage: () => Record<string, unknown>;
+} {
+  const pending: Array<{
+    resolve: (v: unknown) => void;
+    reject: (e: unknown) => void;
+    msg: Record<string, unknown>;
+  }> = [];
+  const mock = vi.fn(
+    (msg: Record<string, unknown>) =>
+      new Promise((resolve, reject) => {
+        pending.push({ resolve, reject, msg });
+      }),
+  );
+  return {
+    callWS: mock as unknown as Hass["callWS"],
+    resolve: (i, value) => pending[i].resolve(value),
+    reject: (i, err) => pending[i].reject(err),
+    calls: () => pending.length,
+    lastMessage: () => pending.at(-1)!.msg,
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const now = new Date(2026, 5, 17, 12).getTime();
+
+describe("monthSources", () => {
+  it("takes the same sources as the tiles (manual mapping)", () => {
+    const hass = makeHass();
+    const state = manualAdapter.readState(hass, MANUAL)!;
+    const sources = monthSources(hass, state, {
+      ...MANUAL,
+      cost_entities: { total: "sensor.cost", month: "sensor.cost_month" },
+    });
+    expect(sources.sessions.statisticId).toBe("sensor.records");
+    expect(sources.energy.statisticId).toBe("sensor.energy");
+    expect(sources.energy.units).toEqual({ energy: "kWh" });
+    expect(sources.sauna_time.statisticId).toBe("sensor.bathing");
+    expect(sources.sauna_time.units).toEqual({ duration: "h" });
+    expect(sources.cost?.statisticId).toBe("sensor.cost");
+  });
+
+  it("takes the Harvia adapter's entities", () => {
+    const state = {
+      integration: "harvia_sauna",
+      deviceId: "d",
+      serviceDeviceId: "d",
+      available: true,
+      status: "off",
+      entities: {
+        records: "sensor.records",
+        energy: "sensor.energy",
+        totalBathingHours: "sensor.bathing",
+      },
+    } as unknown as SaunaState;
+    const sources = monthSources(makeHass(), state, {
+      type: "custom:sauna-card",
+    });
+    expect(sources.sessions.statisticId).toBe("sensor.records");
+    expect(sources.energy.statisticId).toBe("sensor.energy");
+    expect(sources.sauna_time.statisticId).toBe("sensor.bathing");
+  });
+
+  it("lets an own total win and an own month sensor be the current value", () => {
+    const hass = makeHass({
+      states: {
+        "sensor.own_total": ["20"],
+        "sensor.own_month": ["3"],
+        "sensor.own_energy": ["50", "kWh"],
+      },
+    });
+    const state = manualAdapter.readState(hass, MANUAL)!;
+    const sources = monthSources(hass, state, {
+      ...MANUAL,
+      session_entities: {
+        total: "sensor.own_total",
+        month: "sensor.own_month",
+      },
+      energy_entities: { month: "sensor.own_energy" },
+    });
+    expect(sources.sessions.statisticId).toBe("sensor.own_total");
+    expect(sources.sessions.current).toBe(3);
+    expect(sources.sessions.token).toBe("20");
+    expect(sources.energy.statisticId).toBe("sensor.energy");
+    expect(sources.energy.current).toBe(50); // own month sensor, in kWh
+  });
+});
+
+describe("buildMonthRows", () => {
+  const sources: MonthSources = {
+    sessions: { statisticId: "s.total" },
+    energy: { statisticId: "s.energy", units: { energy: "kWh" } },
+    cost: { statisticId: "s.cost" },
+    sauna_time: { statisticId: "s.time" },
+  };
+  const thisMonth = monthWindowStart(now, 1, TZ);
+  const lastMonth = monthWindowStart(now, 2, TZ);
+  const res = {
+    "s.total": [
+      { start: thisMonth, change: 4 },
+      { start: lastMonth, change: 0 },
+    ],
+    "s.energy": [{ start: thisMonth, change: 12.5 }],
+    "s.cost": [
+      { start: thisMonth, change: 50 },
+      { start: lastMonth, change: -5 }, // a correction
+    ],
+    "s.time": [],
+  };
+
+  it("merges the series into rows, newest first, current month partial", () => {
+    const rows = buildMonthRows(res, sources, 12, now, TZ);
+    expect(rows.map((r) => r.start)).toEqual([thisMonth, lastMonth]);
+    expect(rows[0].partial).toBe(true);
+    expect(rows[1].partial).toBe(false);
+    expect(rows[0].values).toEqual({
+      sessions: 4,
+      energy: 12.5,
+      cost: 50,
+      cost_per_session: 12.5,
+    });
+    // A real zero is kept, the negative cost is left out, and the empty
+    // sauna-time column never appears.
+    expect(rows[1].values).toEqual({ sessions: 0 });
+  });
+
+  it("keeps a missing cell absent and drops a month with no values", () => {
+    const rows = buildMonthRows(
+      { "s.total": [{ start: thisMonth, change: 2 }] },
+      sources,
+      12,
+      now,
+      TZ,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].values.energy).toBeUndefined();
+    expect(rows[0].values.cost_per_session).toBeUndefined();
+  });
+
+  it("needs both numbers for cost per visit, and visits above zero", () => {
+    const rows = buildMonthRows(
+      {
+        "s.total": [{ start: thisMonth, change: 0 }],
+        "s.cost": [{ start: thisMonth, change: 50 }],
+      },
+      sources,
+      12,
+      now,
+      TZ,
+    );
+    expect(rows[0].values.cost_per_session).toBeUndefined();
+  });
+
+  it("limits the window and returns nothing when every row is empty", () => {
+    expect(buildMonthRows(res, sources, 1, now, TZ)).toHaveLength(1);
+    expect(buildMonthRows({}, sources, 12, now, TZ)).toEqual([]);
+  });
+
+  it("reads the month in Home Assistant's zone, not the browser's", () => {
+    // 2026-06-30T23:30Z is July in Stockholm but still June in Los Angeles.
+    const at = Date.parse("2026-06-30T23:30:00Z");
+    expect(monthWindowStart(at, 1, "America/Los_Angeles")).not.toBe(
+      monthWindowStart(at, 1, "Europe/Stockholm"),
+    );
+    for (const zone of ["America/Los_Angeles", "Europe/Stockholm"]) {
+      const start = monthWindowStart(at, 1, zone);
+      const rows = buildMonthRows(
+        { "s.total": [{ start, change: 1 }] },
+        sources,
+        12,
+        at,
+        zone,
+      );
+      expect(rows[0].partial).toBe(true);
+    }
+  });
+});
+
+describe("MonthTableController", () => {
+  const sources: MonthSources = {
+    sessions: { statisticId: "s.total" },
+    energy: { statisticId: "s.energy", units: { energy: "kWh" } },
+    cost: { statisticId: "s.cost" },
+    sauna_time: { statisticId: "s.time", units: { duration: "h" } },
+  };
+
+  it("asks once for every column", async () => {
+    const ws = deferredWS();
+    const c = new MonthTableController(() => {});
+    c.sync(makeHass({ callWS: ws.callWS }), sources, 12);
+    expect(ws.calls()).toBe(1);
+    expect(ws.lastMessage()).toMatchObject({
+      type: "recorder/statistics_during_period",
+      period: "month",
+      types: ["change"],
+      units: { energy: "kWh", duration: "h" },
+    });
+    expect(ws.lastMessage().statistic_ids).toEqual([
+      "s.cost",
+      "s.energy",
+      "s.time",
+      "s.total",
+    ]);
+    const thisMonth = monthWindowStart(Date.now(), 1);
+    ws.resolve(0, { "s.total": [{ start: thisMonth, change: 2 }] });
+    await flush();
+    expect(c.rows).toHaveLength(1);
+    c.dispose();
+  });
+
+  it("makes no call at all when the table is off", () => {
+    const ws = deferredWS();
+    const c = new MonthTableController(() => {});
+    c.sync(makeHass({ callWS: ws.callWS }), undefined, 12);
+    expect(ws.calls()).toBe(0);
+    c.dispose();
+  });
+
+  it("drops a late answer from the previous source", async () => {
+    vi.useFakeTimers();
+    const ws = deferredWS();
+    const c = new MonthTableController(() => {});
+    const hass = makeHass({ callWS: ws.callWS });
+    c.sync(hass, sources, 12);
+    // The total moves: a new answer is wanted, the old request is still out.
+    const moved = {
+      ...sources,
+      sessions: { statisticId: "s.total", token: "2" },
+    };
+    c.sync(hass, moved, 12);
+    expect(ws.calls()).toBe(1);
+    const thisMonth = monthWindowStart(Date.now(), 1);
+    ws.resolve(0, { "s.total": [{ start: thisMonth, change: 99 }] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.rows).toEqual([]); // the old answer is not trusted
+    // The replacement request waits out the request throttle.
+    await vi.advanceTimersByTimeAsync(10_000);
+    ws.resolve(1, { "s.total": [{ start: thisMonth, change: 2 }] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.rows[0].values.sessions).toBe(2);
+    c.dispose();
+  });
+
+  it("keeps no rows when the call is rejected", async () => {
+    const ws = deferredWS();
+    const c = new MonthTableController(() => {});
+    c.sync(makeHass({ callWS: ws.callWS }), sources, 12);
+    ws.reject(0, new Error("boom"));
+    await flush();
+    expect(c.rows).toEqual([]);
+    c.dispose();
+  });
+
+  it("refetches at a month shift with no hass update", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 5, 30, 23, 59, 30));
+    const ws = deferredWS();
+    const c = new MonthTableController(() => {});
+    const hass = makeHass({ callWS: ws.callWS });
+    c.sync(hass, sources, 12);
+    const thisMonth = monthWindowStart(Date.now(), 1);
+    ws.resolve(0, { "s.total": [{ start: thisMonth, change: 2 }] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.rows).toHaveLength(1);
+
+    // Cross into July with no input: the refresh notices the new period.
+    vi.setSystemTime(new Date(2026, 6, 1, 0, 4, 30));
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(c.rows).toEqual([]); // the June rows are gone before the answer
+    expect(ws.calls()).toBe(2);
+    const july = monthWindowStart(Date.now(), 1);
+    ws.resolve(1, { "s.total": [{ start: july, change: 3 }] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.rows[0].start).toBe(july);
+    expect(c.rows[0].partial).toBe(true);
+    c.dispose();
+  });
+});
+
+describe("the month table in the card", () => {
+  const mountCard = async (
+    config: Partial<SaunaCardConfig>,
+    hass: Hass,
+  ): Promise<SaunaCard> => {
+    const card = new SaunaCard();
+    card.setConfig({ type: "custom:sauna-card", ...config });
+    document.body.appendChild(card);
+    card.hass = hass;
+    await card.updateComplete;
+    return card;
+  };
+
+  it("renders a real table with caption, headers and a partial month", async () => {
+    const ws = deferredWS();
+    const hass = makeHass({
+      callWS: ws.callWS as Hass["callWS"],
+      timeZone: "America/New_York",
+    });
+    // The graph's history request answers at once; the statistics stay pending.
+    const card = await mountCard(
+      {
+        integration: "manual",
+        entity_map: MANUAL.entity_map,
+        cost_entities: { total: "sensor.cost" },
+        dashboard_tiles: [],
+        month_table: true,
+      },
+      hass,
+    );
+    const thisMonth = monthWindowStart(Date.now(), 1, "America/New_York");
+    const lastMonth = monthWindowStart(Date.now(), 2, "America/New_York");
+    ws.resolve(0, {
+      "sensor.records": [
+        { start: thisMonth, change: 4 },
+        { start: lastMonth, change: 2 },
+      ],
+      "sensor.cost": [{ start: thisMonth, change: 50 }],
+    });
+    await flush();
+    await card.updateComplete;
+    const table = card.shadowRoot!.querySelector("table.month-table")!;
+    expect(table).toBeTruthy();
+    expect(table.querySelector("caption")!.textContent).toContain(
+      "Cost by month",
+    );
+    expect(
+      [...table.querySelectorAll("thead th")].map((th) =>
+        th.textContent!.trim(),
+      ),
+    ).toEqual(["Month", "Visits", "Cost", "Cost per visit"]);
+    const rows = table.querySelectorAll("tbody tr");
+    expect(rows.length).toBe(2);
+    expect(rows[0].querySelector("th .partial")).toBeTruthy();
+    expect(rows[1].querySelector("th .partial")).toBeNull();
+    document.body.removeChild(card);
+  });
+
+  it("makes no statistics call when the table is off", async () => {
+    const ws = deferredWS();
+    const card = await mountCard(
+      {
+        integration: "manual",
+        entity_map: MANUAL.entity_map,
+        dashboard_tiles: [],
+      },
+      makeHass({ callWS: ws.callWS as Hass["callWS"] }),
+    );
+    expect(ws.calls()).toBe(0);
+    expect(card.shadowRoot!.querySelector(".month-table")).toBeNull();
+    document.body.removeChild(card);
+  });
+
+  it("offers the columns in the natural order", () => {
+    expect(MONTH_COLUMNS).toEqual([
+      "sessions",
+      "energy",
+      "cost",
+      "cost_per_session",
+      "sauna_time",
+    ]);
+  });
+});

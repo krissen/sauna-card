@@ -11,6 +11,7 @@ import type {
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
 import { isBadgeItemKey, type BadgeItemKey } from "./status";
 import { DEFAULT_DASHBOARD_TILES, DEFAULT_COMPACT_SLOTS } from "./sauna-card";
+import { MONTH_COLUMNS } from "./utils/month-table";
 import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
 import {
@@ -53,6 +54,9 @@ const LABEL_KEY: Record<string, string> = {
   cost_currency: "editor.cost_currency",
   show_cost_currency: "editor.show_cost_currency",
   cost_decimals: "editor.cost_decimals",
+  month_table: "editor.month_table",
+  month_table_months: "editor.month_table_months",
+  month_table_columns: "editor.month_table_columns",
   average_period: "editor.average_period",
   language: "editor.language",
 };
@@ -266,6 +270,29 @@ export class SaunaCardEditor extends LitElement {
             },
             { name: "cooldown_include_heatup", selector: { boolean: {} } },
             { name: "include_heat_up", selector: { boolean: {} } },
+          ]),
+      ...(layout === "compact"
+        ? []
+        : [
+            { name: "month_table", selector: { boolean: {} } },
+            {
+              name: "month_table_months",
+              selector: {
+                number: { min: 1, max: 36, step: 1, mode: "box" },
+              },
+            },
+            {
+              name: "month_table_columns",
+              selector: {
+                select: {
+                  multiple: true,
+                  options: MONTH_COLUMNS.map((c) => ({
+                    value: c,
+                    label: t(`month_table.${c}`, lang),
+                  })),
+                },
+              },
+            },
           ]),
       { name: "tap_more_info", selector: { boolean: {} } },
       ...(this._hasAverageItem()

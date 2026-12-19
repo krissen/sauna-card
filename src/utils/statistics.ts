@@ -77,10 +77,13 @@ export function statisticRequest(
  * can react differently: an error keeps the last amount, an empty answer
  * removes it.
  */
-export type StatisticChange =
-  | { status: "value"; value: number }
+export type FetchOutcome<T> =
+  | { status: "value"; value: T }
   | { status: "empty" }
   | { status: "error" };
+
+/** One scalar statistic read: a number, an empty answer or an error. */
+export type StatisticChange = FetchOutcome<number>;
 
 /**
  * Fetch the change of one statistic over one period. Never throws: a failed
@@ -160,15 +163,22 @@ export interface StatisticQuery {
   units?: Record<string, string>;
 }
 
-export interface StatisticTrackerOptions {
+export interface StatisticTrackerOptions<T> {
   /** Minimum time between two requests for one slot (ms). Default 10 s. */
   minInterval?: number;
   /** Revalidate a settled slot this often, so lagging statistics catch up (ms).
    * Default 5 minutes, Home Assistant's own statistics interval. */
   refreshInterval?: number;
+  /** How a slot's value is fetched. Defaults to the single statistic change,
+   * so a scalar tracker needs no argument; a series (e.g. the month table)
+   * passes its own fetch and reuses every rule below. */
+  fetch?: (
+    hass: Hass | undefined,
+    query: StatisticQuery,
+  ) => Promise<FetchOutcome<T>>;
 }
 
-interface Slot {
+interface Slot<T> {
   /**
    * What the kept value belongs to: the statistic and the period. A change
    * (another total sensor, a new week) starts the slot from nothing; a changed
@@ -182,7 +192,7 @@ interface Slot {
   fired?: string;
   /** Key of the request currently on the wire. */
   inflight?: string;
-  value?: number;
+  value?: T;
   failed: boolean;
   lastFetchAt: number;
   fetchTimer?: ReturnType<typeof setTimeout>;
@@ -206,19 +216,29 @@ const DEFAULT_REFRESH_INTERVAL = 5 * 60_000;
  * - a settled slot is revalidated every `refreshInterval`, because recorder
  *   statistics can lag the sensor by a few minutes.
  */
-export class StatisticTracker {
-  private _slots = new Map<string, Slot>();
+export class StatisticTracker<T = number> {
+  private _slots = new Map<string, Slot<T>>();
   private _hass?: Hass;
   private _minInterval: number;
   private _refreshInterval: number;
+  private _fetch: (
+    hass: Hass | undefined,
+    query: StatisticQuery,
+  ) => Promise<FetchOutcome<T>>;
   private _disposed = false;
 
   constructor(
     private _onUpdate: () => void,
-    opts: StatisticTrackerOptions = {},
+    opts: StatisticTrackerOptions<T> = {},
   ) {
     this._minInterval = opts.minInterval ?? DEFAULT_MIN_INTERVAL;
     this._refreshInterval = opts.refreshInterval ?? DEFAULT_REFRESH_INTERVAL;
+    this._fetch =
+      opts.fetch ??
+      ((hass, q) =>
+        fetchStatisticChange(hass, q.statisticId, q.period, q.units) as Promise<
+          FetchOutcome<T>
+        >);
   }
 
   /**
@@ -253,7 +273,7 @@ export class StatisticTracker {
   }
 
   /** The last successfully read value for a slot, if any. */
-  value(slotId: string): number | undefined {
+  value(slotId: string): T | undefined {
     return this._slots.get(slotId)?.value;
   }
 
@@ -281,11 +301,11 @@ export class StatisticTracker {
     this._slots.delete(slotId);
   }
 
-  private _isCurrent(slotId: string, slot: Slot): boolean {
+  private _isCurrent(slotId: string, slot: Slot<T>): boolean {
     return this._slots.get(slotId) === slot;
   }
 
-  private _maybeFetch(slotId: string, slot: Slot, now: number): void {
+  private _maybeFetch(slotId: string, slot: Slot<T>, now: number): void {
     if (!this._isCurrent(slotId, slot)) return;
     // The one place that decides which period the slot's value may belong to.
     // When it moves on (a week/month/year boundary, or another statistic), the
@@ -323,19 +343,14 @@ export class StatisticTracker {
     this._fire(slotId, slot, now);
   }
 
-  private _fire(slotId: string, slot: Slot, now: number): void {
+  private _fire(slotId: string, slot: Slot<T>, now: number): void {
     const rk = slot.desired;
     const identity = slot.identity;
     const hass = this._hass;
     slot.fired = rk;
     slot.inflight = rk;
     slot.lastFetchAt = now;
-    void fetchStatisticChange(
-      hass,
-      slot.query.statisticId,
-      slot.query.period,
-      slot.query.units,
-    ).then((v) => {
+    void this._fetch(hass, slot.query).then((v) => {
       if (slot.inflight !== rk) return;
       slot.inflight = undefined;
       if (!this._isCurrent(slotId, slot)) return;
@@ -377,7 +392,7 @@ export class StatisticTracker {
     });
   }
 
-  private _scheduleRefresh(slotId: string, slot: Slot): void {
+  private _scheduleRefresh(slotId: string, slot: Slot<T>): void {
     if (slot.refreshTimer !== undefined) return;
     slot.refreshTimer = setTimeout(() => {
       slot.refreshTimer = undefined;

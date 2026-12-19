@@ -106,6 +106,14 @@ export type PeriodicKey =
  * fallback. */
 export type PeriodicEntities = Partial<Record<PeriodicKey, string>>;
 
+/** A column of the month table (see the card's month_table options). */
+export type MonthTableColumn =
+  | "sessions"
+  | "energy"
+  | "cost"
+  | "cost_per_session"
+  | "sauna_time";
+
 /** A formatted cost amount (currency already applied). */
 export interface CostDisplay {
   text: string;
@@ -322,6 +330,14 @@ export interface SaunaCardConfig {
   show_cost_currency?: boolean;
   /** Decimals on cost values (default 0). */
   cost_decimals?: number;
+  /** Show the month-by-month table under the tiles (default false). Works
+   * with show_main off; not in the compact layout. */
+  month_table?: boolean;
+  /** How many months the table covers (1-36, default 12). */
+  month_table_months?: number;
+  /** Columns to show, in this order. Default: every column that has data, in
+   * the order visits, consumption, cost, cost per visit, sauna time. */
+  month_table_columns?: MonthTableColumn[];
 }
 
 /** Badge content selection: the headline, one chosen value, or several. */

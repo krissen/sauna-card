@@ -42,7 +42,20 @@ import { FetchGate } from "./utils/fetch-gate";
 import { withPassLengths } from "./utils/duration";
 import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
 import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
-import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
+import {
+  CostsController,
+  costKeyOfItem,
+  formatCost,
+  withCosts,
+} from "./utils/costs";
+import {
+  MONTH_COLUMNS,
+  MonthTableController,
+  monthCostOptions,
+  monthSources,
+  type MonthColumnKey,
+} from "./utils/month-table";
+import { validTimeZone } from "./utils/time-zone";
 import {
   entityDisplayName,
   entityIcon,
@@ -313,6 +326,14 @@ export class SaunaCard extends LitElement {
     return new CostsController(() => this.requestUpdate());
   }
 
+  // Month table: one statistics series for all its columns. Disposed on
+  // disconnect and made anew on reconnect, like the cost controller.
+  private _monthTable = this._newMonthTableController();
+
+  private _newMonthTableController(): MonthTableController {
+    return new MonthTableController(() => this.requestUpdate());
+  }
+
   // Statistics-backed figures, one controller per catalog family so their slot
   // keys stay apart: session counts (records sensor) and energy per period
   // (energy sensor). Disposed and remade with the cost controller.
@@ -466,6 +487,36 @@ export class SaunaCard extends LitElement {
         decimals > 10)
     ) {
       throw new Error('sauna-card: "cost_decimals" must be an integer 0–10');
+    }
+    if (
+      config.month_table !== undefined &&
+      typeof config.month_table !== "boolean"
+    ) {
+      throw new Error('sauna-card: "month_table" must be a boolean');
+    }
+    const tableMonths = config.month_table_months;
+    if (
+      tableMonths !== undefined &&
+      (typeof tableMonths !== "number" ||
+        !Number.isInteger(tableMonths) ||
+        tableMonths < 1 ||
+        tableMonths > 36)
+    ) {
+      throw new Error(
+        'sauna-card: "month_table_months" must be an integer 1–36',
+      );
+    }
+    if (config.month_table_columns !== undefined) {
+      if (!Array.isArray(config.month_table_columns)) {
+        throw new Error('sauna-card: "month_table_columns" must be an array');
+      }
+      for (const c of config.month_table_columns) {
+        if (!(MONTH_COLUMNS as readonly unknown[]).includes(c)) {
+          throw new Error(
+            `sauna-card: invalid month_table_columns entry "${String(c)}"`,
+          );
+        }
+      }
     }
     this._config = config as unknown as SaunaCardConfig;
     // Log the version banner once per instance, unless explicitly opted out.
@@ -895,6 +946,8 @@ export class SaunaCard extends LitElement {
     // edited or the card moves).
     if (this._costs.disposed) this._costs = this._newCostsController();
     this._reconnected = true;
+    if (this._monthTable.disposed)
+      this._monthTable = this._newMonthTableController();
     if (this._sessions.disposed) this._sessions = this._newStatsController();
     if (this._energy.disposed) this._energy = this._newStatsController();
     if (this._time.disposed) this._time = this._newStatsController();
@@ -916,6 +969,7 @@ export class SaunaCard extends LitElement {
     this._resetDeviceState();
     this._prevDeviceKey = undefined;
     this._costs.dispose();
+    this._monthTable.dispose();
     this._sessions.dispose();
     this._energy.dispose();
     this._time.dispose();
@@ -985,6 +1039,7 @@ export class SaunaCard extends LitElement {
     // clock-driven refresh. One place instead of an event-by-event call.
     const s = this._runningLatch.apply(this._rawState());
     this._syncCosts(s);
+    this._syncMonthTable(s);
     this._syncSessions(s);
     this._syncEnergy(s);
     this._syncTime(s);
@@ -1014,6 +1069,20 @@ export class SaunaCard extends LitElement {
       },
       this._visibleCostKeys(s),
       this._lang,
+    );
+  }
+
+  // Feed the month table. It is a card feature: off when disabled or in the
+  // compact layout (no table there).
+  private _syncMonthTable(s: SaunaState | null): void {
+    const on =
+      s !== null &&
+      this._config.month_table === true &&
+      this._effectiveLayout(s) !== "compact";
+    this._monthTable.sync(
+      this.hass,
+      on && s ? monthSources(this.hass, s, this._config) : undefined,
+      this._config.month_table_months ?? 12,
     );
   }
 
@@ -2191,6 +2260,96 @@ export class SaunaCard extends LitElement {
     return isCustomTile(entry) ? this._customTile(entry) : nothing;
   }
 
+  // ---- month table ----
+
+  /** The month-by-month table, when enabled and it has rows. */
+  private _monthTableBlock(): TemplateResult | typeof nothing {
+    if (this._config.month_table !== true) return nothing;
+    const rows = this._monthTable.rows;
+    if (!rows.length) return nothing;
+    const lang = this._lang;
+    const columns = (this._config.month_table_columns ?? MONTH_COLUMNS).filter(
+      (c) => rows.some((r) => r.values[c] !== undefined),
+    );
+    if (!columns.length) return nothing;
+    const timeZone = this.hass?.config?.time_zone;
+    return html`<div class="month-wrap">
+      <table class="month-table">
+        <caption>
+          ${this._t("month_table.caption")}
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">${this._t("month_table.month")}</th>
+            ${columns.map(
+              (c) => html`<th scope="col">${this._t(`month_table.${c}`)}</th>`,
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map(
+            (r) =>
+              html`<tr>
+                <th scope="row">
+                  ${this._monthLabel(r.start, timeZone, lang)}
+                  ${r.partial
+                    ? html`<span class="partial"
+                        >${this._t("month_table.partial")}</span
+                      >`
+                    : nothing}
+                </th>
+                ${columns.map(
+                  (c) =>
+                    html`<td data-label=${this._t(`month_table.${c}`)}>
+                      ${this._monthCell(c, r.values[c])}
+                    </td>`,
+                )}
+              </tr>`,
+          )}
+        </tbody>
+      </table>
+    </div>`;
+  }
+
+  /** The month's name in Home Assistant's time zone (the browser's when it is
+   * not valid), in the card's language. */
+  private _monthLabel(
+    start: number,
+    timeZone: string | undefined,
+    lang: string,
+  ): string {
+    return new Intl.DateTimeFormat(lang, {
+      month: "short",
+      year: "numeric",
+      timeZone: validTimeZone(timeZone),
+    }).format(new Date(start));
+  }
+
+  /** One cell in its column's own format, or nothing when there is no value. */
+  private _monthCell(
+    col: MonthColumnKey,
+    v: number | undefined,
+  ): TemplateResult | string | typeof nothing {
+    if (v === undefined) return nothing;
+    const lang = this._lang;
+    if (col === "sessions") {
+      return new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }).format(
+        v,
+      );
+    }
+    if (col === "energy") {
+      return `${new Intl.NumberFormat(lang, {
+        maximumFractionDigits: 1,
+      }).format(v)} kWh`;
+    }
+    if (col === "sauna_time") {
+      const h = Math.floor(v);
+      const m = Math.round((v - h) * 60);
+      return h ? `${h} h ${m} min` : `${m} min`;
+    }
+    return formatCost(v, monthCostOptions(this.hass, this._config, lang)).text;
+  }
+
   /** A tile grid for a configured, ordered list of entries (per layout). */
   private _tilesRow(
     s: SaunaState,
@@ -2561,6 +2720,7 @@ export class SaunaCard extends LitElement {
           s,
           this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES,
         )}
+        ${this._monthTableBlock()}
         ${this._showMain
           ? html`${this._presetChipsIf(s)} ${this._chips(s)}
             ${this._preheatIf(s)} ${this._ctaIf(s)}`
@@ -2629,6 +2789,7 @@ export class SaunaCard extends LitElement {
               : nothing}`
           : nothing}
         ${this._tilesRow(s, this._config.hero_items ?? [])}
+        ${this._monthTableBlock()}
         ${this._showMain
           ? html`${this._presetChipsIf(s)} ${this._chips(s)}
             ${this._preheatIf(s)} ${this._ctaIf(s)}`
@@ -3315,6 +3476,87 @@ export class SaunaCard extends LitElement {
     /* Breathing room between the stepper/CTA row and the control chips below. */
     .ccontrols + .chips {
       margin-top: 8px;
+    }
+    /* Month-by-month table */
+    .month-wrap {
+      container-type: inline-size;
+    }
+    .month-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+    }
+    .month-table caption {
+      text-align: left;
+      font-weight: 600;
+      font-size: 0.8rem;
+      color: var(--secondary-text-color);
+      padding-bottom: 6px;
+    }
+    .month-table th,
+    .month-table td {
+      padding: 5px 6px;
+      text-align: right;
+      white-space: nowrap;
+    }
+    .month-table thead th {
+      color: var(--secondary-text-color);
+      font-weight: 600;
+      border-bottom: 1px solid var(--divider-color);
+    }
+    .month-table thead th:first-child,
+    .month-table tbody th {
+      text-align: left;
+    }
+    .month-table tbody th {
+      font-weight: 600;
+    }
+    .month-table tbody tr + tr th,
+    .month-table tbody tr + tr td {
+      border-top: 1px solid var(--divider-color);
+    }
+    .month-table .partial {
+      font-weight: 400;
+      color: var(--secondary-text-color);
+      font-size: 0.9em;
+    }
+    /* Narrow card: each month becomes a block of "label: value" lines. The
+       header row is only visually hidden, so the table semantics stay. */
+    @container (max-width: 360px) {
+      .month-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+      }
+      .month-table,
+      .month-table tbody,
+      .month-table tr,
+      .month-table th,
+      .month-table td {
+        display: block;
+      }
+      .month-table tr {
+        padding: 6px 0;
+      }
+      .month-table tbody tr + tr {
+        border-top: 1px solid var(--divider-color);
+      }
+      .month-table tbody tr + tr th,
+      .month-table tbody tr + tr td {
+        border-top: none;
+      }
+      .month-table td {
+        display: inline-block;
+        padding: 2px 10px 2px 0;
+        text-align: left;
+      }
+      .month-table td::before {
+        content: attr(data-label) ": ";
+        color: var(--secondary-text-color);
+      }
     }
     @media (prefers-reduced-motion: reduce) {
       .progress > i {
