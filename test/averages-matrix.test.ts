@@ -195,6 +195,7 @@ const norm = (s: string | null | undefined): string =>
 const mounted: HTMLElement[] = [];
 afterEach(() => {
   for (const el of mounted.splice(0)) el.remove();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -244,7 +245,9 @@ describe("average matrix", () => {
       for (const figure of FIGURES) {
         for (const component of COMPONENTS) {
           it(`${choice} x ${begin} x ${figure} x ${component}`, async () => {
-            vi.spyOn(Date, "now").mockReturnValue(T);
+            // Lock Date itself, not only Date.now: the tracker compares the
+            // answer's period with the clock, and a mismatched answer is dropped.
+            vi.useFakeTimers({ now: T, toFake: ["Date"] });
             const ws = statsWS(begin, choice);
             const hass = makeHass(ws.callWS);
             const config = {
@@ -278,9 +281,7 @@ describe("average matrix", () => {
 
             // Five syncs, a minute apart.
             for (let i = 1; i <= 5; i++) {
-              (
-                Date.now as unknown as { mockReturnValue: (v: number) => void }
-              ).mockReturnValue(T + i * 60_000);
+              vi.setSystemTime(T + i * 60_000);
               el.hass = makeHass(ws.callWS);
               await settle(el);
             }
