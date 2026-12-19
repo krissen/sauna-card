@@ -64,13 +64,14 @@ describe("the time powerOn changed comes from the signals that made it", () => {
     [DRAW]: "0",
   };
 
-  // The five ways a sauna can be wired.
+  // The ways a sauna can be wired: each signal alone, then several at once.
   const SETS: Record<string, Record<string, string>> = {
     switch: { power: SW },
     heat: { heating: HEAT },
     ready: { ready: READY },
     "climate only": { thermostat: CLIMATE },
     "power only": { powerSensor: DRAW },
+    "switch, heat and ready": { power: SW, heating: HEAT, ready: READY },
   };
 
   // How the signals' last_changed relate; anything not named is at T.
@@ -102,6 +103,10 @@ describe("the time powerOn changed comes from the signals that made it", () => {
     "power only": {
       on: [undefined, undefined, undefined, undefined],
       off: [undefined, undefined, undefined, undefined],
+    },
+    "switch, heat and ready": {
+      on: [T, EARLY, EARLY, Y],
+      off: [T, T, T, T],
     },
   };
 
