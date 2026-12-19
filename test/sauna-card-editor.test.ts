@@ -213,7 +213,7 @@ describe("sauna-card-editor", () => {
     const pickers = [
       ...editor.shadowRoot!.querySelectorAll("ha-entity-picker"),
     ];
-    expect(pickers.length).toBe(9); // 8 cost sensors + 1 mapped manual entity
+    expect(pickers.length).toBe(10); // 8 cost sensors + 1 manual entity + 1 in the tile add form
     for (const p of pickers) {
       expect(p.getAttribute("aria-label")).toBeTruthy();
     }
@@ -222,6 +222,79 @@ describe("sauna-card-editor", () => {
         .shadowRoot!.querySelector(".costfold ha-entity-picker")!
         .getAttribute("aria-label"),
     ).toBe("Cost if started now");
+    document.body.removeChild(editor);
+  });
+
+  it("keeps custom entries when reordering and removing", () => {
+    const custom = { entity: "sensor.x", name: "X" };
+    const { api, emitted } = makeEditor({
+      dashboard_tiles: ["humidity", custom, "power"],
+    });
+    const spec = api._activeSpec!;
+    expect(api._list(spec)).toEqual(["humidity", custom, "power"]);
+    api._move(spec, 1, -1);
+    expect(emitted.at(-1)!.dashboard_tiles).toEqual([
+      custom,
+      "humidity",
+      "power",
+    ]);
+    api._remove(spec, 0);
+    expect(emitted.at(-1)!.dashboard_tiles).toEqual(["humidity", "power"]);
+  });
+
+  it("adds a custom sensor through the add form, never an empty row", async () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card", dashboard_tiles: [] });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const emitted: SaunaCardConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      emitted.push((e as CustomEvent).detail.config),
+    );
+    const form = editor.shadowRoot!.querySelector(
+      ".add-custom",
+    ) as HTMLFormElement;
+    const picker = form.querySelector("ha-entity-picker") as HTMLElement & {
+      value?: string;
+    };
+    // A started row without an entity changes nothing.
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(emitted).toHaveLength(0);
+    picker.value = "sensor.x";
+    (form.querySelector('input[name="name"]') as HTMLInputElement).value = "X";
+    (form.querySelector('input[name="icon"]') as HTMLInputElement).value =
+      "mdi:flash";
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(emitted.at(-1)!.dashboard_tiles).toEqual([
+      { entity: "sensor.x", name: "X", icon: "mdi:flash" },
+    ]);
+    document.body.removeChild(editor);
+  });
+
+  it("gives every field an accessible name", async () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: { thermostat: "climate.x" },
+    });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const fields = [
+      ...editor.shadowRoot!.querySelectorAll("ha-entity-picker, input, select"),
+    ];
+    for (const f of fields) {
+      const named = f.hasAttribute("aria-label") || f.closest("label") !== null;
+      expect(named, `${f.tagName} ${f.outerHTML.slice(0, 60)}`).toBe(true);
+    }
     document.body.removeChild(editor);
   });
 });

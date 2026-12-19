@@ -1,0 +1,394 @@
+// The editor list for tile entries, shared by the card and badge editors. A
+// row is either a catalog item (a string key) or a custom sensor
+// ({entity, name?, icon?}); rows can be reordered and removed, a custom row
+// edits its entity, name and icon in place, and the add block appends a
+// catalog key or a sensor. Old string-only configs round-trip unchanged.
+
+import { css, html, nothing, type TemplateResult } from "lit";
+import type { Hass, SaunaState, TileEntry } from "../types";
+import { BADGE_ITEMS, BADGE_ITEM_KEYS, isBadgeItemKey } from "../status";
+import { tileEntryKey } from "../utils/tile-entries";
+import { t } from "../i18n";
+
+// Minimal state to evaluate catalog item icons in the editor (no live hass).
+const ICON_STATE = {
+  integration: "",
+  deviceId: "",
+  available: false,
+  status: "idle",
+  entities: {},
+} as unknown as SaunaState;
+
+/** Extra string values a list may hold besides catalog keys (e.g. a compact
+ * slot's "name" and "none"). */
+export interface TileListSpecial {
+  value: string;
+  label: string;
+}
+
+export interface TileListOptions {
+  hass?: Hass;
+  lang: string;
+  entries: TileEntry[];
+  /** Replaces the whole list (custom row edits, and the default fallback). */
+  onChange: (next: TileEntry[]) => void;
+  /** Add one string key; defaults to appending via onChange. */
+  onAdd?: (key: string) => void;
+  /** Move a row by one; defaults to a swap via onChange. */
+  onMove?: (i: number, dir: -1 | 1) => void;
+  /** Remove a row; defaults to filtering via onChange. */
+  onRemove?: (i: number) => void;
+  /** Extra selectable string values (shown in the add picker). */
+  specials?: TileListSpecial[];
+  /** Cap the list (1 for a single slot): no move buttons, no add when full. */
+  max?: number;
+  /** Keep the catalog select even when the list is full, replacing the entry
+   * (a single slot can be switched without removing it first). */
+  keepSelect?: boolean;
+  /** Wrap the rows in ha-sortable and report drag moves. */
+  onMoved?: (oldIndex: number, newIndex: number) => void;
+}
+
+const labelOf = (key: string, lang: string): string =>
+  isBadgeItemKey(key) ? t(BADGE_ITEMS[key].labelKey, lang) : key;
+
+/**
+ * Render the rows and the add block for one list. All state lives in the
+ * caller's config: every edit goes through onChange with the whole next list.
+ */
+export function renderTileList(o: TileListOptions): TemplateResult {
+  const { hass, lang, entries, onChange } = o;
+  const max = o.max ?? Infinity;
+  const replace = (i: number, entry: TileEntry): void => {
+    const next = [...entries];
+    next[i] = entry;
+    onChange(next);
+  };
+  const remove = (i: number): void =>
+    o.onRemove ? o.onRemove(i) : onChange(entries.filter((_, j) => j !== i));
+  const move = (i: number, dir: -1 | 1): void => {
+    if (o.onMove) {
+      o.onMove(i, dir);
+      return;
+    }
+    const j = i + dir;
+    if (j < 0 || j >= entries.length) return;
+    const next = [...entries];
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  };
+
+  const buttons = (i: number): TemplateResult =>
+    max > 1
+      ? html`<button
+            type="button"
+            class="iconbtn"
+            ?disabled=${i === 0}
+            aria-label=${t("editor.move_up", lang)}
+            @click=${() => move(i, -1)}
+          >
+            <ha-icon icon="mdi:chevron-up"></ha-icon>
+          </button>
+          <button
+            type="button"
+            class="iconbtn"
+            ?disabled=${i === entries.length - 1}
+            aria-label=${t("editor.move_down", lang)}
+            @click=${() => move(i, 1)}
+          >
+            <ha-icon icon="mdi:chevron-down"></ha-icon>
+          </button>
+          <button
+            type="button"
+            class="iconbtn del"
+            aria-label=${t("editor.remove", lang)}
+            @click=${() => remove(i)}
+          >
+            <ha-icon icon="mdi:close"></ha-icon>
+          </button>`
+      : html`<button
+          type="button"
+          class="iconbtn del"
+          aria-label=${t("editor.remove", lang)}
+          @click=${() => remove(i)}
+        >
+          <ha-icon icon="mdi:close"></ha-icon>
+        </button>`;
+
+  const row = (entry: TileEntry, i: number): TemplateResult => {
+    if (typeof entry === "string") {
+      return html`<div class="row">
+        ${o.onMoved
+          ? html`<ha-icon class="handle" icon="mdi:drag"></ha-icon>`
+          : nothing}
+        ${isBadgeItemKey(entry)
+          ? html`<ha-icon
+              class="ic"
+              icon=${BADGE_ITEMS[entry].icon(ICON_STATE)}
+            ></ha-icon>`
+          : nothing}
+        <span class="name">${labelOf(entry, lang)}</span>
+        ${buttons(i)}
+      </div>`;
+    }
+    return html`<div class="row custom">
+      ${o.onMoved
+        ? html`<ha-icon class="handle" icon="mdi:drag"></ha-icon>`
+        : nothing}
+      <div class="custom-fields">
+        <ha-entity-picker
+          .hass=${hass}
+          .value=${entry.entity}
+          .allowCustomEntity=${true}
+          allow-custom-entity
+          aria-label=${t("editor.sensor_entity", lang)}
+          @value-changed=${(e: CustomEvent) =>
+            replace(i, {
+              ...entry,
+              entity: (e.detail as { value?: string }).value ?? "",
+            })}
+        ></ha-entity-picker>
+        <div class="custom-meta">
+          <input
+            type="text"
+            .value=${entry.name ?? ""}
+            placeholder=${t("editor.sensor_name", lang)}
+            aria-label=${t("editor.sensor_name", lang)}
+            @change=${(e: Event) =>
+              replace(i, {
+                ...entry,
+                name: (e.target as HTMLInputElement).value || undefined,
+              })}
+          />
+          <input
+            type="text"
+            .value=${entry.icon ?? ""}
+            placeholder=${t("editor.sensor_icon", lang)}
+            aria-label=${t("editor.sensor_icon", lang)}
+            @change=${(e: Event) =>
+              replace(i, {
+                ...entry,
+                icon: (e.target as HTMLInputElement).value || undefined,
+              })}
+          />
+        </div>
+      </div>
+      ${buttons(i)}
+    </div>`;
+  };
+
+  const available = BADGE_ITEM_KEYS.filter((k) => !entries.includes(k));
+  const addable = entries.length < max;
+  const showSelect = addable || (o.keepSelect && max === 1);
+  return html`<div class="rows">
+      ${entries.map((entry, i) =>
+        o.onMoved
+          ? html`<div data-key=${tileEntryKey(entry, i)}>${row(entry, i)}</div>`
+          : row(entry, i),
+      )}
+    </div>
+    ${entries.length === 0
+      ? html`<div class="empty">${t("editor.tiles_empty", lang)}</div>`
+      : nothing}
+    ${showSelect
+      ? html`<select
+          class="add"
+          aria-label=${t("editor.tiles_add", lang)}
+          @change=${(e: Event) => {
+            const el = e.target as HTMLSelectElement;
+            if (el.value) {
+              if (o.onAdd) o.onAdd(el.value);
+              else onChange(max === 1 ? [el.value] : [...entries, el.value]);
+            }
+            el.value = "";
+          }}
+        >
+          <option value="">${t("editor.tiles_add", lang)}</option>
+          ${available.map(
+            (k) =>
+              html`<option value=${k}>
+                ${t(BADGE_ITEMS[k].labelKey, lang)}
+              </option>`,
+          )}
+          ${(o.specials ?? []).map(
+            (s) => html`<option value=${s.value}>${s.label}</option>`,
+          )}
+        </select>`
+      : nothing}
+    ${addable
+      ? html`<form
+          class="add-custom"
+          @submit=${(e: Event) => {
+            e.preventDefault();
+            const form = e.currentTarget as HTMLFormElement;
+            const picker = form.querySelector("ha-entity-picker") as
+              | (HTMLElement & { value?: string })
+              | null;
+            const entity = picker?.value ?? "";
+            // A started row without an entity is simply not added: the card
+            // never sees an entry it cannot render.
+            if (!entity) return;
+            const name = (
+              form.querySelector('input[name="name"]') as HTMLInputElement
+            ).value;
+            const icon = (
+              form.querySelector('input[name="icon"]') as HTMLInputElement
+            ).value;
+            onChange([
+              ...entries,
+              {
+                entity,
+                ...(name ? { name } : {}),
+                ...(icon ? { icon } : {}),
+              },
+            ]);
+            form.reset();
+            if (picker) picker.value = "";
+          }}
+        >
+          <ha-entity-picker
+            .hass=${hass}
+            .allowCustomEntity=${true}
+            allow-custom-entity
+            aria-label=${t("editor.sensor_entity", lang)}
+          ></ha-entity-picker>
+          <input
+            type="text"
+            name="name"
+            placeholder=${t("editor.sensor_name", lang)}
+            aria-label=${t("editor.sensor_name", lang)}
+          />
+          <input
+            type="text"
+            name="icon"
+            placeholder=${t("editor.sensor_icon", lang)}
+            aria-label=${t("editor.sensor_icon", lang)}
+          />
+          <button type="submit" class="add-btn">
+            ${t("editor.add_sensor", lang)}
+          </button>
+        </form>`
+      : nothing}`;
+}
+
+/** Styles the shared list needs; include them in the editor's styles. */
+export const tileListStyles = css`
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--divider-color);
+    background: var(--secondary-background-color);
+  }
+  .row .handle {
+    cursor: grab;
+    color: var(--secondary-text-color);
+    --mdc-icon-size: 20px;
+  }
+  .row .ic {
+    color: var(--secondary-text-color);
+    --mdc-icon-size: 20px;
+  }
+  .row .name {
+    flex: 1;
+    font-size: 0.9rem;
+  }
+  .row.custom {
+    align-items: flex-start;
+  }
+  .custom-fields {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .custom-meta {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .custom-meta input,
+  .add-custom input {
+    flex: 1;
+    min-width: 7em;
+    padding: 7px 9px;
+    border-radius: 8px;
+    border: 1px solid var(--divider-color);
+    background: var(--card-background-color, #fff);
+    color: var(--primary-text-color);
+    font: inherit;
+    font-size: 0.85rem;
+  }
+  .iconbtn {
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--secondary-text-color);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .iconbtn ha-icon {
+    --mdc-icon-size: 20px;
+  }
+  .iconbtn:hover {
+    background: var(--card-background-color, #fff);
+    color: var(--primary-text-color);
+  }
+  .iconbtn.del:hover {
+    color: var(--error-color);
+  }
+  .iconbtn:disabled {
+    opacity: 0.3;
+    cursor: default;
+  }
+  .empty {
+    font-size: 0.8rem;
+    color: var(--secondary-text-color);
+    padding: 6px 2px;
+  }
+  .add {
+    margin-top: 8px;
+    width: 100%;
+    box-sizing: border-box;
+    background: var(--secondary-background-color);
+    border: 1px dashed var(--divider-color);
+    border-radius: 8px;
+    padding: 9px 11px;
+    color: var(--secondary-text-color);
+    font: inherit;
+  }
+  .add-custom {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-top: 6px;
+  }
+  .add-custom ha-entity-picker {
+    flex: 1;
+    min-width: 12em;
+  }
+  .add-btn {
+    font: inherit;
+    font-size: 0.8rem;
+    padding: 7px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--primary-color);
+    background: transparent;
+    color: var(--primary-color);
+    cursor: pointer;
+  }
+`;

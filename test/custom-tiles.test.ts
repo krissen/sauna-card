@@ -326,3 +326,47 @@ describe("custom sensor entries", () => {
     expect(card.shadowRoot!.querySelectorAll(".tile").length).toBe(1);
   });
 });
+
+describe("custom entry configuration", () => {
+  it("rejects an object without an entity with a clear error", () => {
+    const card = new SaunaCard();
+    for (const bad of [
+      { dashboard_tiles: [{ name: "x" }] },
+      { dashboard_tiles: [{ entity: "" }] },
+      { hero_items: [{ entity: 1 }] },
+      { compact_slots: { left: { entity: "" } } },
+    ]) {
+      expect(() =>
+        card.setConfig({ type: "custom:sauna-card", ...bad }),
+      ).toThrow(/entity/);
+    }
+    const badge = new SaunaBadge();
+    for (const bad of [
+      { items: [{ name: "x" }] },
+      { single_item: { entity: "" } },
+    ]) {
+      expect(() =>
+        badge.setConfig({ type: "custom:sauna-badge", ...bad }),
+      ).toThrow(/entity/);
+    }
+  });
+
+  it("accepts strings and objects with an entity", () => {
+    const card = new SaunaCard();
+    expect(() =>
+      card.setConfig({
+        type: "custom:sauna-card",
+        dashboard_tiles: ["status", { entity: "sensor.x" }],
+        compact_slots: { left: { entity: "sensor.y", name: "Y" } },
+      }),
+    ).not.toThrow();
+    const badge = new SaunaBadge();
+    expect(() =>
+      badge.setConfig({
+        type: "custom:sauna-badge",
+        items: ["status", { entity: "sensor.x" }],
+        single_item: { entity: "sensor.z" },
+      }),
+    ).not.toThrow();
+  });
+});

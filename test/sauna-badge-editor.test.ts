@@ -26,22 +26,28 @@ describe("sauna-badge-editor", () => {
     expect(editor._config.type).toBe("custom:sauna-badge");
   });
 
-  it("shows single_item only in single mode", () => {
+  // The single item and the row items moved from ha-form selects to the
+  // shared list editor (same config keys), so the mode check reads the
+  // rendered sections instead of the schema.
+  async function sections(content: "single" | "row"): Promise<string[]> {
     const editor = new SaunaBadgeEditor();
-    editor.setConfig({ type: "custom:sauna-badge", content: "single" });
-    const names = schemaOf(editor).map((s) => s.name);
-    expect(names).toContain("single_item");
-    expect(names).not.toContain("items");
+    editor.setConfig({ type: "custom:sauna-badge", content });
+    editor.hass = { states: {}, locale: { language: "en" } } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const found = [
+      ...editor.shadowRoot!.querySelectorAll(".tiles-single, .tiles-row"),
+    ].map((e) => e.className.split(" ").find((c) => c.startsWith("tiles-")));
+    document.body.removeChild(editor);
+    return found as string[];
+  }
+
+  it("shows the single item list only in single mode", async () => {
+    expect(await sections("single")).toEqual(["tiles-single"]);
   });
 
-  it("shows items (multiple) only in row mode", () => {
-    const editor = new SaunaBadgeEditor();
-    editor.setConfig({ type: "custom:sauna-badge", content: "row" });
-    const items = schemaOf(editor).find((s) => s.name === "items");
-    expect(items).toBeTruthy();
-    const sel = items!.selector.select as { multiple?: boolean };
-    expect(sel.multiple).toBe(true);
-    expect(schemaOf(editor).map((s) => s.name)).not.toContain("single_item");
+  it("shows the items list only in row mode", async () => {
+    expect(await sections("row")).toEqual(["tiles-row"]);
   });
 
   it("shows label_position only when show_label is set", () => {
