@@ -817,6 +817,20 @@ export class SaunaCard extends LitElement {
         this._sessionStart.start,
       );
     }
+    // The anchor may have opened before the start was known (a late lookup, a
+    // re-pointed card). Fill it in when the start arrives, so include-heatup
+    // still extends the curve back; an earlier from makes PassHistory refetch.
+    if (
+      this._cooldownAnchor !== undefined &&
+      this._cooldownAnchor.heatupStart === undefined &&
+      this._sessionStart.start !== undefined &&
+      this._sessionStart.start < this._cooldownAnchor.startedAt
+    ) {
+      this._cooldownAnchor = {
+        ...this._cooldownAnchor,
+        heatupStart: this._sessionStart.start,
+      };
+    }
     if (
       s?.deviceId !== this._prevDeviceId ||
       startEntity !== this._prevStartEntity
@@ -915,14 +929,14 @@ export class SaunaCard extends LitElement {
     if (s) {
       const anchor = this._cooldownAnchor;
       if (anchor) {
-        const from =
-          this._config.cooldown_include_heatup !== false &&
-          anchor.heatupStart !== undefined
-            ? anchor.heatupStart
-            : anchor.startedAt;
+        // The include choice is part of the identity: turning it off must
+        // drop the heat-up points, and a later from alone would keep them.
+        const include = this._config.cooldown_include_heatup !== false;
         this._cooldown.open(
-          `${s.deviceId}|${s.entities.currentTemperature ?? ""}|${anchor.startedAt}`,
-          from,
+          `${s.deviceId}|${s.entities.currentTemperature ?? ""}|${anchor.startedAt}|${include ? "h" : "c"}`,
+          include && anchor.heatupStart !== undefined
+            ? anchor.heatupStart
+            : anchor.startedAt,
         );
       } else {
         this._cooldown.reset();
@@ -1060,7 +1074,18 @@ export class SaunaCard extends LitElement {
    * the session start looked up.
    */
   private _needsSessionStart(s: SaunaState): boolean {
-    if (s.status !== "heating") return false;
+    if (s.status !== "heating") {
+      // The cooldown graph with the heat-up included needs the pass start too:
+      // it may have been lost or never requested, and without it the curve
+      // starts at the shutoff.
+      return (
+        this._cooldownAnchor !== undefined &&
+        this._cooldownAnchor.heatupStart === undefined &&
+        this._sessionStart.start === undefined &&
+        this._config.cooldown_include_heatup !== false &&
+        this._graphPhaseFor(s) === "cooldown"
+      );
+    }
     const layout = this._effectiveLayout(s);
     if (this._showMain) {
       // Dashboard: the graph and the "ready at" line under the bar.

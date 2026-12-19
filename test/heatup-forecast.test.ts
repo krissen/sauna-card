@@ -1801,3 +1801,235 @@ describe("graph identity across detach, hide and re-point", () => {
     }
   });
 });
+
+describe("cooldown window: late start and include choice", () => {
+  interface Row {
+    s: string;
+    lu: number;
+  }
+  interface WsCall {
+    entity: string;
+    startMs: number;
+  }
+
+  const PASS_MAP = {
+    power: "switch.power",
+    heating: "binary_sensor.heat",
+    currentTemperature: "sensor.cur",
+  };
+  const PASS_CONFIG = {
+    type: "custom:sauna-card",
+    integration: "manual",
+    entity_map: PASS_MAP,
+  };
+
+  /** A hass at `minute` of the fixture session, with a recorder that logs every
+   * history call. The target sensor is dropped so the cooldown baseline is the
+   * captured (room) temperature, and the cooldown stays open. */
+  function passHass(
+    minute: number,
+    opts: { power?: "on" | "off"; cur?: number },
+    ws: (entity: string, startMs: number) => Promise<Record<string, Row[]>>,
+    calls: WsCall[],
+  ): Hass {
+    const callWS = vi.fn(
+      (msg: { entity_ids?: string[]; start_time: string }) => {
+        const entity = msg.entity_ids?.[0] ?? "";
+        const startMs = Date.parse(msg.start_time);
+        calls.push({ entity, startMs });
+        return ws(entity, startMs);
+      },
+    );
+    const h = hassAt(minute, { power: opts.power });
+    delete h.states["sensor.tgt"];
+    if (opts.cur !== undefined) {
+      h.states["sensor.cur"] = {
+        entity_id: "sensor.cur",
+        state: String(opts.cur),
+        attributes: { unit_of_measurement: "°C" },
+      };
+    }
+    (h as { callWS?: unknown }).callWS = callWS;
+    return h;
+  }
+
+  const cooldownPoints = (card: SaunaCard): ReadonlyArray<{ t: number }> =>
+    (
+      card as unknown as {
+        _cooldown: { points: ReadonlyArray<{ t: number }> };
+      }
+    )._cooldown.points;
+  const anchorOf = (
+    card: SaunaCard,
+  ): { startedAt: number; heatupStart?: number } | undefined =>
+    (card as unknown as { _cooldownAnchor?: { startedAt: number } })
+      ._cooldownAnchor;
+
+  async function reconfigure(
+    card: SaunaCard,
+    patch: Record<string, unknown>,
+  ): Promise<void> {
+    const cfg = (card as unknown as { _config: Record<string, unknown> })
+      ._config;
+    card.setConfig({ ...cfg, ...patch } as never);
+    await card.updateComplete;
+  }
+
+  /** The temperature history echoes a row at the requested start, so the
+   * curve's first point reveals the window the card asked for. */
+  const echoTemp = (
+    entity: string,
+    startMs: number,
+  ): Promise<Record<string, Row[]>> =>
+    entity === "sensor.cur"
+      ? Promise.resolve({ "sensor.cur": [{ s: "40", lu: startMs / 1000 }] })
+      : Promise.resolve({});
+
+  const tempStarts = (calls: WsCall[]): number[] =>
+    calls.filter((c) => c.entity === "sensor.cur").map((c) => c.startMs);
+
+  it("fills the anchor when the start becomes known after the shutdown", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const calls: WsCall[] = [];
+      let startReply: ((rows: Record<string, Row[]>) => void) | undefined;
+      const ws = (
+        entity: string,
+        startMs: number,
+      ): Promise<Record<string, Row[]>> => {
+        if (entity === "binary_sensor.heat") {
+          return new Promise((r) => {
+            startReply = r;
+          });
+        }
+        return echoTemp(entity, startMs);
+      };
+      const card = mountCard(PASS_CONFIG);
+      card.hass = passHass(40, { power: "off", cur: 25 }, ws, calls);
+      await card.updateComplete;
+      // The tracker loses the pass while the anchor baseline stays (a re-point
+      // does exactly this).
+      (
+        card as unknown as { _sessionStart: { reset(): void } }
+      )._sessionStart.reset();
+      card.hass = passHass(40, { power: "on", cur: 40 }, ws, calls);
+      await card.updateComplete;
+      // The start lookup is in flight when the sauna is switched off.
+      expect(startReply).toBeDefined();
+      vi.advanceTimersByTime(30 * MIN);
+      card.hass = passHass(70, { power: "off", cur: 70 }, ws, calls);
+      await card.updateComplete;
+      expect(anchorOf(card)?.heatupStart).toBeUndefined();
+      expect(tempStarts(calls)).toEqual([anchorOf(card)!.startedAt]);
+
+      startReply!({
+        "binary_sensor.heat": [
+          { s: "off", lu: (T0 - 60 * MIN) / 1000 },
+          { s: "on", lu: T0 / 1000 },
+        ],
+      });
+      await flush();
+      await card.updateComplete;
+      // The late start reaches the anchor, and the curve refetches from it.
+      expect(anchorOf(card)?.heatupStart).toBe(T0);
+      expect(tempStarts(calls)).toEqual([anchorOf(card)!.startedAt, T0]);
+      expect(cooldownPoints(card)[0].t).toBe(T0);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("requests the start for a shown cooldown graph with the heat-up included", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const calls: WsCall[] = [];
+      let startReply: ((rows: Record<string, Row[]>) => void) | undefined;
+      const ws = (
+        entity: string,
+        startMs: number,
+      ): Promise<Record<string, Row[]>> => {
+        if (entity === "binary_sensor.heat") {
+          return new Promise((r) => {
+            startReply = r;
+          });
+        }
+        return echoTemp(entity, startMs);
+      };
+      // Nothing on the card needs the start while heating: no heat-up graph,
+      // no status badge and no ready-time item.
+      const card = mountCard({
+        ...PASS_CONFIG,
+        layout: "thermostat-hero",
+        show_heatup_graph: false,
+        show_status: false,
+        hero_items: [],
+      });
+      card.hass = passHass(40, { power: "off", cur: 25 }, ws, calls);
+      await card.updateComplete;
+      (
+        card as unknown as { _sessionStart: { reset(): void } }
+      )._sessionStart.reset();
+      card.hass = passHass(40, { power: "on", cur: 40 }, ws, calls);
+      await card.updateComplete;
+      vi.advanceTimersByTime(30 * MIN);
+      card.hass = passHass(70, { power: "off", cur: 70 }, ws, calls);
+      await card.updateComplete;
+      // The cooldown graph is shown with include-heatup, the start is missing:
+      // it must be requested now.
+      expect(
+        calls.filter((c) => c.entity === "binary_sensor.heat"),
+      ).toHaveLength(1);
+      startReply!({
+        "binary_sensor.heat": [
+          { s: "off", lu: (T0 - 60 * MIN) / 1000 },
+          { s: "on", lu: T0 / 1000 },
+        ],
+      });
+      await flush();
+      await card.updateComplete;
+      expect(anchorOf(card)?.heatupStart).toBe(T0);
+      expect(cooldownPoints(card)[0].t).toBe(T0);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops the heat-up part when include is turned off while shown", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const calls: WsCall[] = [];
+      const card = mountCard(PASS_CONFIG);
+      card.hass = passHass(40, { power: "off", cur: 25 }, echoTemp, calls);
+      await card.updateComplete;
+      card.hass = passHass(40, { power: "on", cur: 40 }, echoTemp, calls);
+      await card.updateComplete;
+      vi.advanceTimersByTime(30 * MIN);
+      card.hass = passHass(70, { power: "off", cur: 70 }, echoTemp, calls);
+      await card.updateComplete;
+      await flush();
+      await card.updateComplete;
+      const anchor = anchorOf(card)!;
+      expect(anchor.heatupStart).toBe(T0);
+      expect(cooldownPoints(card)[0].t).toBe(T0);
+      const fetches = tempStarts(calls).length;
+
+      await reconfigure(card, { cooldown_include_heatup: false });
+      await flush();
+      await card.updateComplete;
+      // The heat-up points no longer belong to the window.
+      expect(cooldownPoints(card)[0].t).toBeGreaterThanOrEqual(
+        anchor.startedAt,
+      );
+      expect(tempStarts(calls).length).toBe(fetches + 1);
+      expect(tempStarts(calls).at(-1)).toBe(anchor.startedAt);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
