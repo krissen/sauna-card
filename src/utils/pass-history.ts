@@ -3,7 +3,7 @@
 // or anchor start) goes into the identity string: a new identity starts a new
 // curve and invalidates replies still in flight, while the same identity keeps
 // the points. No element state lives here, so it is testable without the card.
-import { thinTo, type TempSample } from "../graph-phase";
+import { mergeHistory, thinTo, type TempSample } from "../graph-phase";
 
 /** Fetch states: not fetched, in progress, done. */
 type FetchState = "idle" | "pending" | "done";
@@ -14,6 +14,9 @@ export class PassHistory {
   private _points: TempSample[] = [];
   private _fetch: FetchState = "idle";
   private _fetchedFrom?: number;
+  // One number per fetch: a reply from an older fetch (after a reset, a new
+  // identity or an earlier from) must not touch the state of a newer one.
+  private _seq = 0;
 
   constructor(private readonly maxPoints = 600) {}
 
@@ -37,6 +40,7 @@ export class PassHistory {
   open(identity: string, from: number): void {
     if (identity !== this._identity) {
       this._identity = identity;
+      this._seq++;
       this._from = from;
       this._points = [];
       this._fetch = "idle";
@@ -48,6 +52,7 @@ export class PassHistory {
       // The window grew backwards; the old backfill does not cover it.
       this._fetch = "idle";
       this._fetchedFrom = undefined;
+      this._seq++;
     }
   }
 
@@ -70,30 +75,29 @@ export class PassHistory {
     now: number,
   ): Promise<void> | undefined {
     if (this._fetch !== "idle" || this._from === undefined) return undefined;
-    const identity = this._identity;
     const from = this._from;
+    const seq = ++this._seq;
     this._fetch = "pending";
     this._fetchedFrom = from;
     return fetch(from, now)
       .then((remote) => {
-        if (this._identity !== identity) return;
+        if (seq !== this._seq) return;
         this._fetch = "done";
-        if (!remote.length) return;
-        const byT = new Map<number, TempSample>();
-        for (const p of this._points) byT.set(p.t, p);
-        for (const p of remote) byT.set(p.t, p);
-        this._points = thinTo(
-          [...byT.values()].sort((a, b) => a.t - b.t),
-          this.maxPoints,
-        );
+        if (remote.length) {
+          this._points = thinTo(
+            mergeHistory(this._points, remote),
+            this.maxPoints,
+          );
+        }
       })
       .catch(() => {
-        if (this._identity === identity) this._fetch = "done";
+        if (seq === this._seq) this._fetch = "done";
       });
   }
 
   /** Forget everything (the element was disconnected or re-pointed). */
   reset(): void {
+    this._seq++;
     this._identity = undefined;
     this._from = undefined;
     this._points = [];

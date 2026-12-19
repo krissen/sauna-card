@@ -137,3 +137,41 @@ describe("PassHistory matrix", () => {
     expect(pts[pts.length - 1].t).toBe(T + 24 * MIN);
   });
 });
+
+describe("PassHistory fetch sequence", () => {
+  it("drops an old reply after reset and reopen on the same identity", async () => {
+    const h = new PassHistory();
+    h.open(A, T);
+    const old = deferred<TempSample[]>();
+    void h.backfill(() => old.promise, T + 10 * MIN);
+    h.reset();
+    h.open(A, T);
+    const fresh = deferred<TempSample[]>();
+    void h.backfill(() => fresh.promise, T + 20 * MIN);
+    // The old reply lands while the new fetch is running.
+    old.resolve(reply(T));
+    await flush();
+    expect(h.fetchState).toBe("pending");
+    expect(h.points).toHaveLength(0);
+    fresh.resolve(reply(T + MIN));
+    await flush();
+    expect(h.fetchState).toBe("done");
+    expect(h.points).toEqual(reply(T + MIN));
+  });
+
+  it("drops an old error after an earlier from", async () => {
+    const h = new PassHistory();
+    h.open(A, T + 10 * MIN);
+    const old = deferred<TempSample[]>();
+    void h.backfill(() => old.promise, T + 10 * MIN);
+    h.open(A, T);
+    const fresh = deferred<TempSample[]>();
+    void h.backfill(() => fresh.promise, T + 20 * MIN);
+    old.resolve([]);
+    await flush();
+    expect(h.fetchState).toBe("pending");
+    fresh.resolve(reply(T));
+    await flush();
+    expect(h.fetchState).toBe("done");
+  });
+});
