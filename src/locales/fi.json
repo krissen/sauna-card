@@ -90,6 +90,7 @@
   "common.minutes": "{count, plural, one {# minuutti} other {# minuuttia}}",
   "editor.name": "Nimi",
   "editor.layout": "Asettelu",
+  "editor.show_main": "Näytä päälämpötila ja säätimet",
   "editor.language": "Kieli",
   "editor.device": "Laite",
   "editor.auto": "Automaattinen",

@@ -90,6 +90,7 @@
   "common.minutes": "{count, plural, one {# minute} other {# minutes}}",
   "editor.name": "Name",
   "editor.layout": "Layout",
+  "editor.show_main": "Show main temperature and controls",
   "editor.language": "Language",
   "editor.device": "Device",
   "editor.auto": "Automatic",
