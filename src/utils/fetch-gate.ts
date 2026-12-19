@@ -4,12 +4,17 @@
 // retry loop, and an empty answer is never mistaken for a final one by
 // accident. Averages, last-session and the graph history share it.
 
-/** How long an answer is trusted before the fetch may ask again. */
+/** How long an answer is trusted before the fetch may ask again. The interval
+ * can differ per answer (see settled): a found value may be trusted longer than
+ * an empty one. */
 export class FetchGate {
   private _pending = false;
   private _settledAt?: number;
+  private _intervalMs: number;
 
-  constructor(private readonly intervalMs: number) {}
+  constructor(private readonly defaultIntervalMs: number) {
+    this._intervalMs = defaultIntervalMs;
+  }
 
   /** Whether a request is out right now. */
   get pending(): boolean {
@@ -20,7 +25,7 @@ export class FetchGate {
   mayAsk(now: number): boolean {
     if (this._pending) return false;
     return (
-      this._settledAt === undefined || now - this._settledAt >= this.intervalMs
+      this._settledAt === undefined || now - this._settledAt >= this._intervalMs
     );
   }
 
@@ -29,15 +34,18 @@ export class FetchGate {
     this._pending = true;
   }
 
-  /** The answer arrived (value, empty or error alike), at `now`. */
-  settled(now: number): void {
+  /** The answer arrived (value, empty or error alike), at `now`, and is
+   * trusted for `intervalMs` (the constructor's when omitted). */
+  settled(now: number, intervalMs = this.defaultIntervalMs): void {
     this._pending = false;
     this._settledAt = now;
+    this._intervalMs = intervalMs;
   }
 
   /** Forget everything (a new identity starts afresh). */
   reset(): void {
     this._pending = false;
     this._settledAt = undefined;
+    this._intervalMs = this.defaultIntervalMs;
   }
 }

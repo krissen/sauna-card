@@ -884,3 +884,41 @@ describe("the history retry is bounded", () => {
     vi.restoreAllMocks();
   });
 });
+
+describe("LastSessionController follows a changed length", () => {
+  it("moves the counter window with the length, without another call", async () => {
+    const hour = Date.now() - 3 * 3600_000;
+    const ws = lastWS({ history: [], increaseHour: hour });
+    const hass = makeHass(ws.callWS, min(100));
+    const c = new LastSessionController(() => {});
+    const base = stateWith({
+      entities: {
+        heating: HEAT,
+        lastSessionDuration: DURATION,
+        records: COUNT,
+      },
+    });
+    const run = (duration: number | undefined): void =>
+      c.sync(
+        hass,
+        { ...base, lastSessionDuration: duration },
+        new Set(["start", "end"]),
+        { lang: "en" },
+      );
+    run(30);
+    await flush();
+    expect(c.snapshot.end).toBe(hour + 30 * 60_000);
+    expect(c.snapshot.start).toBe(hour);
+    const calls = ws.calls.length;
+
+    run(60);
+    expect(c.snapshot.start).toBe(hour + 30 * 60_000 - 60 * 60_000);
+    run(undefined);
+    expect(c.snapshot.start).toBeUndefined();
+    run(45);
+    expect(c.snapshot.start).toBe(hour + 30 * 60_000 - 45 * 60_000);
+    // Only the answer that already arrived is used: no new request.
+    expect(ws.calls.length).toBe(calls);
+    c.dispose();
+  });
+});

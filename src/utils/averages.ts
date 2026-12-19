@@ -28,6 +28,10 @@ import { TIME_UNITS } from "./time";
  * a settled query. */
 const REFRESH_MS = 5 * 60_000;
 
+/** A found first-statistics moment is revalidated at most this often: importing
+ * older statistics is rare. An empty or failed answer keeps REFRESH_MS. */
+const FOUND_REFRESH_MS = 24 * 60 * 60_000;
+
 /** The period choices, default first. */
 export const AVERAGE_PERIOD_CHOICES: readonly AveragePeriod[] = [
   "total",
@@ -226,8 +230,9 @@ export class AverageController {
     if (!gate.mayAsk(now)) return at;
     gate.asked();
     void firstStatisticTime(hass, id).then((res) => {
-      // From the answer's arrival, not the question's.
-      gate.settled(Date.now());
+      // From the answer's arrival, not the question's; a found moment is
+      // trusted for a day.
+      gate.settled(Date.now(), res.found ? FOUND_REFRESH_MS : REFRESH_MS);
       if (res.found && res.at !== undefined) {
         // A later answer can only be the same or earlier; keep the earliest.
         this._firsts.set(id, Math.min(at ?? Infinity, res.at));

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   StatisticTracker,
   fetchStatisticChange,
+  firstStatisticTime,
   lastIncreaseTime,
   periodKey,
   statisticRequest,
@@ -1019,6 +1020,65 @@ describe("StatisticTracker answer kinds", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(ws.calls()).toBe(calls + 1);
       tr.dispose();
+    },
+  );
+});
+
+// ---- first statistic lookup ----
+
+describe("firstStatisticTime bounds its queries", () => {
+  const H = 3600_000;
+  // An hour row three years ago, on a DST change day for each zone (the day
+  // is 25 hours long in both).
+  const STARTS: Record<string, number> = {
+    "Europe/Stockholm": Date.parse("2025-10-26T00:30:00Z"),
+    "America/New_York": Date.parse("2025-11-02T05:30:00Z"),
+  };
+
+  function fakeRecorder(timeZone: string) {
+    const first = STARTS[timeZone];
+    const calls: Array<{ msg: Record<string, unknown>; rows: number }> = [];
+    const callWS = vi.fn((msg: Record<string, unknown>) => {
+      const period = msg.period as "month" | "day" | "hour";
+      const start = Date.parse(msg.start_time as string);
+      const end = msg.end_time ? Date.parse(msg.end_time as string) : undefined;
+      const step =
+        period === "month" ? 30 * 24 * H : period === "day" ? 24 * H : H;
+      let rows = 0;
+      for (let t = first; t <= Date.now(); t += step) {
+        if (t >= start && (end === undefined || t < end)) rows++;
+      }
+      calls.push({ msg, rows });
+      return Promise.resolve({
+        "sensor.s": Array.from({ length: rows }, (_, i) => ({
+          start: first + i * step,
+        })),
+      });
+    });
+    const hass = {
+      states: {},
+      callWS,
+      config: { time_zone: timeZone },
+    } as unknown as Hass;
+    return { hass, calls };
+  }
+
+  it.each(["Europe/Stockholm", "America/New_York"])(
+    "returns the same start with bounded day and hour queries in %s",
+    async (timeZone) => {
+      const { hass, calls } = fakeRecorder(timeZone);
+      const res = await firstStatisticTime(hass, "sensor.s");
+      expect(res.found).toBe(true);
+      expect(res.failed).toBe(false);
+      // The hour after the first row, as before the bounds were added.
+      expect(res.at).toBe(STARTS[timeZone] + H);
+      expect(calls.map((c) => c.msg.period)).toEqual(["month", "day", "hour"]);
+      const [, day, hour] = calls;
+      expect(day.msg.end_time).toBeDefined();
+      expect(hour.msg.end_time).toBeDefined();
+      // Bounded to the found month and day: at most their rows, not three years.
+      expect(day.rows).toBeLessThanOrEqual(32);
+      expect(hour.rows).toBeLessThanOrEqual(26);
     },
   );
 });

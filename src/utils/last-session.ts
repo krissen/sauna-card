@@ -174,10 +174,7 @@ export class LastSessionController {
   private _exact?: SessionWindow;
   /** The length `_exact` was matched with, so a changed value hides it. */
   private _exactFor?: number;
-  /** The window from the counter's last increase, when the history is gone. */
-  private _fallback?: SessionWindow;
-  /** The length `_fallback` was built with. */
-  private _fallbackFor?: number;
+
   /** The history request key already answered, and whether it has answered. */
   private _historyKey?: string;
   private _historyAnswered = false;
@@ -286,20 +283,33 @@ export class LastSessionController {
       this._increaseAt = this._now;
       // Everything held was for the session that just ended.
       this._exact = undefined;
-      this._fallback = undefined;
+      this._lastIncreaseHour = undefined;
     }
     this._countSeen = count;
   }
 
-  /** The window: the history's when it has the session, else the counter's.
-   * Only one built for the length that is current now: a value that just
-   * became unavailable (or arrived) never shows another session's times. */
+  /** The window: the history's when it has the session, else one derived from
+   * the counter's last increase hour and the length that is current now. The
+   * hour is all the server answered, so a changed length (or one that becomes
+   * unknown and back) moves the window without another request. */
   private _window(): SessionWindow | undefined {
     const duration = this._state?.lastSessionDuration;
-    return (
-      (this._exactFor === duration ? this._exact : undefined) ??
-      (this._fallbackFor === duration ? this._fallback : undefined)
-    );
+    const exact = this._exactFor === duration ? this._exact : undefined;
+    if (exact) return exact;
+    if (this._lastIncreaseHour === undefined || duration === undefined) {
+      return undefined;
+    }
+    // The session ended somewhere in the hour: show its middle, and read the
+    // cost from before the earliest possible start to the hour's end.
+    const hour = this._lastIncreaseHour;
+    const end = hour + HOUR_MS / 2;
+    return {
+      start: end - duration * 60_000,
+      end,
+      costStart: hour - duration * 60_000,
+      costEnd: hour + HOUR_MS,
+      approximate: true,
+    };
   }
 
   /**
@@ -507,7 +517,6 @@ export class LastSessionController {
       } else if (answer.at === undefined) {
         // Never keep a previous session's window under a new counter value.
         this._lastIncreaseHour = undefined;
-        this._fallback = undefined;
         const count = toNumber(hass.states[countId]?.state);
         const more =
           count !== undefined && count > 0 && tries < MAX_INCREASE_TRIES;
@@ -524,7 +533,7 @@ export class LastSessionController {
       ) {
         // The answer belongs to the previous session: show nothing and ask
         // again at the same pace.
-        this._fallback = undefined;
+        this._lastIncreaseHour = undefined;
         const more = tries < MAX_INCREASE_TRIES;
         this._increaseAttempt = more
           ? { key, retryAt: this._now + RETRY_MS, tries }
@@ -533,18 +542,6 @@ export class LastSessionController {
       } else {
         this._increaseKey = key;
         this._lastIncreaseHour = answer.at - HOUR_MS;
-        const hour = this._lastIncreaseHour;
-        // The session ended somewhere in the hour: show its middle, and read
-        // the cost from before the earliest possible start to the hour's end.
-        const end = hour + HOUR_MS / 2;
-        this._fallback = {
-          start: end - duration * 60_000,
-          end,
-          costStart: hour - duration * 60_000,
-          costEnd: hour + HOUR_MS,
-          approximate: true,
-        };
-        this._fallbackFor = duration;
       }
       this._resync?.();
       this._onUpdate();

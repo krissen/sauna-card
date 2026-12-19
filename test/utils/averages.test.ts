@@ -378,7 +378,7 @@ describe("AverageController", () => {
     vi.restoreAllMocks();
   });
 
-  it("revalidates a known start once per interval and keeps it on an empty answer", async () => {
+  it("revalidates a known start once a day and keeps it on an empty answer", async () => {
     let answer: "value" | "empty" = "value";
     const calls: HassWsMessage[] = [];
     let asks = 0;
@@ -435,14 +435,20 @@ describe("AverageController", () => {
     await flush();
     expect(c.snapshot.energy).toBe(2);
     const asked = lookups();
-    // The next answers are empty; the interval has passed.
+    // A found moment is trusted for a day: six minutes later nothing is asked.
     answer = "empty";
     now += min(6);
     for (let i = 0; i < 20; i++) {
       run();
       await flush();
     }
-    // Exactly one revalidation, not one per sync (a reply re-syncs itself).
+    expect(lookups()).toBe(asked);
+    // After a day it is revalidated once, not once per sync.
+    now += 24 * 60 * min(1);
+    for (let i = 0; i < 20; i++) {
+      run();
+      await flush();
+    }
     expect(lookups()).toBe(asked + 1);
     // The known value is not lost by the empty answer.
     expect(c.snapshot.energy).toBe(2);

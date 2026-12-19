@@ -494,6 +494,18 @@ export class PeriodStatsController<K extends string> {
 
 const HOUR_MS = 3600_000;
 
+/** The local midnight after the day `ts` is in (DST and month lengths safe). */
+function nextDayStart(ts: number, timeZone?: string): number {
+  const p = zonedParts(ts, timeZone);
+  return zonedTimeToUtc(p.year, p.month, p.day + 1, 0, 0, 0, timeZone);
+}
+
+/** The local first midnight of the month after `ts`'s month. */
+function nextMonthStart(ts: number, timeZone?: string): number {
+  const p = zonedParts(ts, timeZone);
+  return zonedTimeToUtc(p.year, p.month + 1, 1, 0, 0, 0, timeZone);
+}
+
 /**
  * The first moment of a period, in local time, or undefined for a period with
  * no start (the whole range). Fixed periods return their own start.
@@ -536,12 +548,14 @@ interface RowLookup {
   failed: boolean;
 }
 
-/** The start of the first statistics row at or after `from`. */
+/** The start of the first statistics row in [from, to), or at/after `from`
+ * when `to` is omitted. */
 async function firstRowStart(
   hass: Hass,
   statisticId: string,
   period: "month" | "day" | "hour",
   from: number,
+  to?: number,
 ): Promise<RowLookup> {
   const callWS = hass.callWS;
   if (!callWS) return { failed: false };
@@ -551,6 +565,9 @@ async function firstRowStart(
     >({
       type: "recorder/statistics_during_period",
       start_time: new Date(from).toISOString(),
+      // Bounded to the row already found: without it the day and hour queries
+      // return everything from the first month to now.
+      ...(to === undefined ? {} : { end_time: new Date(to).toISOString() }),
       statistic_ids: [statisticId],
       period,
       types: ["change"],
@@ -586,15 +603,28 @@ export async function firstStatisticTime(
   statisticId: string,
 ): Promise<FirstStatistic> {
   if (!hass?.callWS) return { found: false, failed: false };
+  const timeZone = hass.config?.time_zone;
   const month = await firstRowStart(hass, statisticId, "month", 0);
   if (month.failed) return { found: false, failed: true };
   if (month.start === undefined) return { found: false, failed: false };
-  const day = await firstRowStart(hass, statisticId, "day", month.start);
+  const day = await firstRowStart(
+    hass,
+    statisticId,
+    "day",
+    month.start,
+    nextMonthStart(month.start, timeZone),
+  );
   if (day.failed) return { found: false, failed: true };
   if (day.start === undefined) {
     return { at: month.start + HOUR_MS, found: true, failed: false };
   }
-  const hour = await firstRowStart(hass, statisticId, "hour", day.start);
+  const hour = await firstRowStart(
+    hass,
+    statisticId,
+    "hour",
+    day.start,
+    nextDayStart(day.start, timeZone),
+  );
   if (hour.failed) return { found: false, failed: true };
   return {
     at: (hour.start ?? day.start) + HOUR_MS,
