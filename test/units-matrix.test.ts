@@ -567,10 +567,13 @@ describe("cooldown target through the card", () => {
       state: "off",
       attributes: {},
     };
+    // Recent rows: the reconstructed anchor is dropped when it is older than
+    // the 24 h cap, and the driver now checks that in the same update.
+    const nowSec = Math.round(Date.now() / 1000);
     const callWS = vi.fn().mockResolvedValue({
       "switch.power": [
-        { s: "on", lu: 10 },
-        { s: "off", lu: 20 },
+        { s: "on", lu: nowSec - 3600 },
+        { s: "off", lu: nowSec - 60 },
       ],
     });
     hass.callWS = callWS as unknown as Hass["callWS"];

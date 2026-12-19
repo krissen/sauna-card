@@ -7,7 +7,7 @@
 // history websocket_api and the frontend's own history fetch.
 
 import type { Hass } from "../types";
-import type { TempSample } from "../graph-phase";
+import type { StateSample, TempSample } from "../graph-phase";
 import { entityTempUnit, toCelsius } from "./temperature";
 import { toNumber } from "./numeric";
 
@@ -18,6 +18,37 @@ interface HistoryRow {
   s: string;
   lu: number;
   lc?: number;
+}
+
+/**
+ * Raw recorded rows for one entity over [start, end], or [] when history is
+ * unavailable (no `callWS`, recorder gap, entity not recorded).
+ */
+async function fetchRows(
+  hass: Hass,
+  entityId: string,
+  start: Date,
+  end: Date,
+): Promise<HistoryRow[]> {
+  if (!hass.callWS) return [];
+  try {
+    const res = await hass.callWS<Record<string, HistoryRow[]>>({
+      type: "history/history_during_period",
+      start_time: start.toISOString(),
+      end_time: end.toISOString(),
+      entity_ids: [entityId],
+      // Include the state at start_time so a curve that began before the window
+      // still has a leading point; take every change for a smooth line; drop
+      // attributes — we only read the state.
+      include_start_time_state: true,
+      significant_changes_only: false,
+      minimal_response: true,
+      no_attributes: true,
+    });
+    return res?.[entityId] ?? [];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -32,27 +63,7 @@ export async function fetchHistory(
   start: Date,
   end: Date,
 ): Promise<TempSample[]> {
-  if (!hass.callWS) return [];
-  let res: Record<string, HistoryRow[]>;
-  try {
-    res = await hass.callWS<Record<string, HistoryRow[]>>({
-      type: "history/history_during_period",
-      start_time: start.toISOString(),
-      end_time: end.toISOString(),
-      entity_ids: [entityId],
-      // Include the state at start_time so a curve that began before the window
-      // still has a leading point; take every change for a smooth line; drop
-      // attributes — we only read the numeric state.
-      include_start_time_state: true,
-      significant_changes_only: false,
-      minimal_response: true,
-      no_attributes: true,
-    });
-  } catch {
-    return [];
-  }
-
-  const rows = res?.[entityId] ?? [];
+  const rows = await fetchRows(hass, entityId, start, end);
   const startMs = start.getTime();
   const endMs = end.getTime();
   // Recorded rows are raw states in the sensor's own unit; the graph (and the
@@ -78,6 +89,31 @@ export async function fetchHistory(
   return out;
 }
 
+/**
+ * Non-numeric state history (on/off, heat/off) for one entity over [start, end].
+ * Used to find when a session actually started, whichever surface started it.
+ */
+export async function fetchStateHistory(
+  hass: Hass,
+  entityId: string,
+  start: Date,
+  end: Date,
+): Promise<StateSample[]> {
+  const rows = await fetchRows(hass, entityId, start, end);
+  const startMs = start.getTime();
+  const endMs = end.getTime();
+  const out: StateSample[] = [];
+  for (const r of rows) {
+    const secs = r.lc ?? r.lu;
+    if (!Number.isFinite(secs)) continue;
+    let t = Math.round(secs * 1000);
+    if (t > endMs) continue;
+    if (t < startMs) t = startMs;
+    out.push({ t, state: r.s });
+  }
+  return out;
+}
+
 /** The most recent completed on-period (power on → off) of a switch. */
 export interface SwitchSession {
   /** When the switch turned on (epoch ms; clamped to the window start). */
@@ -88,8 +124,8 @@ export interface SwitchSession {
 
 /**
  * The most recent completed on→off session of a switch over [start, end], or
- * null when there is none (never on, still on at the end, or history
- * unavailable). Used to reconstruct a cooldown window after a page reload: when
+ * null when there is none (never on or still on at the end). Throws when the
+ * request fails. Used to reconstruct a cooldown window after a page reload: when
  * the sauna is off but still warm, this tells us whether — and when — it ran, so
  * the cooldown can be shown and anchored even though the in-memory anchor didn't
  * survive the reload. `onTime` additionally lets the curve extend back over the
@@ -102,6 +138,8 @@ export async function fetchLastSession(
   end: Date,
 ): Promise<SwitchSession | null> {
   const answer = await fetchLastSessionAnswer(hass, entityId, start, end);
+  // Callers retry on a throw; only an empty history is "no session".
+  if (answer.status === "error") throw answer.error;
   return answer.status === "value" ? answer.value : null;
 }
 
@@ -129,7 +167,7 @@ export interface SwitchSessions {
 export type HistoryAnswer<T> =
   | { status: "value"; value: T }
   | { status: "empty" }
-  | { status: "error" };
+  | { status: "error"; error: unknown };
 
 /**
  * Every completed on→off session in the window, oldest first, with a failed
@@ -155,8 +193,8 @@ export async function fetchSessionsAnswer(
       minimal_response: true,
       no_attributes: true,
     });
-  } catch {
-    return { status: "error" };
+  } catch (error) {
+    return { status: "error", error };
   }
 
   const rows = res?.[entityId] ?? [];

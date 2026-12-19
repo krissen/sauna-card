@@ -32,6 +32,7 @@ import {
   type TFn,
 } from "./status";
 import { detectLang, t } from "./i18n";
+import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
 import { fireMoreInfo } from "./utils/more-info";
 import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
 import {
@@ -151,6 +152,10 @@ export class SaunaBadge extends LitElement {
   // update lands.
   private _runningLatch = new RunningLatch(() => this.requestUpdate());
 
+  // Session start for the shared ready-time estimate: looked up from history
+  // only while an item that needs it is shown, once per session.
+  private _sessionStart = new SessionStartTracker(() => this.requestUpdate());
+
   // Cost readouts: the chosen sensors plus, for periods without one, the
   // total's recorder statistics. Disposed on disconnect, made anew on reconnect
   // (HA reuses the element instance when the dashboard is edited).
@@ -177,6 +182,10 @@ export class SaunaBadge extends LitElement {
 
   // Set once the version banner has been printed, so re-renders don't spam it.
   private _versionLogged = false;
+
+  // A re-attachment must restart the pass state even when hass and the config
+  // are the same objects (no property change would otherwise trigger it).
+  private _reconnected = false;
 
   static getStubConfig(): Record<string, unknown> {
     // Empty config → autodetect device + integration, default content/visual.
@@ -352,6 +361,7 @@ export class SaunaBadge extends LitElement {
     // Revive the cost controller after a disconnect and request an update, so
     // the readouts are synced again even without a new hass or config.
     if (this._costs.disposed) this._costs = this._newCostsController();
+    this._reconnected = true;
     if (this._sessions.disposed) this._sessions = this._newStatsController();
     if (this._energy.disposed) this._energy = this._newStatsController();
     if (this._time.disposed) this._time = this._newStatsController();
@@ -368,6 +378,8 @@ export class SaunaBadge extends LitElement {
   override disconnectedCallback(): void {
     window.removeEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
     this._runningLatch.dispose();
+    // A re-attached badge looks the session up afresh.
+    this._resetDeviceState();
     this._costs.dispose();
     this._sessions.dispose();
     this._energy.dispose();
@@ -377,6 +389,21 @@ export class SaunaBadge extends LitElement {
     super.disconnectedCallback();
   }
 
+  /** The one place that drops what belongs to the shown device and pass. The
+   * running latch keys its own context, and the cost controller is disposed
+   * with the connection and re-synced every update, so neither is dropped
+   * here. */
+  private _resetDeviceState(): void {
+    this._sessionStart.reset();
+  }
+
+  /** The one place that restarts it: advance the latch from the raw state and
+   * feed the session-start tracker again. */
+  private _restartDeviceState(): void {
+    this._runningLatch.advance(this._rawState());
+    this._trackSessionStart();
+  }
+
   // Advance the hold-phase latch once per update, from the raw state, before
   // render consumes the latched _state(). Also on a config change: re-pointing
   // device_id / integration / entity_map selects a different raw state, and the
@@ -384,12 +411,96 @@ export class SaunaBadge extends LitElement {
   // resets itself once advance() sees the new state).
   protected override willUpdate(changed: PropertyValues): void {
     if (!this.hass) return;
-    if (changed.has("hass") || changed.has("_config")) {
-      this._runningLatch.advance(this._rawState());
+    if (changed.has("hass") || changed.has("_config") || this._reconnected) {
+      this._reconnected = false;
+      this._restartDeviceState();
     }
     // Sync on every update, whatever triggered it (hass, config, a latch
     // release, a reconnect): one place instead of an event-by-event call.
     this._syncFigures();
+  }
+
+  /** Feed the session-start tracker, and look the start up when an item that
+   * shows time-to-ready needs it. */
+  private _trackSessionStart(): void {
+    const s = this._state();
+    if (!s) return;
+    const now = Date.now();
+    // The configured role first: a temporarily missing entity is not a new
+    // device or pass.
+    const e = this._config.entity_map ?? {};
+    this._sessionStart.track(
+      s.deviceId,
+      e.heating ??
+        e.power ??
+        e.thermostat ??
+        s.entities.heating ??
+        s.entities.power ??
+        s.entities.thermostat,
+      s.powerOn,
+      now,
+    );
+    // Only an item that shows time-to-ready needs the start, and only while
+    // the sauna heats: one history call per session, never per update.
+    if (s.status === "heating" && this._needsEstimate(s)) {
+      this._sessionStart.maybeFetch(this.hass, now);
+    }
+  }
+
+  /** Item keys this badge renders (mirrors _units). */
+  private _shownKeys(): BadgeItemKey[] {
+    if (this._content === "single") {
+      const raw = this._config.single_item;
+      return [isBadgeItemKey(raw) ? raw : "current_temp"];
+    }
+    if (this._content === "row") {
+      const configured = (this._config.items ?? []).filter(isBadgeItemKey);
+      return configured.length ? configured : DEFAULT_ITEMS;
+    }
+    return ["current_temp"];
+  }
+
+  /** Whether a shown item displays time-to-ready (a real countdown wins over
+   * the remaining item's estimate fallback). */
+  private _needsEstimate(s: SaunaState): boolean {
+    const keys = this._shownKeys();
+    if (keys.includes("eta") || keys.includes("ready_at")) return true;
+    return (
+      keys.includes("remaining") &&
+      !(s.remainingMinutes !== undefined && s.remainingMinutes > 0)
+    );
+  }
+
+  /** Estimated ready time, with the shared rule when the start is known.
+   * Without a start the card's fallback applies: the raw integration ETA (the
+   * badge has no local trend to derive one). */
+  private _etaAt(s: SaunaState, now: number): number | undefined {
+    const start = this._sessionStart.start;
+    const clock = s.readyAtIso === undefined ? NaN : Date.parse(s.readyAtIso);
+    return forecastReadyAt({
+      now,
+      start,
+      heatUpMin: s.heatUpMinutes,
+      etaMin: s.readyEtaMinutes,
+      readyAtMs: Number.isFinite(clock) ? clock : undefined,
+      learnedMin: s.status === "heating" ? s.estimatedHeatUpMinutes : undefined,
+    });
+  }
+
+  /** The state items render from: while heating, the shared estimate replaces
+   * the raw one (the card does the same). */
+  private _displayState(s: SaunaState): SaunaState {
+    if (s.status !== "heating") return s;
+    const now = Date.now();
+    const at = this._etaAt(s, now);
+    return {
+      ...s,
+      readyEtaMinutes:
+        at === undefined
+          ? undefined
+          : Math.max(1, Math.round((at - now) / 60000)),
+      readyAtIso: at === undefined ? undefined : new Date(at).toISOString(),
+    };
   }
 
   /** Refresh the cost and session readouts from the current config. */
@@ -599,12 +710,13 @@ export class SaunaBadge extends LitElement {
   }
 
   private _units(s: SaunaState): Unit[] {
+    const ds = this._displayState(s);
     if (this._content === "single") {
-      const configured = this._entryUnit(this._config.single_item, s);
+      const configured = this._entryUnit(this._config.single_item, ds);
       const key: BadgeItemKey = isBadgeItemKey(this._config.single_item)
         ? this._config.single_item
         : "current_temp";
-      return [configured ?? unitFromItem(key, s, this._t, this._note(key, s))];
+      return [configured ?? unitFromItem(key, ds, this._t, this._note(key, s))];
     }
     if (this._content === "row") {
       const raw = this._config.items ?? [];
@@ -613,13 +725,13 @@ export class SaunaBadge extends LitElement {
       );
       const entries: unknown[] = valid ? raw : DEFAULT_ITEMS;
       const units = entries
-        .map((e) => this._entryUnit(e, s))
+        .map((e) => this._entryUnit(e, ds))
         .filter((u): u is Unit => u !== undefined && u.value !== null);
       // If nothing in the selection has a value, fall back to status so the
       // badge never renders as an empty pill.
-      return units.length ? units : [unitFromItem("status", s, this._t)];
+      return units.length ? units : [unitFromItem("status", ds, this._t)];
     }
-    return [primaryUnit(s, this._t)];
+    return [primaryUnit(ds, this._t)];
   }
 
   // ---- rendering ----

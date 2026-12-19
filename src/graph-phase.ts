@@ -17,6 +17,10 @@ export interface TempSample {
 export interface CooldownAnchor {
   startedAt: number;
   baselineTemp: number;
+  /** When the heat-up that preceded this cooldown began, when known. Carried
+   * on the anchor so the whole-session curve survives the tracker forgetting
+   * the start after a long off. */
+  heatupStart?: number;
 }
 
 /** Heatup is fast (minutes → ~1h); cap the live buffer well above a cold start. */
@@ -25,6 +29,104 @@ export const HEATUP_WINDOW_MS = 2 * 3600_000;
 export const COOLDOWN_SAMPLE_INTERVAL_MS = 5 * 60_000;
 /** A cooldown window never stays open longer than this, even if still warm. */
 export const COOLDOWN_MAX_MS = 24 * 3600_000;
+
+/** Gap that separates two sauna sessions in an on/off history or a sample
+ * buffer. Comfortably above the hold-phase PID gap (HOLD_GRACE_MS, 10 min). */
+export const SESSION_GAP_MS = 30 * 60_000;
+
+/** One row of an entity's state history: epoch ms and the raw state. */
+export interface StateSample {
+  t: number;
+  state: string;
+}
+
+/** A state that means "running": anything but the explicit off-ish values, so
+ * a climate's "heat" counts like a binary sensor's "on". */
+function isOnState(state: string): boolean {
+  return (
+    state !== "" && !["off", "unavailable", "unknown", "none"].includes(state)
+  );
+}
+
+/** A state that means "off": the heater is not running. */
+function isOffState(state: string): boolean {
+  return state === "off" || state === "none";
+}
+
+/** What an on/off history says about its last session. */
+export interface OnClusterSummary {
+  /** Start of the last continuous on-cluster, if there was any on state. */
+  start?: number;
+  /** True when the history ends in an off period longer than the gap, so its
+   * last cluster is a finished session, not one still running at `now`. */
+  ended: boolean;
+}
+
+/**
+ * One pass over an on/off history, giving both the start of its last
+ * continuous on-cluster and whether that cluster has ended. A cluster is
+ * broken by an off period longer than `gapMs`, measured from the off flank to
+ * the next on flank (not between on flanks): a brief off inside one session (a
+ * PID pause, a thermostat cycle) must not split it. Rows that are neither on
+ * nor off (unavailable) are ignored. Start and ended share this one pass so
+ * they can never classify a state differently.
+ */
+export function onClusterSummary(
+  rows: readonly StateSample[],
+  gapMs: number = SESSION_GAP_MS,
+  now = 0,
+): OnClusterSummary {
+  let start: number | undefined;
+  let offAt: number | undefined;
+  // The first off row of the current off period, kept until an on row ends it.
+  let offSince: number | undefined;
+  for (const r of rows) {
+    if (isOnState(r.state)) {
+      if (start === undefined || (offAt !== undefined && r.t - offAt > gapMs)) {
+        start = r.t;
+      }
+      // Each off period is a boundary candidate exactly once: the on row
+      // consumes it, so a later unavailable gap cannot reuse it.
+      offAt = undefined;
+      offSince = undefined;
+    } else if (isOffState(r.state)) {
+      // The first off row starts the off period; a later off row (e.g. after an
+      // unavailable blip) must not shorten the measured gap.
+      offAt ??= r.t;
+      offSince ??= r.t;
+    }
+  }
+  return {
+    start,
+    ended: offSince !== undefined && now - offSince > gapMs,
+  };
+}
+
+/** Start of the last continuous on-cluster; see onClusterSummary. */
+export function lastOnClusterStart(
+  rows: readonly StateSample[],
+  gapMs: number = SESSION_GAP_MS,
+): number | undefined {
+  return onClusterSummary(rows, gapMs).start;
+}
+
+/** Halve a sample buffer that is over `max`, keeping the first and last point,
+ * so a long pass keeps its whole span at a bounded cost instead of losing its
+ * beginning to a fixed time window. */
+export function thinTo(
+  samples: readonly TempSample[],
+  max: number,
+): TempSample[] {
+  let out = [...samples];
+  while (out.length > max) {
+    const next: TempSample[] = [];
+    for (let i = 0; i < out.length; i++) {
+      if (i === 0 || i === out.length - 1 || i % 2 === 0) next.push(out[i]);
+    }
+    out = next;
+  }
+  return out;
+}
 
 /**
  * Which graph window, if any, is open right now. Heatup takes precedence (a

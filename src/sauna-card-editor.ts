@@ -43,6 +43,7 @@ const LABEL_KEY: Record<string, string> = {
   show_preheat: "editor.show_preheat",
   remote_off_action: "editor.remote_off_action",
   show_heatup_graph: "editor.show_heatup_graph",
+  show_heatup_forecast: "editor.show_heatup_forecast",
   show_cooldown_graph: "editor.show_cooldown_graph",
   cooldown_target_temp: "editor.cooldown_target_temp",
   cooldown_include_heatup: "editor.cooldown_include_heatup",
@@ -63,6 +64,7 @@ const DEFAULT_ON_BOOLEANS = [
   "show_status",
   "show_presets",
   "show_heatup_graph",
+  "show_heatup_forecast",
   "show_cooldown_graph",
   "cooldown_include_heatup",
   "tap_more_info",
@@ -248,6 +250,7 @@ export class SaunaCardEditor extends LitElement {
         ? []
         : [
             { name: "show_heatup_graph", selector: { boolean: {} } },
+            { name: "show_heatup_forecast", selector: { boolean: {} } },
             { name: "show_cooldown_graph", selector: { boolean: {} } },
             {
               name: "cooldown_target_temp",
@@ -693,6 +696,7 @@ export class SaunaCardEditor extends LitElement {
       show_status: this._config.show_status ?? true,
       show_presets: this._config.show_presets ?? true,
       show_heatup_graph: this._config.show_heatup_graph ?? true,
+      show_heatup_forecast: this._config.show_heatup_forecast ?? true,
       show_cooldown_graph: this._config.show_cooldown_graph ?? true,
       cooldown_include_heatup: this._config.cooldown_include_heatup ?? true,
       tap_more_info: this._config.tap_more_info ?? true,

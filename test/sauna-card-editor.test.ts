@@ -673,6 +673,35 @@ describe("sauna-card-editor show_status", () => {
   });
 });
 
+describe("editor labels", () => {
+  for (const lang of ["en", "sv", "fi", "de"]) {
+    it(`translates every card editor field (${lang})`, () => {
+      const editor = new SaunaCardEditor();
+      editor.setConfig({ type: "custom:sauna-card", language: lang });
+      editor.hass = {
+        states: {},
+        locale: { language: lang },
+      } as unknown as Hass;
+      const schema = (
+        editor as unknown as {
+          _schema(): Array<{ name: string }>;
+          _computeLabel(f: { name: string }): string;
+        }
+      )._schema();
+      expect(schema.length).toBeGreaterThan(0);
+      for (const field of schema) {
+        const label = (
+          editor as unknown as {
+            _computeLabel(f: { name: string }): string;
+          }
+        )._computeLabel({ name: field.name });
+        expect(label, `${lang} ${field.name}`).not.toBe(field.name);
+        expect(label, `${lang} ${field.name}`).not.toMatch(/^editor\./);
+      }
+    });
+  }
+});
+
 describe("sauna-card-editor tile icons toggle", () => {
   it("emits show_tile_icons and drops it again when off", async () => {
     const editor = new SaunaCardEditor();
