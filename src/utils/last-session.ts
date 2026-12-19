@@ -367,14 +367,7 @@ export class LastSessionController {
           !waitingForLength &&
           (answer.status === "empty" || match === undefined)
         ) {
-          // No usable session yet: the recorder may not have written the end
-          // of the pass. The fallback shows now, and the history is asked
-          // again for a while (never on every update).
-          this._emptySince ??= this._now;
-          this._historyAttempt =
-            this._now - this._emptySince > EMPTY_RETRY_HORIZON_MS
-              ? { key, retryAt: Infinity }
-              : { key, retryAt: this._now + RETRY_MS };
+          this._retryUnusable(key);
         }
         const energyId = this._state?.entities.energy;
         const wantEnergy = this._state?.lastSessionEnergy;
@@ -402,6 +395,20 @@ export class LastSessionController {
       this._resync?.();
       this._onUpdate();
     });
+  }
+
+  /**
+   * The one rule for an unusable history answer (empty, a value without a
+   * usable session, or a candidate that fell on the energy check): show the
+   * fallback and ask again after RETRY_MS, but only for an hour after the
+   * first miss, so an installation without the data is not asked forever.
+   */
+  private _retryUnusable(key: string): void {
+    this._emptySince ??= this._now;
+    this._historyAttempt =
+      this._now - this._emptySince > EMPTY_RETRY_HORIZON_MS
+        ? { key, retryAt: Infinity }
+        : { key, retryAt: this._now + RETRY_MS };
   }
 
   /**
@@ -461,11 +468,10 @@ export class LastSessionController {
         cand.tries += 1;
         if (cand.tries >= MAX_INCREASE_TRIES) {
           this._candidate = undefined;
-          // Nothing usable from this history answer: ask it again later.
+          // Nothing usable from this history answer: the same bounded
+          // retry as an empty one.
           const key = this._currentHistoryKey();
-          if (key !== undefined) {
-            this._historyAttempt = { key, retryAt: this._now + RETRY_MS };
-          }
+          if (key !== undefined) this._retryUnusable(key);
         } else cand.retryAt = this._now + RETRY_MS;
       }
       this._resync?.();

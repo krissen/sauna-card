@@ -38,6 +38,7 @@ import {
 } from "./graph-phase";
 import { fetchHistory, fetchLastSession } from "./utils/history";
 import { PassHistory } from "./utils/pass-history";
+import { FetchGate } from "./utils/fetch-gate";
 import { withPassLengths } from "./utils/duration";
 import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
 import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
@@ -283,6 +284,9 @@ export class SaunaCard extends LitElement {
   // off-episode from the recorder (so we attempt it once, not every update).
   // Reset when the sauna is powered on again.
   private _cooldownReconstructAttempted = false;
+  /** When the cooldown reconstruction may try again: a failed lookup is
+   * retried after five minutes, an empty one is final. */
+  private _reconstructGate = new FetchGate(5 * 60_000);
   // The anchor's start lookup: at most one per anchor. An empty answer is
   // final; a failed one is retried sparsely, never on every update.
   private _startLookup?: {
@@ -936,6 +940,7 @@ export class SaunaCard extends LitElement {
     this._cooldown.reset();
     this._cooldownAnchor = undefined;
     this._cooldownReconstructAttempted = false;
+    this._reconstructGate.reset();
     this._startLookup = undefined;
     this._prevGraphPhase = undefined;
     this._prevStatus = undefined;
@@ -1436,6 +1441,9 @@ export class SaunaCard extends LitElement {
    */
   private _maybeReconstructCooldown(s: SaunaState, now: number): void {
     if (this._cooldownAnchor || this._cooldownReconstructAttempted) return;
+    // The conditions above already stop a retry by themselves (an anchor or a
+    // powered-on sauna), so the gate only paces a failed lookup.
+    if (!this._reconstructGate.mayAsk(now)) return;
     // The reconstructed window only feeds the graph; skip the recorder calls
     // when the main area (and with it every graph) is hidden.
     if (!this._showMain) return;
@@ -1453,10 +1461,13 @@ export class SaunaCard extends LitElement {
     const switchId = s.entities.power;
     if (!switchId) return;
     this._cooldownReconstructAttempted = true;
+    this._reconstructGate.asked();
 
     const since = new Date(now - COOLDOWN_MAX_MS);
     fetchLastSession(this.hass, switchId, since, new Date(now))
       .then((session) => {
+        this._reconstructGate.settled(Date.now());
+        // An empty answer is final: there is no session to reconstruct.
         if (session === null) return;
         // Re-validate against the latest state — nothing flipped under us, and
         // the card still points at the same device and switch.
@@ -1490,7 +1501,11 @@ export class SaunaCard extends LitElement {
         // opens the window, samples and backfills it.
         this._trackGraph(this._runningLatch.apply(this._rawState()));
       })
-      .catch(() => undefined);
+      .catch(() => {
+        // An error is not "nothing recorded": try again after the interval.
+        this._reconstructGate.settled(Date.now());
+        this._cooldownReconstructAttempted = false;
+      });
   }
 
   /** Backfill a curve from the recorder once its window is shown; re-renders
