@@ -48,22 +48,23 @@ export class SessionStartTracker {
   private _key?: string;
   private _entityId?: string;
   private _fetchedKey?: string;
-  private _resolved = false;
   private _offSince?: number;
-  // The element has seen this entity off at least once; only then can an on
-  // edge be read as a start (a first sighting may be mid-session).
-  private _sawOff = false;
+  // An off row has been seen for this entity, so an on edge can be a start.
+  private _offSinceSeen = false;
+  // The element has seen the current session running. A later on edge is then
+  // a resume (a thermostat pause), not a new start.
+  private _sessionSeen = false;
+  // Bumped whenever the session ends or the element is re-pointed: a reply
+  // from an older generation is dropped even though the key still matches.
+  private _generation = 0;
 
-  constructor(private readonly onFound: () => void) {}
+  /** `onChange` re-renders the element: called when a start is found or a
+   * lookup settles, so a shown estimate never waits for the next hass update. */
+  constructor(private readonly onChange: () => void) {}
 
   /** The known session start (epoch ms). */
   get start(): number | undefined {
     return this._start;
-  }
-
-  /** True once a lookup has answered (with or without a start). */
-  get resolved(): boolean {
-    return this._resolved;
   }
 
   /** Forget the start and the lookup (the element was re-pointed or removed). */
@@ -71,7 +72,9 @@ export class SessionStartTracker {
     this._key = undefined;
     this._entityId = undefined;
     this._offSince = undefined;
-    this._clearSession();
+    this._offSinceSeen = false;
+    this._sessionSeen = false;
+    this._newGeneration();
   }
 
   /**
@@ -91,27 +94,33 @@ export class SessionStartTracker {
       this._key = key;
       this._entityId = entityId;
       this._offSince = undefined;
-      this._sawOff = false;
-      this._clearSession();
+      this._offSinceSeen = false;
+      this._sessionSeen = false;
+      this._newGeneration();
     }
-    if (on === undefined) return;
+    if (on === undefined) return; // unavailable/unknown never ends a session
     if (on) {
-      // An on edge after a long off starts a new session; after a short one
-      // (a thermostat pause) the same session continues.
+      // An off longer than the session gap ends the previous session.
       if (
         this._offSince !== undefined &&
         now - this._offSince > SESSION_GAP_MS
       ) {
-        this._clearSession();
+        this._sessionSeen = false;
+        this._newGeneration();
       }
-      // A first sighting may be mid-session, so seed a start only after an
-      // observed off; history corrects the rest.
-      if (this._sawOff && this._start === undefined) this._start = now;
       this._offSince = undefined;
+      // A start is only observed when the element watched this session begin:
+      // it was off first. A first sighting may be mid-session, and a resume
+      // after a short pause must not restart the forecast.
+      if (!this._sessionSeen && this._offSinceSeen) this._start = now;
+      this._sessionSeen = true;
     } else {
-      this._sawOff = true;
       this._offSince ??= now;
-      if (now - this._offSince > SESSION_GAP_MS) this._clearSession();
+      this._offSinceSeen = true;
+      if (now - this._offSince > SESSION_GAP_MS) {
+        this._sessionSeen = false;
+        this._newGeneration();
+      }
     }
   }
 
@@ -122,6 +131,7 @@ export class SessionStartTracker {
     if (!hass?.callWS || !entityId || !key) return;
     if (this._fetchedKey === key) return;
     this._fetchedKey = key;
+    const generation = this._generation;
     fetchStateHistory(
       hass,
       entityId,
@@ -129,24 +139,42 @@ export class SessionStartTracker {
       new Date(now),
     )
       .then((rows) => {
-        if (this._key !== key) return;
-        this._resolved = true;
-        const start = lastOnClusterStart(rows, SESSION_GAP_MS);
-        // The recorded cluster start is exact; keep a live one if history has
-        // nothing (recorder gap, entity not recorded).
-        if (start !== undefined) {
-          this._start = start;
-          this.onFound();
+        if (this._key !== key || this._generation !== generation) return;
+        // Only a history that still describes the ongoing session may be
+        // used: one that ends in a long off says nothing about this pass.
+        if (historyEnded(rows, SESSION_GAP_MS, now)) {
+          this.onChange();
+          return;
         }
+        const start = lastOnClusterStart(rows, SESSION_GAP_MS);
+        if (start !== undefined) this._start = start;
+        this.onChange();
       })
       .catch(() => {
-        if (this._key === key) this._resolved = true;
+        if (this._key === key && this._generation === generation) {
+          this.onChange();
+        }
       });
   }
 
-  private _clearSession(): void {
+  private _newGeneration(): void {
+    this._generation++;
     this._start = undefined;
     this._fetchedKey = undefined;
-    this._resolved = false;
   }
+}
+
+/** True when an on/off history ends in an off period longer than `gapMs`, so
+ * its last on-cluster is a finished session, not the one running now. */
+function historyEnded(
+  rows: ReadonlyArray<{ t: number; state: string }>,
+  gapMs: number,
+  now: number,
+): boolean {
+  let offSince: number | undefined;
+  for (const r of rows) {
+    if (r.state === "on") offSince = undefined;
+    else if (r.state === "off") offSince ??= r.t;
+  }
+  return offSince !== undefined && now - offSince > gapMs;
 }

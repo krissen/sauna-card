@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { SaunaCard } from "../src/sauna-card";
+import { SessionStartTracker } from "../src/utils/ready-time";
 import { SaunaBadge } from "../src/sauna-badge";
 import type { Hass, HassEntityState } from "../src/types";
 import rawFixture from "./fixtures/heatup-session.json";
@@ -865,42 +866,50 @@ describe("session boundaries in card and badge", () => {
     passes: number;
   }
   const SCENARIOS: Scenario[] = [
-    { name: "one session", sessions: [[10, 70]], expectedStart: 10, passes: 1 },
+    { name: "one session", sessions: [[5, 30]], expectedStart: 5, passes: 1 },
     {
       name: "two sessions, long pause",
       sessions: [
-        [10, 50],
-        [90, 130],
+        [5, 25],
+        [60, 80],
       ],
-      expectedStart: 90,
+      expectedStart: 60,
       passes: 2,
     },
     {
       name: "short pause stays one session",
       sessions: [
-        [10, 50],
-        [60, 100],
+        [5, 25],
+        [35, 55],
       ],
-      expectedStart: 10,
+      expectedStart: 5,
       passes: 1,
     },
     {
       name: "unavailable in the middle",
-      sessions: [[10, 70]],
-      unavailable: [[30, 35]],
-      expectedStart: 10,
+      sessions: [[5, 35]],
+      unavailable: [[15, 20]],
+      expectedStart: 5,
       passes: 1,
     },
     {
       name: "device change between sessions",
       sessions: [
-        [10, 50],
-        [90, 130],
+        [5, 25],
+        [60, 80],
       ],
-      rePointAt: 80,
-      expectedStart: 90,
+      rePointAt: 35,
+      expectedStart: 60,
       passes: 2,
     },
+  ];
+  type HistoryMode = "current" | "earlier only" | "empty" | "error" | "late";
+  const HISTORY_MODES: HistoryMode[] = [
+    "current",
+    "earlier only",
+    "empty",
+    "error",
+    "late",
   ];
   const CARD = {
     type: "custom:sauna-card",
@@ -917,7 +926,11 @@ describe("session boundaries in card and badge", () => {
   const startOfBadge = (b: SaunaBadge): number | undefined =>
     (b as unknown as { _sessionStart: { start?: number } })._sessionStart.start;
 
-  const makeCallWS = (sc: Scenario) => {
+  const makeCallWS = (
+    sc: Scenario,
+    mode: HistoryMode,
+    late: Array<() => void>,
+  ) => {
     const rowsFor = (entity: string, m: number) => {
       if (entity !== "binary_sensor.heat") return [];
       const rows: Array<{ s: string; lu: number }> = [];
@@ -936,10 +949,31 @@ describe("session boundaries in card and badge", () => {
       }
       return rows.sort((x, y) => x.lu - y.lu);
     };
-    return vi.fn(async (msg: { entity_ids?: string[] }) => {
+    const earlier = [
+      { s: "on", lu: Math.round((T0 - 180 * MIN) / 1000) },
+      { s: "off", lu: Math.round((T0 - 60 * MIN) / 1000) },
+    ];
+    return vi.fn((msg: { entity_ids?: string[] }) => {
       const entity = msg.entity_ids?.[0] ?? "";
       const m = Math.floor((Date.now() - T0) / MIN);
-      return { [entity]: rowsFor(entity, m) };
+      switch (mode) {
+        case "current":
+          return Promise.resolve({ [entity]: rowsFor(entity, m) });
+        case "earlier only":
+          return Promise.resolve({
+            [entity]: entity === "binary_sensor.heat" ? earlier : [],
+          });
+        case "empty":
+          return Promise.resolve({ [entity]: [] });
+        case "error":
+          return Promise.reject(new Error("history unavailable"));
+        case "late":
+          return new Promise((resolve) =>
+            late.push(() => {
+              resolve({ [entity]: rowsFor(entity, m) });
+            }),
+          );
+      }
     });
   };
 
@@ -1003,52 +1037,147 @@ describe("session boundaries in card and badge", () => {
 
   for (const mounted of ["before start", "mid-session"] as const) {
     for (const sc of SCENARIOS) {
-      it(`${mounted} × ${sc.name}`, async () => {
-        vi.useFakeTimers();
-        vi.setSystemTime(new Date(T0));
-        try {
-          const end = Math.max(...sc.sessions.map(([, b]) => b)) + 2;
-          const mountAt = mounted === "before start" ? 0 : 30;
-          const cardWS = makeCallWS(sc);
-          const badgeWS = makeCallWS(sc);
+      for (const mode of HISTORY_MODES) {
+        it(`${mounted} × ${sc.name} × history ${mode}`, async () => {
+          vi.useFakeTimers();
+          vi.setSystemTime(new Date(T0));
+          try {
+            const end = Math.max(...sc.sessions.map(([, b]) => b)) + 2;
+            const mountAt = mounted === "before start" ? 0 : 15;
+            const late: Array<() => void> = [];
+            const cardWS = makeCallWS(sc, mode, late);
+            const badgeWS = makeCallWS(sc, mode, late);
 
-          vi.setSystemTime(new Date(T0 + mountAt * MIN));
-          const card = mountCard();
-          const badge = new SaunaBadge();
-          badge.setConfig(BADGE);
-          document.body.appendChild(badge);
-          let device = "d1";
-          let lastStart: number | undefined;
-          for (let m = mountAt; m <= end; m++) {
-            if (m > mountAt) vi.advanceTimersByTime(MIN);
-            if (sc.rePointAt !== undefined && m === sc.rePointAt) {
-              device = "d2";
-              card.setConfig({ ...CARD, device_id: device });
-              badge.setConfig({ ...BADGE, device_id: device });
+            vi.setSystemTime(new Date(T0 + mountAt * MIN));
+            const card = mountCard();
+            const badge = new SaunaBadge();
+            badge.setConfig(BADGE);
+            document.body.appendChild(badge);
+            let device = "d1";
+            for (let m = mountAt; m <= end; m++) {
+              if (m > mountAt) vi.advanceTimersByTime(MIN);
+              if (sc.rePointAt !== undefined && m === sc.rePointAt) {
+                device = "d2";
+                card.setConfig({ ...CARD, device_id: device });
+                badge.setConfig({ ...BADGE, device_id: device });
+              }
+              card.hass = hassAtM(m, sc, cardWS);
+              badge.hass = hassAtM(m, sc, badgeWS);
+              await card.updateComplete;
+              await badge.updateComplete;
+              for (let i = 0; i < 10; i++) await Promise.resolve();
+              // Let a reply that arrived this tick render.
+              await card.updateComplete;
+              await badge.updateComplete;
+              expect(startOf(card), `minute ${m}`).toBe(startOfBadge(badge));
+              const cm = badgeMinutes(card);
+              const bm = badgeItemMinutes(badge);
+              if (cm !== undefined || bm !== undefined)
+                expect(bm, `minute ${m}`).toBe(cm);
             }
-            card.hass = hassAtM(m, sc, cardWS);
-            badge.hass = hassAtM(m, sc, badgeWS);
-            await card.updateComplete;
-            await badge.updateComplete;
-            for (let i = 0; i < 10; i++) await Promise.resolve();
-            expect(startOf(card), `minute ${m}`).toBe(startOfBadge(badge));
-            const cm = badgeMinutes(card);
-            const bm = badgeItemMinutes(badge);
-            if (cm !== undefined || bm !== undefined)
-              expect(bm, `minute ${m}`).toBe(cm);
-            if (startOf(card) !== undefined) lastStart = startOf(card);
+            if (mode === "late") {
+              // The reply arrives only after the pass is over: a long off
+              // first, then the deferred answers.
+              vi.advanceTimersByTime(40 * MIN);
+              const m = end + 40;
+              card.hass = hassAtM(m, sc, cardWS);
+              badge.hass = hassAtM(m, sc, badgeWS);
+              await card.updateComplete;
+              await badge.updateComplete;
+              for (let i = 0; i < 10; i++) await Promise.resolve();
+              for (const resolve of late) resolve();
+              await flush();
+              await card.updateComplete;
+              await badge.updateComplete;
+              expect(startOf(card), "late start").toBeUndefined();
+              expect(startOfBadge(badge), "late badge start").toBeUndefined();
+            } else {
+              // Expected from the events, not from the code: a start is known
+              // when the element watched the last pass begin (it was mounted
+              // before it) or when the history describes the ongoing pass.
+              const liveKnown = mountAt < sc.expectedStart;
+              const expected =
+                mode === "current" || liveKnown
+                  ? T0 + sc.expectedStart * MIN
+                  : undefined;
+              expect(startOf(card), "final start").toBe(expected);
+              expect(startOfBadge(badge), "final badge start").toBe(expected);
+            }
+            // At most one history call per pass, per element.
+            expect(heatCalls(cardWS)).toBeLessThanOrEqual(sc.passes);
+            expect(heatCalls(badgeWS)).toBeLessThanOrEqual(sc.passes);
+            document.body.removeChild(card);
+            document.body.removeChild(badge);
+          } finally {
+            vi.useRealTimers();
           }
-          // The running pass's start, not a stale earlier one.
-          expect(lastStart).toBe(T0 + sc.expectedStart * MIN);
-          // At most one history call per pass, per element.
-          expect(heatCalls(cardWS)).toBeLessThanOrEqual(sc.passes);
-          expect(heatCalls(badgeWS)).toBeLessThanOrEqual(sc.passes);
-          document.body.removeChild(card);
-          document.body.removeChild(badge);
-        } finally {
-          vi.useRealTimers();
-        }
-      });
+        });
+      }
     }
   }
+});
+
+describe("SessionStartTracker boundaries", () => {
+  const T = 1_700_000_000_000;
+  const ENTITY = "binary_sensor.heat";
+  const tracker = (): SessionStartTracker => new SessionStartTracker(() => {});
+  const hassWith = (callWS: ReturnType<typeof vi.fn>): Hass =>
+    ({ states: {}, callWS }) as unknown as Hass;
+
+  it("does not let an earlier session's history overwrite a live start", async () => {
+    const callWS = vi.fn().mockResolvedValue({
+      [ENTITY]: [
+        { s: "on", lu: Math.round((T - 180 * MIN) / 1000) },
+        { s: "off", lu: Math.round((T - 60 * MIN) / 1000) },
+      ],
+    });
+    const tr = tracker();
+    tr.track("d1", ENTITY, false, T);
+    tr.track("d1", ENTITY, true, T + MIN);
+    expect(tr.start).toBe(T + MIN);
+    tr.maybeFetch(hassWith(callWS), T + MIN);
+    await flush();
+    expect(tr.start).toBe(T + MIN);
+  });
+
+  it("keeps the start unknown through a short pause after a mid-session mount", async () => {
+    const callWS = vi.fn().mockResolvedValue({ [ENTITY]: [] });
+    const tr = tracker();
+    tr.track("d1", ENTITY, true, T);
+    tr.maybeFetch(hassWith(callWS), T);
+    await flush();
+    tr.track("d1", ENTITY, false, T + 40 * MIN);
+    tr.track("d1", ENTITY, true, T + 42 * MIN);
+    expect(tr.start).toBeUndefined();
+  });
+
+  it("drops a reply that arrives after the session ended", async () => {
+    let resolveWS: (v: unknown) => void = () => {};
+    const callWS = vi.fn(() => new Promise((resolve) => (resolveWS = resolve)));
+    const tr = tracker();
+    tr.track("d1", ENTITY, true, T); // mounted mid-session
+    tr.maybeFetch(hassWith(callWS), T);
+    // A long off ends the session before the reply lands.
+    tr.track("d1", ENTITY, false, T + MIN);
+    tr.track("d1", ENTITY, false, T + 40 * MIN);
+    resolveWS({
+      [ENTITY]: [
+        { s: "on", lu: Math.round((T - 180 * MIN) / 1000) },
+        { s: "off", lu: Math.round((T - 60 * MIN) / 1000) },
+      ],
+    });
+    await flush();
+    expect(tr.start).toBeUndefined();
+  });
+
+  it("uses history that describes the ongoing session", async () => {
+    const callWS = vi.fn().mockResolvedValue({
+      [ENTITY]: [{ s: "on", lu: Math.round(T / 1000) }],
+    });
+    const tr = tracker();
+    tr.track("d1", ENTITY, true, T + 10 * MIN);
+    tr.maybeFetch(hassWith(callWS), T + 10 * MIN);
+    await flush();
+    expect(tr.start).toBe(T);
+  });
 });

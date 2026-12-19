@@ -293,14 +293,11 @@ export class SaunaBadge extends LitElement {
   }
 
   /** Minutes until ready, with the shared rule when the start is known.
-   * Before the lookup answers nothing is shown (the raw number cannot be
-   * trusted early); if it found no start, the card's rule when start is
-   * missing applies: the raw integration ETA, no local trend here. */
+   * Without a start the card's fallback applies: the raw integration ETA (the
+   * badge has no local trend to derive one). */
   private _etaMinutes(s: SaunaState, now: number): number | undefined {
     const start = this._sessionStart.start;
-    if (start === undefined) {
-      return this._sessionStart.resolved ? s.readyEtaMinutes : undefined;
-    }
+    if (start === undefined) return s.readyEtaMinutes;
     const at = forecastReadyAt({
       now,
       start,
