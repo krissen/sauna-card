@@ -19,6 +19,7 @@ import {
 } from "./statistics";
 import { formatCost, numericEntityState, type CostOptions } from "./costs";
 import { entityUnit } from "./units";
+import { numberDisplay } from "./number-format";
 import { FetchGate } from "./fetch-gate";
 import { ENERGY_UNITS } from "./energy";
 import { TIME_UNITS } from "./time";
@@ -260,8 +261,11 @@ export class AverageController {
         out.energy = avg;
       } else {
         const opts = this._opts.cost ?? {};
+        const num = numberDisplay(this._hass, this._opts.lang);
         out.cost = formatCost(avg, {
           lang: this._opts.lang,
+          locale: num.locale,
+          plain: num.plain,
           currency: opts.currency,
           showCurrency: opts.showCurrency,
           decimals: opts.decimals,

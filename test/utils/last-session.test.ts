@@ -817,7 +817,11 @@ describe("LastSessionController", () => {
         }
         // Length and energy always come from the same integration snapshot.
         const tr = (k: string): string => k;
-        const folded = { ...state, ...c.snapshot };
+        const folded = {
+          ...state,
+          ...c.snapshot,
+          numberDisplay: { locale: "en" },
+        };
         expect(
           BADGE_ITEMS.last_session_duration.value(
             { ...folded, lastSession: c.snapshot },

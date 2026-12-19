@@ -17,6 +17,7 @@ import {
 } from "./statistics";
 import { toNumber } from "./numeric";
 import { entityUnit } from "./units";
+import { numberDisplay } from "./number-format";
 import { periodFigure } from "./period-figures";
 
 /** Every cost figure, in catalog order. */
@@ -90,6 +91,10 @@ export function numericEntityState(
 export interface CostFormatOptions {
   /** The card's language, for Intl.NumberFormat. */
   lang: string;
+  /** The Intl locale from the user's number format (defaults to the language). */
+  locale?: string;
+  /** The "none" number format: no grouping. */
+  plain?: boolean;
   /** Configured currency, or "auto"/undefined to follow the source. */
   currency?: string;
   /** Show the currency at all (default true). */
@@ -109,6 +114,7 @@ function formatWithCurrency(
   currency: string,
   lang: string,
   decimals: number,
+  plain = false,
 ): string | undefined {
   if (!/^[A-Za-z]{3}$/.test(currency)) return undefined;
   try {
@@ -117,6 +123,7 @@ function formatWithCurrency(
       currency: currency.toUpperCase(),
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals,
+      ...(plain ? { useGrouping: false } : {}),
     }).format(value);
   } catch {
     return undefined;
@@ -137,10 +144,13 @@ export function formatCost(
     Number.isInteger(opts.decimals) && (opts.decimals ?? 0) >= 0
       ? opts.decimals!
       : 0;
-  const lang = opts.lang || "en";
+  // The "none" number format: plain digits, no grouping, written in en-US
+  // (HA's rule), whatever the language.
+  const lang = opts.plain ? "en-US" : (opts.locale ?? opts.lang ?? "en");
   const plain = new Intl.NumberFormat(lang, {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
+    ...(opts.plain ? { useGrouping: false } : {}),
   }).format(value);
   if (opts.showCurrency === false) return { text: plain };
   const currency =
@@ -150,7 +160,7 @@ export function formatCost(
   if (!currency) return { text: plain };
   return {
     text:
-      formatWithCurrency(value, currency, lang, decimals) ??
+      formatWithCurrency(value, currency, lang, decimals, opts.plain) ??
       `${plain} ${currency}`,
   };
 }
@@ -283,6 +293,8 @@ export class CostsController {
         decimals: opts.decimals,
         sensorUnit: entityUnit(hass, source),
         hassCurrency: hass?.config?.currency,
+        locale: numberDisplay(hass, this._lang).locale,
+        plain: numberDisplay(hass, this._lang).plain,
       });
       if (source) entities[costEntityKey(key)] = source;
     }

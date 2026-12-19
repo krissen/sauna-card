@@ -14,6 +14,7 @@ import { sessionEntityKey } from "./utils/sessions";
 import { energyEntityKey } from "./utils/energy";
 import { timeEntityKey } from "./utils/time";
 import { formatClock } from "./utils/datetime";
+import { formatNumber } from "./utils/number-format";
 
 export const STATUS_ICON: Record<SaunaStatus, string> = {
   off: "mdi:power",
@@ -264,7 +265,12 @@ function heatProgress(s: SaunaState): number | undefined {
 const temp = (s: SaunaState, v: number | undefined): ItemValue | null =>
   v === undefined
     ? null
-    : { text: `${Math.round(fromCelsius(v, s.tempUnit))}°` };
+    : {
+        text: `${formatNumber(
+          Math.round(fromCelsius(v, s.tempUnit)),
+          s.numberDisplay,
+        )}°`,
+      };
 
 type Get<T> = (s: SaunaState) => T | undefined;
 
@@ -277,7 +283,12 @@ function numVal(
   return (s) => {
     const v = get(s);
     if (v === undefined) return null;
-    const text = dec ? v.toFixed(dec) : `${Math.round(v)}`;
+    const text = dec
+      ? formatNumber(v, s.numberDisplay, {
+          minimumFractionDigits: dec,
+          maximumFractionDigits: dec,
+        })
+      : formatNumber(Math.round(v), s.numberDisplay);
     return unit ? { text, unit } : { text };
   };
 }
@@ -293,7 +304,10 @@ const passLengthVal =
     const v = get(s);
     if (v === undefined) return null;
     return {
-      text: `${s.passLengthApprox ? "~" : ""}${Math.round(v)}`,
+      text: `${s.passLengthApprox ? "~" : ""}${formatNumber(
+        Math.round(v),
+        s.numberDisplay,
+      )}`,
       unit: "min",
     };
   };
@@ -430,7 +444,9 @@ function isoTimeVal(get: Get<string>): (s: SaunaState) => ItemValue | null {
  * so the item hides instead of showing 0. Resolved by the session layer. */
 function sessionsTotalValue(s: SaunaState): ItemValue | null {
   const v = s.sessionsTotal;
-  return v === undefined ? null : { text: `${Math.round(v)}` };
+  return v === undefined
+    ? null
+    : { text: formatNumber(Math.round(v), s.numberDisplay) };
 }
 
 export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
@@ -494,7 +510,10 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
       if (s.tempTrend === undefined) return null;
       const v = s.tempUnit === "°F" ? s.tempTrend * 1.8 : s.tempTrend;
       return {
-        text: `${v > 0 ? "+" : ""}${v.toFixed(1)}`,
+        text: `${v > 0 ? "+" : ""}${formatNumber(v, s.numberDisplay, {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        })}`,
         unit: "°/min",
       };
     },
@@ -515,9 +534,15 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     value: (s) => {
       const remaining = s.remainingMinutes;
       if (remaining !== undefined && remaining > 0)
-        return { text: `${Math.round(remaining)}`, unit: "min" };
+        return {
+          text: formatNumber(Math.round(remaining), s.numberDisplay),
+          unit: "min",
+        };
       if (s.status === "heating" && s.readyEtaMinutes !== undefined)
-        return { text: `${Math.round(s.readyEtaMinutes)}`, unit: "min" };
+        return {
+          text: formatNumber(Math.round(s.readyEtaMinutes), s.numberDisplay),
+          unit: "min",
+        };
       return null;
     },
     entityKey: "remainingTime",
@@ -639,7 +664,15 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     labelKey: "label.average_energy",
     value: (s) => {
       const v = s.averages?.energy;
-      return v === undefined ? null : { text: v.toFixed(1), unit: "kWh" };
+      return v === undefined
+        ? null
+        : {
+            text: formatNumber(v, s.numberDisplay, {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1,
+            }),
+            unit: "kWh",
+          };
     },
   },
   average_cost: {

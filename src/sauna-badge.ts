@@ -63,6 +63,7 @@ import {
 } from "./utils/last-session";
 import { PeriodStatsController } from "./utils/statistics";
 import { formatSessionDate, timeDisplay } from "./utils/datetime";
+import { numberDisplay } from "./utils/number-format";
 import {
   RunningLatch,
   SESSION_STOPPED_EVENT,
@@ -693,6 +694,7 @@ export class SaunaBadge extends LitElement {
       averages: this._averages.snapshot,
       lastSession: this._last.snapshot,
       timeDisplay: timeDisplay(this.hass, this._lang),
+      numberDisplay: numberDisplay(this.hass, this._lang),
     };
   }
 
