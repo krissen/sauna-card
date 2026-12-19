@@ -1,0 +1,411 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { SaunaCard } from "../src/sauna-card";
+import { SaunaBadge } from "../src/sauna-badge";
+import type {
+  Hass,
+  HassEntityState,
+  HassRegistryEntry,
+  SaunaBadgeConfig,
+  SaunaCardConfig,
+} from "../src/types";
+
+// A Harvia device plus cost sensors that are NOT in the entity registry and
+// belong to no device (their script creates them): the card must read them by
+// entity id alone.
+const DEVICE = "d1";
+const REG: Record<string, [string, string]> = {
+  "climate.thermostat": ["harvia_sauna", "thermostat"],
+  "switch.power": ["harvia_sauna", "power"],
+  "sensor.cur": ["harvia_sauna", "current_temperature"],
+  "sensor.tgt": ["harvia_sauna", "target_temperature"],
+};
+
+const TOTAL = "sensor.sauna_cost_total";
+const START = "sensor.sauna_cost_start";
+const MONTH = "sensor.sauna_cost_month";
+
+interface SensorSpec {
+  state: string;
+  unit?: string;
+}
+
+function makeHass(
+  opts: {
+    callWS?: Hass["callWS"];
+    sensors?: Record<string, SensorSpec>;
+    power?: string;
+    currency?: string;
+  } = {},
+): Hass {
+  const entities: Record<string, HassRegistryEntry> = {};
+  for (const [id, [platform, translation_key]] of Object.entries(REG)) {
+    entities[id] = {
+      entity_id: id,
+      platform,
+      translation_key,
+      device_id: DEVICE,
+    };
+  }
+  const states: Record<string, HassEntityState> = {};
+  const base: Record<string, string> = {
+    "climate.thermostat": opts.power === "on" ? "heat" : "off",
+    "switch.power": opts.power ?? "off",
+    "sensor.cur": "60",
+    "sensor.tgt": "90",
+  };
+  for (const [id, state] of Object.entries(base)) {
+    states[id] = { entity_id: id, state, attributes: {} };
+  }
+  for (const [id, spec] of Object.entries(opts.sensors ?? {})) {
+    states[id] = {
+      entity_id: id,
+      state: spec.state,
+      attributes: spec.unit ? { unit_of_measurement: spec.unit } : {},
+    };
+  }
+  return {
+    states,
+    entities,
+    devices: { [DEVICE]: { id: DEVICE, name: "Bastu" } },
+    locale: { language: "sv" },
+    config: opts.currency ? { currency: opts.currency } : {},
+    callWS: opts.callWS,
+  } as unknown as Hass;
+}
+
+/** A callWS whose answers the test resolves, in any order. Message types in
+ * `auto` answer immediately (e.g. the card's graph history), so the pending
+ * list holds only the calls under test. */
+function deferredWS(auto: Record<string, unknown> = {}): {
+  callWS: Hass["callWS"];
+  resolve: (i: number, value: unknown) => void;
+  calls: () => number;
+} {
+  const pending: Array<(v: unknown) => void> = [];
+  const mock = vi.fn((msg: { type: string }) =>
+    msg.type in auto
+      ? Promise.resolve(auto[msg.type])
+      : new Promise((resolve) => {
+          pending.push(resolve);
+        }),
+  );
+  return {
+    callWS: mock as unknown as Hass["callWS"],
+    resolve: (i, value) => pending[i](value),
+    calls: () => pending.length,
+  };
+}
+
+/** Let async work settle and the element re-render. */
+async function settle(el: { updateComplete: Promise<unknown> }): Promise<void> {
+  await new Promise((r) => setTimeout(r, 0));
+  await el.updateComplete;
+}
+
+const mounted: HTMLElement[] = [];
+afterEach(() => {
+  for (const el of mounted.splice(0)) el.remove();
+});
+
+async function mountCard(
+  config: Partial<SaunaCardConfig>,
+  hass: Hass,
+): Promise<SaunaCard> {
+  const card = new SaunaCard();
+  card.setConfig({ type: "custom:sauna-card", ...config });
+  document.body.appendChild(card);
+  mounted.push(card);
+  card.hass = hass;
+  await card.updateComplete;
+  return card;
+}
+
+async function mountBadge(
+  config: Partial<SaunaBadgeConfig>,
+  hass: Hass,
+): Promise<SaunaBadge> {
+  const badge = new SaunaBadge();
+  badge.setConfig({ type: "custom:sauna-badge", ...config });
+  document.body.appendChild(badge);
+  mounted.push(badge);
+  badge.hass = hass;
+  await badge.updateComplete;
+  return badge;
+}
+
+/** Intl may use a non-breaking space before the unit; compare with plain ones. */
+const norm = (s: string | null | undefined): string =>
+  (s ?? "")
+    .replace(/\u00a0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+// The rendered content only (the shadow root also holds the style sheet).
+const badgeText = (badge: SaunaBadge): string =>
+  norm(badge.shadowRoot?.querySelector(".b")?.textContent);
+const tileValues = (card: SaunaCard): string[] =>
+  [...(card.shadowRoot?.querySelectorAll(".tile .v") ?? [])].map((el) =>
+    norm(el.textContent),
+  );
+
+const costConfig = (
+  extra: Partial<SaunaCardConfig> = {},
+): Partial<SaunaCardConfig> => ({
+  cost_entities: { start: START, total: TOTAL },
+  dashboard_tiles: ["cost_start", "cost_month", "cost_total"],
+  ...extra,
+});
+
+describe("cost items in the card", () => {
+  it("rejects wrong-typed cost options", () => {
+    const card = new SaunaCard();
+    for (const bad of [
+      { cost_entities: [] },
+      { cost_entities: { month: 1 } },
+      { show_start_cost: "yes" },
+      { show_cost_currency: 1 },
+      { cost_currency: 1 },
+      { cost_decimals: 1.5 },
+      { cost_decimals: -1 },
+    ]) {
+      expect(() =>
+        card.setConfig({ type: "custom:sauna-card", ...bad }),
+      ).toThrow();
+    }
+    expect(() =>
+      card.setConfig({
+        type: "custom:sauna-card",
+        cost_entities: { month: MONTH },
+        show_start_cost: false,
+        show_cost_currency: false,
+        cost_currency: "SEK",
+        cost_decimals: 2,
+      }),
+    ).not.toThrow();
+  });
+
+  it("renders cost tiles and fills a period once statistics answer", async () => {
+    const ws = deferredWS({ "history/history_during_period": {} });
+    const card = await mountCard(
+      costConfig(),
+      makeHass({
+        callWS: ws.callWS,
+        sensors: {
+          [TOTAL]: { state: "100", unit: "SEK" },
+          [START]: { state: "25", unit: "SEK" },
+        },
+      }),
+    );
+    // The period tile waits for the statistics answer (never a made-up 0).
+    expect(tileValues(card)).toEqual(["25 kr", "100 kr"]);
+    expect(ws.calls()).toBe(1);
+    ws.resolve(0, { change: 7 });
+    await settle(card);
+    expect(tileValues(card)).toEqual(["25 kr", "7 kr", "100 kr"]);
+  });
+
+  it("opens more-info for the sensor behind each cost tile", async () => {
+    const ws = deferredWS({ "history/history_during_period": {} });
+    const card = await mountCard(
+      costConfig(),
+      makeHass({
+        callWS: ws.callWS,
+        sensors: {
+          [TOTAL]: { state: "100", unit: "SEK" },
+          [START]: { state: "25", unit: "SEK" },
+        },
+      }),
+    );
+    ws.resolve(0, { change: 7 });
+    await settle(card);
+    const events: string[] = [];
+    card.addEventListener("hass-more-info", (e) =>
+      events.push((e as CustomEvent).detail.entityId),
+    );
+    const tiles = card.shadowRoot!.querySelectorAll<HTMLElement>(".tile.mi");
+    expect(tiles.length).toBe(3);
+    tiles[0].click(); // start → its own sensor
+    tiles[1].click(); // month → the total, whose statistics it came from
+    expect(events).toEqual([START, TOTAL]);
+  });
+
+  it("shows the start cost on the start button, and not while running", async () => {
+    const ws = deferredWS({ "history/history_during_period": {} });
+    const hass = makeHass({
+      callWS: ws.callWS,
+      sensors: { [START]: { state: "25", unit: "SEK" } },
+    });
+    const card = await mountCard(
+      { cost_entities: { start: START }, dashboard_tiles: [] },
+      hass,
+    );
+    const btn = card.shadowRoot!.querySelector(".cta button")!;
+    expect(btn.classList.contains("with-cost")).toBe(true);
+    expect(norm(btn.querySelector(".cost")?.textContent)).toBe("(25 kr)");
+    expect(btn.textContent).toContain("Starta session");
+    // Running: the button stops the sauna, so no cost is shown on it.
+    card.hass = makeHass({
+      power: "on",
+      sensors: { [START]: { state: "25", unit: "SEK" } },
+    });
+    await card.updateComplete;
+    const btn2 = card.shadowRoot!.querySelector(".cta button")!;
+    expect(btn2.textContent?.trim()).toBe("Stäng av");
+    expect(btn2.querySelector(".cost")).toBeNull();
+  });
+
+  it("honours show_start_cost: false", async () => {
+    const card = await mountCard(
+      {
+        cost_entities: { start: START },
+        dashboard_tiles: [],
+        show_start_cost: false,
+      },
+      makeHass({ sensors: { [START]: { state: "25", unit: "SEK" } } }),
+    );
+    const btn = card.shadowRoot!.querySelector(".cta button")!;
+    expect(btn.querySelector(".cost")).toBeNull();
+    expect(btn.textContent?.trim()).toBe("Starta session");
+  });
+
+  it("reconnects: periods show and update again after disconnect/connect", async () => {
+    const ws = deferredWS({ "history/history_during_period": {} });
+    const hass = makeHass({
+      callWS: ws.callWS,
+      sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+    });
+    const card = await mountCard(
+      {
+        cost_entities: { total: TOTAL },
+        dashboard_tiles: ["cost_month"],
+      },
+      hass,
+    );
+    ws.resolve(0, { change: 7 });
+    await settle(card);
+    expect(tileValues(card)).toEqual(["7 kr"]);
+
+    card.remove(); // disconnectedCallback disposes the cost controller
+    document.body.appendChild(card); // connectedCallback revives it
+    card.hass = makeHass({
+      callWS: ws.callWS,
+      sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+    });
+    await card.updateComplete;
+    expect(ws.calls()).toBe(2); // fetched again after the reconnect
+    ws.resolve(1, { change: 9 });
+    await settle(card);
+    expect(tileValues(card)).toEqual(["9 kr"]);
+  });
+});
+
+describe("cost items in the badge", () => {
+  it("rejects wrong-typed cost options", () => {
+    const badge = new SaunaBadge();
+    for (const bad of [
+      { cost_entities: [] },
+      { cost_entities: { month: 1 } },
+      { show_cost_currency: 1 },
+      { cost_currency: 1 },
+      { cost_decimals: 1.5 },
+    ]) {
+      expect(() =>
+        badge.setConfig({ type: "custom:sauna-badge", ...bad }),
+      ).toThrow();
+    }
+    expect(() =>
+      badge.setConfig({
+        type: "custom:sauna-badge",
+        cost_entities: { month: MONTH },
+        show_cost_currency: false,
+        cost_currency: "SEK",
+        cost_decimals: 2,
+      }),
+    ).not.toThrow();
+  });
+
+  it("shows a cost item in single content from statistics", async () => {
+    const ws = deferredWS({ "history/history_during_period": {} });
+    const badge = await mountBadge(
+      {
+        content: "single",
+        single_item: "cost_month",
+        cost_entities: { total: TOTAL },
+      },
+      makeHass({
+        callWS: ws.callWS,
+        sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+      }),
+    );
+    ws.resolve(0, { change: 7 });
+    await settle(badge);
+    expect(badgeText(badge)).toContain("7 kr");
+  });
+
+  it("shows cost items in row content and hides the ones without a source", async () => {
+    const ws = deferredWS({ "history/history_during_period": {} });
+    const badge = await mountBadge(
+      {
+        content: "row",
+        items: ["cost_start", "cost_month"],
+        cost_entities: { start: START, total: TOTAL },
+      },
+      makeHass({
+        callWS: ws.callWS,
+        sensors: {
+          [TOTAL]: { state: "100", unit: "SEK" },
+          [START]: { state: "25", unit: "SEK" },
+        },
+      }),
+    );
+    ws.resolve(0, { change: 7 });
+    await settle(badge);
+    const text = badgeText(badge);
+    expect(text).toContain("25 kr");
+    expect(text).toContain("7 kr");
+  });
+
+  it("shows a dash, not a zero, for an unavailable cost", async () => {
+    const badge = await mountBadge(
+      {
+        content: "single",
+        single_item: "cost_month",
+        cost_entities: { month: MONTH },
+      },
+      makeHass({ sensors: { [MONTH]: { state: "unavailable" } } }),
+    );
+    expect(badgeText(badge)).toContain("—");
+    expect(badgeText(badge)).not.toContain("0");
+  });
+
+  it("reconnects: periods show and update again after disconnect/connect", async () => {
+    const ws = deferredWS({ "history/history_during_period": {} });
+    const hass = makeHass({
+      callWS: ws.callWS,
+      sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+    });
+    const badge = await mountBadge(
+      {
+        content: "single",
+        single_item: "cost_month",
+        cost_entities: { total: TOTAL },
+      },
+      hass,
+    );
+    ws.resolve(0, { change: 7 });
+    await settle(badge);
+    expect(badgeText(badge)).toContain("7 kr");
+
+    badge.remove();
+    document.body.appendChild(badge);
+    badge.hass = makeHass({
+      callWS: ws.callWS,
+      sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+    });
+    await badge.updateComplete;
+    expect(ws.calls()).toBe(2);
+    ws.resolve(1, { change: 9 });
+    await settle(badge);
+    expect(badgeText(badge)).toContain("9 kr");
+  });
+});

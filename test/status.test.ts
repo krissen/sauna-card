@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { BADGE_ITEMS, BADGE_ITEM_KEYS, isBadgeItemKey } from "../src/status";
 import { HARVIA_ENTITIES } from "../src/adapters/harvia";
+import { COST_KEYS, costEntityKey } from "../src/utils/costs";
 import type { SaunaState } from "../src/types";
 
 // Identity translate: returns the key, so on/off assertions read "common.on".
@@ -157,11 +158,25 @@ describe("status item catalog", () => {
     expect(isBadgeItemKey(undefined)).toBe(false);
   });
 
+  it("shows cost items only when the cost layer provides a value", () => {
+    expect(BADGE_ITEMS.cost_month.value(base, tr)).toBeNull();
+    expect(
+      BADGE_ITEMS.cost_month.value(
+        { ...base, costs: { month: { text: "13 kr" } } },
+        tr,
+      ),
+    ).toEqual({ text: "13 kr" });
+  });
+
   // The card opens more-info via def.entityKey → s.entities[key]. Every item
   // that maps to a real entity must point at a key the adapter actually
-  // resolves (HARVIA_ENTITIES); a typo would silently make a readout dead.
+  // resolves (HARVIA_ENTITIES), or a cost item's key the cost layer fills in
+  // (costStart, costWeek, …); a typo would silently make a readout dead.
   it("maps every item to a resolvable entity key", () => {
-    const valid = new Set(Object.keys(HARVIA_ENTITIES));
+    const valid = new Set([
+      ...Object.keys(HARVIA_ENTITIES),
+      ...COST_KEYS.map(costEntityKey),
+    ]);
     for (const k of BADGE_ITEM_KEYS) {
       const ek = BADGE_ITEMS[k].entityKey;
       expect(ek, `${k} should have an entityKey`).toBeTruthy();

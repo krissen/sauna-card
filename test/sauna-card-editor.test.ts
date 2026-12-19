@@ -194,6 +194,8 @@ describe("sauna-card-editor tile list", () => {
       "remaining",
       "door",
       "sessions",
+      // Added for costs (issue #55); hidden until a cost sensor is chosen.
+      "cost_month",
     ]);
   });
 

@@ -195,6 +195,11 @@ export class StatisticTracker {
     return this._slots.get(slotId)?.failed ?? false;
   }
 
+  /** Whether dispose() has run; the tracker is unusable afterwards. */
+  get disposed(): boolean {
+    return this._disposed;
+  }
+
   /** Cancel every pending request timer. The tracker is unusable afterwards. */
   dispose(): void {
     this._disposed = true;
