@@ -403,6 +403,34 @@ export function formatSessionTime(
   }
 }
 
+/**
+ * A date in the card's language and Home Assistant's time zone: the day and
+ * month, plus the year when it is not the current one. No clock time.
+ */
+export function formatSessionDate(
+  t: number,
+  lang = "en",
+  timeZone?: string,
+): string {
+  const tz = validTimeZone(timeZone);
+  const year = (v: number): string =>
+    new Intl.DateTimeFormat("en", { timeZone: tz, year: "numeric" }).format(v);
+  const opts: Intl.DateTimeFormatOptions = {
+    timeZone: tz,
+    day: "numeric",
+    month: "short",
+    ...(year(t) === year(Date.now()) ? {} : { year: "numeric" }),
+  };
+  try {
+    return new Intl.DateTimeFormat(lang, opts).format(t);
+  } catch {
+    return new Intl.DateTimeFormat("en", {
+      ...opts,
+      timeZone: undefined,
+    }).format(t);
+  }
+}
+
 /** A sauna time item: hours from the time layer, shown as a duration. */
 function timeItem(
   key: TimeStatKey,

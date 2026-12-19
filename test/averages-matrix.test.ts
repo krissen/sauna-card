@@ -213,28 +213,19 @@ function expectedText(figure: AverageKey, component: Component): string {
   return "10";
 }
 
-/** The "since" note for a window start, formatted as the card does. */
+/** The "since" note for a window start: the date only, with the year when it
+ * is not the current one. */
 function expectedNote(choice: AveragePeriod, begin: Begin): string | undefined {
   const from = expectedFrom(begin, choice);
   if (from <= (periodStartOf(choice) ?? 0)) return undefined;
+  const tz = "UTC";
+  const year = (v: number): string =>
+    new Intl.DateTimeFormat("en", { timeZone: tz, year: "numeric" }).format(v);
   const date = new Intl.DateTimeFormat("en", {
-    timeZone: "UTC",
-    hour: "2-digit",
-    minute: "2-digit",
-    ...(new Intl.DateTimeFormat("en", {
-      timeZone: "UTC",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(from) ===
-    new Intl.DateTimeFormat("en", {
-      timeZone: "UTC",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(T)
-      ? {}
-      : { month: "short", day: "numeric" }),
+    timeZone: tz,
+    day: "numeric",
+    month: "short",
+    ...(year(from) === year(T) ? {} : { year: "numeric" }),
   }).format(from);
   return `since ${date}`;
 }

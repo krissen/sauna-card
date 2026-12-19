@@ -62,7 +62,7 @@ import {
   STATUS_ICON,
   STATUS_KEY,
   BADGE_ITEMS,
-  formatSessionTime,
+  formatSessionDate,
   isBadgeItemKey,
   type BadgeItemKey,
 } from "./status";
@@ -1868,7 +1868,7 @@ export class SaunaCard extends LitElement {
         ? undefined
         : {
             text: this._t("label.average_window", {
-              date: formatSessionTime(
+              date: formatSessionDate(
                 since,
                 this._lang,
                 this.hass?.config?.time_zone,

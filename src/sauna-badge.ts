@@ -24,7 +24,7 @@ import { pickIntegration } from "./adapter-registry";
 import {
   STATUS_ICON,
   BADGE_ITEMS,
-  formatSessionTime,
+  formatSessionDate,
   isBadgeItemKey,
   type BadgeItemKey,
   type ItemValue,
@@ -696,7 +696,7 @@ export class SaunaBadge extends LitElement {
     if (since === undefined) return undefined;
     return {
       text: this._t("label.average_window", {
-        date: formatSessionTime(
+        date: formatSessionDate(
           since,
           this._lang,
           this.hass?.config?.time_zone,

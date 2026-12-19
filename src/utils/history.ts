@@ -105,6 +105,26 @@ export async function fetchLastSession(
   return answer.status === "value" ? answer.value : null;
 }
 
+/** fetchLastSession, but only the most recent of several completed sessions. */
+export async function fetchLastSessionAnswer(
+  hass: Hass,
+  entityId: string,
+  start: Date,
+  end: Date,
+): Promise<HistoryAnswer<SwitchSession>> {
+  const answer = await fetchSessionsAnswer(hass, entityId, start, end);
+  if (answer.status !== "value") return answer;
+  const { sessions, running } = answer.value;
+  if (running || !sessions.length) return { status: "empty" };
+  return { status: "value", value: sessions[sessions.length - 1] };
+}
+
+/** The completed sessions of a window, and whether the switch was still on. */
+export interface SwitchSessions {
+  sessions: SwitchSession[];
+  running: boolean;
+}
+
 /** A history answer: a value, nothing there, or a failed request. */
 export type HistoryAnswer<T> =
   | { status: "value"; value: T }
@@ -112,16 +132,16 @@ export type HistoryAnswer<T> =
   | { status: "error" };
 
 /**
- * fetchLastSession with a failed request told apart from an empty history, so
- * a caller that shows the result can retry an error instead of treating it as
- * "nothing happened".
+ * Every completed on→off session in the window, oldest first, with a failed
+ * request told apart from an empty history, so a caller that shows the result
+ * can retry an error instead of treating it as "nothing happened".
  */
-export async function fetchLastSessionAnswer(
+export async function fetchSessionsAnswer(
   hass: Hass,
   entityId: string,
   start: Date,
   end: Date,
-): Promise<HistoryAnswer<SwitchSession>> {
+): Promise<HistoryAnswer<SwitchSessions>> {
   if (!hass.callWS) return { status: "empty" };
   let res: Record<string, HistoryRow[]>;
   try {
@@ -149,7 +169,7 @@ export async function fetchLastSessionAnswer(
   };
   let prevOn = false;
   let onAt: number | null = null;
-  let last: SwitchSession | null = null;
+  const sessions: SwitchSession[] = [];
   for (const r of rows) {
     if (r.s === "on") {
       // The start of an on-period (a real off→on edge or a start-state "on").
@@ -158,13 +178,14 @@ export async function fetchLastSessionAnswer(
     } else if (r.s === "off") {
       if (prevOn && onAt !== null) {
         const offTime = tOf(r);
-        if (offTime !== null) last = { onTime: onAt, offTime };
+        if (offTime !== null) sessions.push({ onTime: onAt, offTime });
       }
       prevOn = false;
     }
     // Any other state (unavailable/unknown) leaves prevOn unchanged.
   }
-  // Still on at the end of the window → no completed session to report.
-  if (prevOn || last === null) return { status: "empty" };
-  return { status: "value", value: last };
+  // A still-open on-period at the end of the window is not a completed session.
+  return sessions.length
+    ? { status: "value", value: { sessions, running: prevOn } }
+    : { status: "empty" };
 }

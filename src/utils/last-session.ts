@@ -10,7 +10,7 @@ import type {
   LastSessionSnapshot,
   SaunaState,
 } from "../types";
-import { fetchLastSessionAnswer } from "./history";
+import { fetchSessionsAnswer, type SwitchSession } from "./history";
 import { formatCost, type CostOptions } from "./costs";
 import { StatisticTracker, lastIncreaseTime } from "./statistics";
 import { entityUnit } from "./units";
@@ -64,6 +64,50 @@ const MAX_INCREASE_TRIES = 12;
 const COST_MARGIN_MS = 6 * 60_000;
 
 const HOUR_MS = 3600_000;
+
+/** Slack for the coordinator's polling: the integration can end a few minutes
+ * after the switch turns off. */
+export const HISTORY_TOL_MIN = 5;
+
+/** Merge on-periods separated by a short gap: the integration's session runs
+ * through them, since another running signal keeps it active. */
+export function mergeSessions(
+  sessions: readonly SwitchSession[],
+  gapMs = 5 * 60_000,
+): SwitchSession[] {
+  const out: SwitchSession[] = [];
+  for (const one of sessions) {
+    const last = out[out.length - 1];
+    if (last && one.onTime - last.offTime <= gapMs) {
+      out[out.length - 1] = { onTime: last.onTime, offTime: one.offTime };
+    } else {
+      out.push({ ...one });
+    }
+  }
+  return out;
+}
+
+/**
+ * The most recent completed switch session that can be the integration's last
+ * session, identified by its length: the integration counts from the running
+ * signal to heater-off (or the end of the cooldown), so its length is the
+ * switch period plus merged gaps and cooldown time, never less. A candidate
+ * therefore has to be at most one poll longer and at least half as long; a
+ * short heater cycle after a real session is far below that and is skipped.
+ */
+export function pickSession(
+  sessions: readonly SwitchSession[],
+  durationMin: number | undefined,
+): SwitchSession | undefined {
+  if (durationMin === undefined) return undefined;
+  for (let i = sessions.length - 1; i >= 0; i--) {
+    const length = (sessions[i].offTime - sessions[i].onTime) / 60_000;
+    if (length <= durationMin + HISTORY_TOL_MIN && length >= durationMin / 2) {
+      return sessions[i];
+    }
+  }
+  return undefined;
+}
 
 interface SessionWindow {
   /** The times shown to the user. */
@@ -227,7 +271,7 @@ export class LastSessionController {
     const seq = ++this._seq;
     const end = new Date(this._now);
     const start = new Date(end.getTime() - HISTORY_DAYS * 86_400_000);
-    void fetchLastSessionAnswer(hass, entityId, start, end).then((answer) => {
+    void fetchSessionsAnswer(hass, entityId, start, end).then((answer) => {
       if (seq !== this._seq) return; // a newer request is out
       if (answer.status === "error") {
         // Not "no session": retry at the tracker's pace.
@@ -235,16 +279,25 @@ export class LastSessionController {
       } else {
         this._historyKey = key;
         this._historyAnswered = true;
-        this._exact =
+        // Only a session that can be the integration's last one is used; the
+        // displayed length and energy are the integration's, so the times must
+        // belong to the same session.
+        const match =
           answer.status === "value"
-            ? {
-                start: answer.value.onTime,
-                end: answer.value.offTime,
-                costStart: answer.value.onTime,
-                costEnd: answer.value.offTime,
-                approximate: false,
-              }
+            ? pickSession(
+                mergeSessions(answer.value.sessions),
+                this._state?.lastSessionDuration,
+              )
             : undefined;
+        this._exact = match
+          ? {
+              start: match.onTime,
+              end: match.offTime,
+              costStart: match.onTime,
+              costEnd: match.offTime,
+              approximate: false,
+            }
+          : undefined;
       }
       this._resync?.();
       this._onUpdate();

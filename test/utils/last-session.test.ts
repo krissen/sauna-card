@@ -3,7 +3,11 @@ import {
   LastSessionController,
   lastSessionFieldOfItem,
 } from "../../src/utils/last-session";
-import { formatSessionTime } from "../../src/status";
+import {
+  BADGE_ITEMS,
+  formatSessionDate,
+  formatSessionTime,
+} from "../../src/status";
 import type {
   Hass,
   HassWsMessage,
@@ -128,6 +132,23 @@ describe("formatSessionTime", () => {
       expect(out).toContain("Dec");
       expect(out).toContain("18");
       expect(out).toContain("05");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("formatSessionDate", () => {
+  it("shows the day and month, and the year only when it is not the current one", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-19T18:00:00Z"));
+    try {
+      expect(
+        formatSessionDate(Date.parse("2026-06-14T12:00:00Z"), "en", "UTC"),
+      ).toBe("Jun 14");
+      expect(
+        formatSessionDate(Date.parse("2025-06-14T12:00:00Z"), "en", "UTC"),
+      ).toBe("Jun 14, 2025");
     } finally {
       vi.useRealTimers();
     }
@@ -519,6 +540,173 @@ describe("LastSessionController", () => {
     expect(c.snapshot.approximate).toBe(true);
     c.dispose();
     vi.restoreAllMocks();
+  });
+
+  // ---- every field belongs to the same session ----
+
+  describe("the last session's fields agree", () => {
+    const base = Date.now() - 3 * 86_400_000; // days back: past every margin
+    const minToMs = (n: number): number => n * 60_000;
+
+    interface Case {
+      name: string;
+      /** Completed on-periods, in minutes after base. */
+      sessions: Array<[number, number]>;
+      duration: number;
+      energy: number;
+      /** The window expected, in minutes after base, or "approx" / "hidden". */
+      expect: [number, number] | "approx" | "hidden";
+    }
+
+    const cases: Case[] = [
+      // The row seen live: a four minute heater cycle after a real session.
+      {
+        name: "short on/off after a real session",
+        sessions: [
+          [0, 131],
+          [140, 144],
+        ],
+        duration: 131,
+        energy: 14.63,
+        expect: [0, 131],
+      },
+      {
+        name: "only a short on/off",
+        sessions: [[0, 4]],
+        duration: 131,
+        energy: 14.63,
+        expect: "approx",
+      },
+      {
+        name: "a real session with a short interruption",
+        sessions: [
+          [0, 60],
+          [62, 102],
+        ],
+        duration: 102,
+        energy: 12,
+        expect: [0, 102],
+      },
+      {
+        name: "a session with the cooldown counted in",
+        sessions: [[0, 60]],
+        duration: 90,
+        energy: 9,
+        expect: [0, 60],
+      },
+      {
+        name: "two sessions of the same length",
+        sessions: [
+          [0, 60],
+          [100, 160],
+        ],
+        duration: 60,
+        energy: 6,
+        expect: [100, 160],
+      },
+      {
+        name: "nothing fits and no counter hour",
+        sessions: [[0, 4]],
+        duration: 131,
+        energy: 14.63,
+        expect: "hidden",
+      },
+    ];
+
+    for (const one of cases) {
+      it(one.name, async () => {
+        const rows: Array<{ s: string; lu: number }> = [];
+        for (const [on, off] of one.sessions) {
+          rows.push({ s: "on", lu: (base + minToMs(on)) / 1000 });
+          rows.push({ s: "off", lu: (base + minToMs(off)) / 1000 });
+        }
+        const calls: HassWsMessage[] = [];
+        const callWS = vi.fn((msg: HassWsMessage) => {
+          calls.push(msg);
+          if (msg.type === "history/history_during_period") {
+            return Promise.resolve({ [HEAT]: rows });
+          }
+          if (msg.type === "recorder/statistics_during_period") {
+            const id = (msg.statistic_ids as string[])[0];
+            // Only the last case has no hour: the counter's statistics are
+            // missing there.
+            return Promise.resolve(
+              one.expect === "hidden"
+                ? {}
+                : { [id]: [{ start: base, change: 1 }] },
+            );
+          }
+          if (msg.type === "recorder/statistic_during_period") {
+            return Promise.resolve({ change: 7 });
+          }
+          return Promise.resolve({});
+        });
+        const hass = {
+          states: {
+            [HEAT]: { entity_id: HEAT, state: "off", attributes: {} },
+            [COUNT]: { entity_id: COUNT, state: "15", attributes: {} },
+          },
+          config: { time_zone: "UTC" },
+          callWS,
+        } as unknown as Hass;
+        const state = stateWith({
+          lastSessionDuration: one.duration,
+          lastSessionEnergy: one.energy,
+          entities: {
+            heating: HEAT,
+            lastSessionDuration: DURATION,
+            records: COUNT,
+          },
+        });
+        const c = new LastSessionController(() => {});
+        const run = (): void =>
+          c.sync(hass, state, new Set(["start", "end", "cost"]), {
+            lang: "en",
+            cost: { entities: { total: COST } },
+          });
+        run();
+        for (let i = 0; i < 6; i++) await flush();
+
+        if (one.expect === "hidden") {
+          expect(c.snapshot.start).toBeUndefined();
+          expect(c.snapshot.end).toBeUndefined();
+          expect(c.snapshot.cost).toBeUndefined();
+        } else if (one.expect === "approx") {
+          expect(c.snapshot.approximate).toBe(true);
+          // The fallback window is exactly the integration's length.
+          expect(c.snapshot.end! - c.snapshot.start!).toBe(
+            minToMs(one.duration),
+          );
+        } else {
+          const [on, off] = one.expect;
+          expect(c.snapshot.start).toBe(base + minToMs(on));
+          expect(c.snapshot.end).toBe(base + minToMs(off));
+          expect(c.snapshot.approximate).toBe(false);
+          // The times belong to the integration's session: its length is
+          // within what gaps and cooldown can add.
+          const length = (c.snapshot.end! - c.snapshot.start!) / 60_000;
+          expect(length).toBeLessThanOrEqual(one.duration + 5);
+          expect(length).toBeGreaterThanOrEqual(one.duration / 2);
+        }
+        // Length and energy always come from the same integration snapshot.
+        const tr = (k: string): string => k;
+        const folded = { ...state, ...c.snapshot };
+        expect(
+          BADGE_ITEMS.last_session_duration.value(
+            { ...folded, lastSession: c.snapshot },
+            tr,
+          ),
+        ).toEqual({ text: String(one.duration), unit: "min" });
+        expect(
+          BADGE_ITEMS.last_session_energy.value(
+            { ...folded, lastSession: c.snapshot },
+            tr,
+          ),
+        ).toEqual({ text: one.energy.toFixed(1), unit: "kWh" });
+        c.dispose();
+        vi.restoreAllMocks();
+      });
+    }
   });
 
   it("asks for nothing when no field is shown", () => {
