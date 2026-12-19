@@ -407,6 +407,120 @@ describe("LastSessionController", () => {
     vi.restoreAllMocks();
   });
 
+  // ---- an answer that belongs to the previous session ----
+
+  /** A counter that can move, with hour rows the test can replace. */
+  function counterHarness(): {
+    hass: Hass;
+    clock: () => number;
+    move: (ms: number) => void;
+    setHour: (start: number) => void;
+    run: (c: LastSessionController) => void;
+  } {
+    let clock = Date.UTC(2026, 5, 17, 19, 10, 0); // ten minutes into an hour
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    let hourRows: Array<{ start: number; change: number }> = [];
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      if (msg.type === "history/history_during_period")
+        return Promise.resolve({});
+      if (msg.type === "recorder/statistics_during_period") {
+        const id = (msg.statistic_ids as string[])[0];
+        return Promise.resolve({ [id]: hourRows });
+      }
+      if (msg.type === "recorder/statistic_during_period") {
+        return Promise.resolve({ change: 5 });
+      }
+      return Promise.resolve({});
+    });
+    const hass = {
+      states: {
+        [HEAT]: { entity_id: HEAT, state: "off", attributes: {} },
+        [COUNT]: { entity_id: COUNT, state: "14", attributes: {} },
+      },
+      config: { time_zone: "UTC" },
+      callWS,
+    } as unknown as Hass;
+    const state = stateWith({
+      entities: {
+        heating: HEAT,
+        lastSessionDuration: DURATION,
+        records: COUNT,
+      },
+    });
+    return {
+      hass,
+      clock: () => clock,
+      move: (ms) => {
+        clock += ms;
+      },
+      setHour: (start) => {
+        hourRows = [{ start, change: 1 }];
+      },
+      run: (c) =>
+        c.sync(hass, state, new Set(["start", "cost"]), {
+          lang: "en",
+          cost: { entities: { total: COST } },
+        }),
+    };
+  }
+
+  const rounds = async (): Promise<void> => {
+    for (let i = 0; i < 5; i++) await flush();
+  };
+
+  const H = Date.UTC(2026, 5, 17, 19, 0, 0);
+
+  it("keeps an older increase while nothing new was seen", async () => {
+    const h = counterHarness();
+    h.setHour(H - 3 * 3600_000);
+    const c = new LastSessionController(() => {});
+    h.run(c);
+    await rounds();
+    expect(c.snapshot.start).toBeDefined();
+    expect(c.snapshot.cost).toEqual({ text: "5" });
+    c.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("hides the previous session while the new one's hour is not compiled", async () => {
+    const h = counterHarness();
+    h.setHour(H - 3 * 3600_000);
+    const c = new LastSessionController(() => {});
+    h.run(c);
+    await rounds();
+    expect(c.snapshot.start).toBeDefined();
+    // The counter moves: the held window is known to be the previous one.
+    (h.hass.states[COUNT] as { state: string }).state = "15";
+    h.move(60_000);
+    h.run(c);
+    await rounds();
+    expect(c.snapshot.start).toBeUndefined();
+    expect(c.snapshot.cost).toBeUndefined();
+    // Once the hour is compiled and the margin passed, both show again.
+    h.setHour(H);
+    h.move(2 * 3600_000);
+    h.run(c);
+    await rounds();
+    expect(c.snapshot.start).toBeDefined();
+    expect(c.snapshot.cost).toEqual({ text: "5" });
+    c.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("shows the restored value after a restart with a fresh last_changed", async () => {
+    const h = counterHarness();
+    h.setHour(H - 3 * 3600_000);
+    // A new controller is a restart: the counter's value is seen for the first
+    // time, so it is not an increase, and the compiled hour is accepted.
+    const c = new LastSessionController(() => {});
+    h.run(c);
+    await rounds();
+    expect(c.snapshot.start).toBeDefined();
+    expect(c.snapshot.approximate).toBe(true);
+    c.dispose();
+    vi.restoreAllMocks();
+  });
+
   it("asks for nothing when no field is shown", () => {
     const ws = lastWS({});
     const c = controller(makeHass(ws.callWS, min(100)), stateWith(), []);

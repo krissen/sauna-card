@@ -14,6 +14,7 @@ import { fetchLastSessionAnswer } from "./history";
 import { formatCost, type CostOptions } from "./costs";
 import { StatisticTracker, lastIncreaseTime } from "./statistics";
 import { entityUnit } from "./units";
+import { toNumber } from "./numeric";
 import { formatSessionTime } from "../status";
 
 /** Every field, in catalog order. */
@@ -105,6 +106,11 @@ export class LastSessionController {
   /** The increase request in flight or waiting to be retried, per key. */
   private _increaseAttempt?: { key: string; retryAt: number; tries: number };
   private _lastIncreaseHour?: number;
+  /** The counter's last seen value, and when the card saw it increase. Used to
+   * refuse an answer that belongs to the previous session while the current
+   * one is still being compiled. */
+  private _countSeen?: number;
+  private _increaseAt?: number;
   private _fetchingIncrease = false;
   /** Bumped per history request, so an older answer never overwrites a newer. */
   private _seq = 0;
@@ -152,6 +158,7 @@ export class LastSessionController {
       this._snapshot = {};
       return;
     }
+    this._trackCount();
     this._maybeFetchHistory();
     this._maybeFetchFallback();
     const w = this._window();
@@ -170,6 +177,26 @@ export class LastSessionController {
       now,
     );
     this._recompute();
+  }
+
+  /** Notice a real-time increase of the counter (not one that appears at
+   * startup, which the statistics already have). While it is recent, a window
+   * that ends before it belongs to the previous session and is cleared rather
+   * than shown. */
+  private _trackCount(): void {
+    const countId = this._state?.entities.records;
+    const count = toNumber(this._hass?.states[countId ?? ""]?.state);
+    if (
+      this._countSeen !== undefined &&
+      count !== undefined &&
+      count > this._countSeen
+    ) {
+      this._increaseAt = this._now;
+      // Everything held was for the session that just ended.
+      this._exact = undefined;
+      this._fallback = undefined;
+    }
+    this._countSeen = count;
   }
 
   /** The window: the history's when it has the session, else the counter's. */
@@ -260,6 +287,19 @@ export class LastSessionController {
           // Nothing to wait for any more: stop asking for this key.
           this._increaseKey = key;
         }
+      } else if (
+        // Final only if the hour can contain the increase the card saw.
+        this._increaseAt !== undefined &&
+        answer.at < this._increaseAt
+      ) {
+        // The answer belongs to the previous session: show nothing and ask
+        // again at the same pace.
+        this._fallback = undefined;
+        const more = tries < MAX_INCREASE_TRIES;
+        this._increaseAttempt = more
+          ? { key, retryAt: this._now + RETRY_MS, tries }
+          : { key, retryAt: Infinity, tries };
+        if (!more) this._increaseKey = key;
       } else {
         this._increaseKey = key;
         this._lastIncreaseHour = answer.at - HOUR_MS;
