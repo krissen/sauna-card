@@ -4,8 +4,9 @@
 // edits its entity, name and icon in place, and the add block appends a
 // catalog key or a sensor. Old string-only configs round-trip unchanged.
 
-import { css, html, nothing, type TemplateResult } from "lit";
-import type { Hass, SaunaState, TileEntry } from "../types";
+import { LitElement, css, html, nothing, type TemplateResult } from "lit";
+import { property, state } from "lit/decorators.js";
+import type { CustomTile, Hass, SaunaState, TileEntry } from "../types";
 import { BADGE_ITEMS, BADGE_ITEM_KEYS, isBadgeItemKey } from "../status";
 import { tileEntryKey } from "../utils/tile-entries";
 import { t } from "../i18n";
@@ -215,63 +216,17 @@ export function renderTileList(o: TileListOptions): TemplateResult {
         </select>`
       : nothing}
     ${addable
-      ? html`<form
-          class="add-custom"
-          @submit=${(e: Event) => {
-            e.preventDefault();
-            const form = e.currentTarget as HTMLFormElement;
-            const picker = form.querySelector("ha-entity-picker") as
-              | (HTMLElement & { value?: string })
-              | null;
-            const entity = picker?.value ?? "";
-            // A started row without an entity is simply not added: the card
-            // never sees an entry it cannot render.
-            if (!entity) return;
-            const name = (
-              form.querySelector('input[name="name"]') as HTMLInputElement
-            ).value;
-            // The icon selector keeps its value on the element's dataset
-            // (see renderIconField): the form itself is stateless.
-            const icon =
-              (form.querySelector("ha-form.icon-field") as HTMLElement).dataset
-                .icon ?? "";
-            onChange([
-              ...entries,
-              {
-                entity,
-                ...(name ? { name } : {}),
-                ...(icon ? { icon } : {}),
-              },
-            ]);
-            form.reset();
-            if (picker) picker.value = "";
-          }}
-        >
-          <ha-entity-picker
-            .hass=${hass}
-            .allowCustomEntity=${true}
-            allow-custom-entity
-            aria-label=${t("editor.sensor_entity", lang)}
-          ></ha-entity-picker>
-          <input
-            type="text"
-            name="name"
-            placeholder=${t("editor.sensor_name", lang)}
-            aria-label=${t("editor.sensor_name", lang)}
-          />
-          ${renderIconField(hass, lang, undefined, () => {})}
-          <button type="submit" class="add-btn">
-            ${t("editor.add_sensor", lang)}
-          </button>
-        </form>`
+      ? html`<sauna-tile-add-form
+          .hass=${hass}
+          .uiLang=${lang}
+          .onAdd=${(entry: CustomTile) => onChange([...entries, entry])}
+        ></sauna-tile-add-form>`
       : nothing}`;
 }
 
 /** Home Assistant's icon selector, through ha-form (which loads the selector
  * element itself, see ha-form.ts → ha-selector → ha-selector-icon, which
- * imports ha-icon-picker), so no extra element has to be guaranteed loaded.
- * The chosen icon is also kept on the element's dataset, for stateless forms
- * that read it at submit time. */
+ * imports ha-icon-picker), so no extra element has to be guaranteed loaded. */
 export function renderIconField(
   hass: Hass | undefined,
   lang: string,
@@ -285,9 +240,7 @@ export function renderIconField(
     .schema=${[{ name: "icon", selector: { icon: {} } }]}
     .computeLabel=${() => t("editor.sensor_icon", lang)}
     @value-changed=${(e: CustomEvent) => {
-      const el = e.currentTarget as HTMLElement;
       const v = (e.detail as { value?: { icon?: string } }).value?.icon;
-      el.dataset.icon = v ?? "";
       onChange(v || undefined);
     }}
   ></ha-form>`;
@@ -418,3 +371,88 @@ export const tileListStyles = css`
     cursor: pointer;
   }
 `;
+
+/**
+ * The add block of a tile list. Its draft (entity, name, icon) lives in its own
+ * state, so what is shown and what is saved are the same thing even when the
+ * parent re-renders on a hass update; adding or cancelling starts a fresh,
+ * empty draft.
+ */
+export class SaunaTileAddForm extends LitElement {
+  static override styles = [tileListStyles];
+
+  @property({ attribute: false }) hass?: Hass;
+  @property() uiLang = "en";
+  /** Receives the finished entry; the draft is cleared afterwards. */
+  @property({ attribute: false }) onAdd?: (entry: CustomTile) => void;
+
+  @state() private _draft: CustomTile = { entity: "" };
+
+  private _patch(patch: Partial<CustomTile>): void {
+    this._draft = { ...this._draft, ...patch };
+  }
+
+  private _clear(): void {
+    this._draft = { entity: "" };
+  }
+
+  private _submit = (ev: Event): void => {
+    ev.preventDefault();
+    const entity = this._draft.entity;
+    // A started row without an entity is simply not added: the card never
+    // sees an entry it cannot render.
+    if (!entity) return;
+    const { name, icon } = this._draft;
+    this.onAdd?.({
+      entity,
+      ...(name ? { name } : {}),
+      ...(icon ? { icon } : {}),
+    });
+    this._clear();
+  };
+
+  override render(): TemplateResult {
+    const lang = this.uiLang;
+    return html`<form class="add-custom" @submit=${this._submit}>
+      <ha-entity-picker
+        .hass=${this.hass}
+        .value=${this._draft.entity}
+        .allowCustomEntity=${true}
+        allow-custom-entity
+        aria-label=${t("editor.sensor_entity", lang)}
+        @value-changed=${(e: CustomEvent) =>
+          this._patch({
+            entity: (e.detail as { value?: string }).value ?? "",
+          })}
+      ></ha-entity-picker>
+      <input
+        type="text"
+        .value=${this._draft.name ?? ""}
+        placeholder=${t("editor.sensor_name", lang)}
+        aria-label=${t("editor.sensor_name", lang)}
+        @input=${(e: Event) =>
+          this._patch({
+            name: (e.target as HTMLInputElement).value || undefined,
+          })}
+      />
+      ${renderIconField(this.hass, lang, this._draft.icon, (icon) =>
+        this._patch({ icon }),
+      )}
+      <button type="submit" class="add-btn">
+        ${t("editor.add_sensor", lang)}
+      </button>
+      <button
+        type="button"
+        class="iconbtn"
+        aria-label=${t("editor.cancel", lang)}
+        @click=${() => this._clear()}
+      >
+        <ha-icon icon="mdi:close"></ha-icon>
+      </button>
+    </form>`;
+  }
+}
+
+if (!customElements.get("sauna-tile-add-form")) {
+  customElements.define("sauna-tile-add-form", SaunaTileAddForm);
+}

@@ -210,8 +210,12 @@ describe("sauna-card-editor", () => {
     } as unknown as Hass;
     document.body.appendChild(editor);
     await editor.updateComplete;
+    const addRoot = editor.shadowRoot!.querySelector(
+      "sauna-tile-add-form",
+    )!.shadowRoot!;
     const pickers = [
       ...editor.shadowRoot!.querySelectorAll("ha-entity-picker"),
+      ...addRoot.querySelectorAll("ha-entity-picker"),
     ];
     expect(pickers.length).toBe(10); // 8 cost sensors + 1 manual entity + 1 in the tile add form
     for (const p of pickers) {
@@ -255,17 +259,19 @@ describe("sauna-card-editor", () => {
     editor.addEventListener("config-changed", (e) =>
       emitted.push((e as CustomEvent).detail.config),
     );
-    const form = editor.shadowRoot!.querySelector(
-      ".add-custom",
-    ) as HTMLFormElement;
-    const picker = form.querySelector("ha-entity-picker") as HTMLElement & {
-      value?: string;
-    };
+    const form = (
+      editor.shadowRoot!.querySelector("sauna-tile-add-form") as HTMLElement
+    ).shadowRoot!.querySelector(".add-custom") as HTMLFormElement;
     // A started row without an entity changes nothing.
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     expect(emitted).toHaveLength(0);
+    const picker = form.querySelector("ha-entity-picker") as HTMLElement & {
+      value?: string;
+    };
     picker.value = "sensor.x";
-    (form.querySelector('input[name="name"]') as HTMLInputElement).value = "X";
+    picker.dispatchEvent(
+      new CustomEvent("value-changed", { detail: { value: "sensor.x" } }),
+    );
     form.querySelector("ha-form.icon-field")!.dispatchEvent(
       new CustomEvent("value-changed", {
         detail: { value: { icon: "mdi:flash" } },
@@ -273,7 +279,7 @@ describe("sauna-card-editor", () => {
     );
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     expect(emitted.at(-1)!.dashboard_tiles).toEqual([
-      { entity: "sensor.x", name: "X", icon: "mdi:flash" },
+      { entity: "sensor.x", icon: "mdi:flash" },
     ]);
     document.body.removeChild(editor);
   });

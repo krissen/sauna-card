@@ -136,6 +136,7 @@
   "editor.sensor_name": "Namn",
   "editor.sensor_icon": "Ikon",
   "editor.add_sensor": "Lägg till sensor",
+  "editor.cancel": "Avbryt",
   "a11y.more_info": "Visa mer info: {name}",
   "editor.layout_status_dashboard": "Statuspanel",
   "editor.layout_thermostat_hero": "Termostatratt",

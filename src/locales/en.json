@@ -136,6 +136,7 @@
   "editor.sensor_name": "Name",
   "editor.sensor_icon": "Icon",
   "editor.add_sensor": "Add sensor",
+  "editor.cancel": "Cancel",
   "a11y.more_info": "Show more info: {name}",
   "editor.layout_status_dashboard": "Status dashboard",
   "editor.layout_thermostat_hero": "Thermostat dial",
