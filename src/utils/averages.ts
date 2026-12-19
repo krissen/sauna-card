@@ -100,11 +100,9 @@ export class AverageController {
   private _sources: AverageSources = {};
   /** First statistics moment per statistic id, once one was found. */
   private _firsts = new Map<string, number>();
-  /** When a first-statistic lookup was last attempted, per statistic. */
-  private _askedAt = new Map<string, number>();
-  /** When a failed or empty first-statistic lookup may be retried, per
-   * statistic. */
-  private _retryAt = new Map<string, number>();
+  /** When the last first-statistic answer arrived (whatever it said), per
+   * statistic. One timestamp governs the next attempt. */
+  private _settledAt = new Map<string, number>();
   private _fetching = new Set<string>();
   private _snapshot: AverageSnapshot = {};
   /** Per figure, the common window's start when it is later than the period's. */
@@ -210,32 +208,27 @@ export class AverageController {
 
   /** The moment a statistic begins (undefined while pending). A found moment
    * is revalidated at the tracker's refresh pace, because an import of older
-   * statistics can move it earlier; a failed or empty answer is retried at the
-   * same pace, never on every update. */
+   * statistics can move it earlier; an empty or failed answer is retried at
+   * the same pace. One timestamp per statistic, set when the answer arrives,
+   * governs the next attempt whatever the outcome, so a reply can never
+   * trigger itself in a loop. */
   private _firstOf(
     hass: Hass | undefined,
     id: string,
     now: number,
   ): number | undefined {
     const at = this._firsts.get(id);
-    const asked = this._askedAt.get(id);
-    if (at !== undefined && asked !== undefined && now - asked < REFRESH_MS) {
-      return at;
-    }
-    if (at === undefined && (this._retryAt.get(id) ?? 0) > now) {
-      return undefined;
-    }
+    const settled = this._settledAt.get(id);
+    if (settled !== undefined && now - settled < REFRESH_MS) return at;
     if (!this._fetching.has(id)) {
       this._fetching.add(id);
       void firstStatisticTime(hass, id).then((res) => {
         this._fetching.delete(id);
+        // From the answer's arrival, not the question's.
+        this._settledAt.set(id, Date.now());
         if (res.found && res.at !== undefined) {
           // A later answer can only be the same or earlier; keep the earliest.
           this._firsts.set(id, Math.min(at ?? Infinity, res.at));
-          this._askedAt.set(id, now);
-        } else {
-          // Empty and failed alike: try again after the refresh interval.
-          this._retryAt.set(id, now + REFRESH_MS);
         }
         this._resync?.();
         this._onUpdate();

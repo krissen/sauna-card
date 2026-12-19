@@ -378,6 +378,73 @@ describe("AverageController", () => {
     vi.restoreAllMocks();
   });
 
+  it("revalidates a known start once per interval and keeps it on an empty answer", async () => {
+    let answer: "value" | "empty" = "value";
+    const calls: HassWsMessage[] = [];
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      calls.push(msg);
+      if (msg.type === "recorder/statistics_during_period") {
+        return Promise.resolve(
+          answer === "value"
+            ? {
+                [COUNT]: [{ start: min(5) }],
+                [ENERGY]: [{ start: min(5) }],
+              }
+            : {},
+        );
+      }
+      if (msg.type === "recorder/statistic_during_period") {
+        return Promise.resolve({ change: msg.statistic_id === COUNT ? 2 : 4 });
+      }
+      return Promise.resolve({});
+    });
+    const hass: Hass = {
+      states: {
+        [COUNT]: { entity_id: COUNT, state: "1", attributes: {} },
+        [ENERGY]: { entity_id: ENERGY, state: "2", attributes: {} },
+      },
+      callWS: callWS as unknown as Hass["callWS"],
+    } as unknown as Hass;
+    let now = min(200);
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const c = new AverageController(() => run());
+    const run = (): void => {
+      c.sync(
+        hass,
+        { count: COUNT, energy: ENERGY },
+        new Set(["energy"]),
+        {
+          lang: "en",
+        },
+        now,
+      );
+    };
+    const lookups = (): number =>
+      calls.filter(
+        (m) =>
+          m.type === "recorder/statistics_during_period" &&
+          m.period === "month" &&
+          (m.statistic_ids as string[])[0] === ENERGY,
+      ).length;
+    run();
+    await flush();
+    expect(c.snapshot.energy).toBe(2);
+    const asked = lookups();
+    // The next answers are empty; the interval has passed.
+    answer = "empty";
+    now += min(6);
+    for (let i = 0; i < 20; i++) {
+      run();
+      await flush();
+    }
+    // Exactly one revalidation, not one per sync (a reply re-syncs itself).
+    expect(lookups()).toBe(asked + 1);
+    // The known value is not lost by the empty answer.
+    expect(c.snapshot.energy).toBe(2);
+    c.dispose();
+    vi.restoreAllMocks();
+  });
+
   it("makes no request for a hidden average", () => {
     const ws = statsWS({});
     const hass = hassWith(ws.callWS, { [COUNT]: "1", [ENERGY]: "2" });
