@@ -162,6 +162,30 @@ describe("sauna-badge-editor", () => {
   });
 });
 
+describe("editor labels", () => {
+  for (const lang of ["en", "sv", "fi", "de"]) {
+    it(`translates every badge editor field (${lang})`, () => {
+      const editor = new SaunaBadgeEditor();
+      editor.setConfig({ type: "custom:sauna-badge", language: lang });
+      editor.hass = {
+        states: {},
+        locale: { language: lang },
+      } as unknown as Hass;
+      const schema = schemaOf(editor);
+      expect(schema.length).toBeGreaterThan(0);
+      for (const field of schema) {
+        const label = (
+          editor as unknown as {
+            _computeLabel(f: { name: string }): string;
+          }
+        )._computeLabel({ name: field.name });
+        expect(label, `${lang} ${field.name}`).not.toBe(field.name);
+        expect(label, `${lang} ${field.name}`).not.toMatch(/^editor\./);
+      }
+    });
+  }
+});
+
 describe("saved legacy items", () => {
   const LABEL = "Sessions in total";
   for (const [place, saved] of [

@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- **Heat-up forecast.** While heating, the graph now predicts when the sauna will be ready: the axis runs from the session start to the estimated ready time, with a now marker, clock times and a dashed straight forecast line. Early in a session the heater's own warm-up time is used, later the live ETA, and the card's text, the graph and the badge share the same rule. When the integration's learned `estimated_heat_up_time` sensor has a value, the forecast uses it from the first minute. Turn it off with `show_heatup_forecast: false`. Refs #50.
 - **Any sensor as a tile or badge value.** Tile lists (and the badge's single item) take `{entity, name?, icon?}` next to the catalog keys, so a card can show values it does not know about, such as an electricity price, under its own name and icon. The value uses Home Assistant's own formatting, and only a missing, unavailable or unknown entity is hidden. A new `show_tile_icons` option puts an icon on every tile, ordinary and custom alike. Refs #57.
 - **Statistics-only cards.** A new `show_main` option (on by default) hides the main area: the big temperature, target, progress bar or dial, graphs and every control. Only the header and the selected tiles remain, so one card can run the sauna while another shows statistics. It has no effect in the compact layout. `show_status: false` also hides the status badge in the header. Refs #54.
 - **Session counts per period.** The card and badge can show sauna visits for today, this week, this month, this year, the last 7, 30 and 365 days, and in total (`sessions`, `sessions_week`, `sessions_month`, `sessions_year`, `sessions_7d`, `sessions_30d`, `sessions_365d`, `sessions_total`). Everything but today and this week is read from the records sensor's recorder statistics, so it covers visits since statistics began for that sensor (also before this release) and survives it starting over from zero, and the total prefers the integration's lifetime counter. `sessions_week` replaces `sessions` in the default dashboard tiles, and the old `records` item keeps working as `sessions_total`. Refs #51.
@@ -15,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 - **Section view sizing.** The card now reports an automatic grid height, so in Home Assistant's section view it is as tall as its content and no longer overlaps the card below. Refs #54.
+- **Heat-up graph axis.** After a reload, or for a session started from the app or the device panel, the graph's axis could start up to two hours before the session because the session start was unknown. The start is now read from the running entity's history, and the axis never starts before the last continuous warm-up. Refs #50.
 - **Smart preheat confirmation.** Choosing a date or time could start
   the preheat directly; now the Schedule button is required. Refs #42,
   thanks to @g33km4n for the report and the fix.
