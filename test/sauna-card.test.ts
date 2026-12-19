@@ -3,7 +3,8 @@ import { nothing } from "lit";
 // Importing the named export evaluates the module, which runs the guarded
 // customElements.define that registers the element.
 import { SaunaCard, DEFAULT_DASHBOARD_TILES } from "../src/sauna-card";
-import type { Hass } from "../src/types";
+import { SESSION_STOPPED_EVENT, sessionKey } from "../src/running-latch";
+import type { Hass, SaunaState } from "../src/types";
 
 // A Harvia device (power switch, heat_on binary sensor, current/target temp
 // sensors) resolved by (domain, translation_key), for driving the graph.
@@ -1908,6 +1909,83 @@ describe("app-started hold phase (PID gaps must not blip the card to off)", () =
       expect(powerOn(c)).toBe(false);
       expect(prevStatus(c)).toBe("off");
 
+      document.body.removeChild(c);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The start cost is only looked up while the sauna is off, so a latch
+  // release without a hass update must re-sync the cost readouts too.
+  const withStartCost = (h: Hass): Hass => {
+    (h as unknown as { states: Record<string, unknown> }).states[
+      "sensor.start"
+    ] = {
+      entity_id: "sensor.start",
+      state: "25",
+      attributes: { unit_of_measurement: "SEK" },
+    };
+    return h;
+  };
+  const norm = (el: Element | null): string =>
+    (el?.textContent ?? "")
+      .replace(/\u00a0/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const ctaOf = (c: SaunaCard): Element | null =>
+    c.shadowRoot!.querySelector(".cta button");
+
+  async function mountHoldingWithCost(): Promise<SaunaCard> {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      cost_entities: { start: "sensor.start" },
+      dashboard_tiles: [],
+    });
+    document.body.appendChild(card);
+    card.hass = withStartCost(mk(true, TARGET));
+    await card.updateComplete;
+    return card;
+  }
+
+  it("shows the start cost at once when the latch expires on its own", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_700_000_000_000));
+    try {
+      const c = await mountHoldingWithCost();
+      expect(norm(ctaOf(c))).toContain("Turn off");
+      vi.advanceTimersByTime(60_000);
+      c.hass = withStartCost(mk(false, TARGET)); // quiet gap
+      await c.updateComplete;
+      expect(norm(ctaOf(c))).toContain("Turn off");
+      // The grace expires with no further hass update.
+      vi.advanceTimersByTime(10 * 60_000);
+      await c.updateComplete;
+      expect(norm(ctaOf(c))).toContain("Start session");
+      expect(norm(ctaOf(c))).toContain("(SEK 25)");
+      document.body.removeChild(c);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the start cost at once when the session is stopped explicitly", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_700_000_000_000));
+    try {
+      const c = await mountHoldingWithCost();
+      vi.advanceTimersByTime(60_000);
+      c.hass = withStartCost(mk(false, TARGET)); // quiet gap: latch still holds
+      await c.updateComplete;
+      expect(norm(ctaOf(c))).toContain("Turn off");
+      const key = sessionKey(
+        (c as unknown as { _rawState(): SaunaState })._rawState(),
+      );
+      window.dispatchEvent(
+        new CustomEvent(SESSION_STOPPED_EVENT, { detail: { key } }),
+      );
+      await c.updateComplete;
+      expect(norm(ctaOf(c))).toContain("(SEK 25)");
       document.body.removeChild(c);
     } finally {
       vi.useRealTimers();

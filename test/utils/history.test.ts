@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { fetchHistory, fetchLastSession } from "../../src/utils/history";
 import type { Hass } from "../../src/types";
+import { NUMERIC_CASES } from "../numeric-cases";
 
 describe("fetchHistory", () => {
   it("returns [] when hass has no callWS", async () => {
@@ -99,6 +100,25 @@ describe("fetchHistory", () => {
       await fetchHistory(hass, "sensor.t", new Date(0), new Date(1)),
     ).toEqual([]);
   });
+
+  it.each(NUMERIC_CASES)(
+    "reads the history row $input as $expected",
+    async ({ input, expected }) => {
+      const callWS = vi.fn().mockResolvedValue({
+        "sensor.t": [{ s: input, lu: 1000 }],
+      });
+      const hass = { states: {}, callWS } as unknown as Hass;
+      const out = await fetchHistory(
+        hass,
+        "sensor.t",
+        new Date(0),
+        new Date(5_000_000),
+      );
+      expect(out.map((x) => x.temp)).toEqual(
+        expected === undefined ? [] : [expected],
+      );
+    },
+  );
 });
 
 describe("fetchLastSession", () => {

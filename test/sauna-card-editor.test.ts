@@ -140,6 +140,90 @@ describe("sauna-card-editor", () => {
     );
     expect(received.at(-1)!.show_heatup_graph).toBe(false);
   });
+
+  it("exposes the cost options as form fields", () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card" });
+    const schema = (
+      editor as unknown as {
+        _schema(): Array<{ name: string; selector: Record<string, unknown> }>;
+      }
+    )._schema();
+    const sel = (n: string) => schema.find((f) => f.name === n)?.selector;
+    expect(sel("show_start_cost")).toHaveProperty("boolean");
+    expect(sel("cost_currency")).toHaveProperty("text");
+    expect(sel("show_cost_currency")).toHaveProperty("boolean");
+    expect(sel("cost_decimals")).toHaveProperty("number");
+  });
+
+  it("hides show_start_cost when the main area is off, but not in compact", () => {
+    const names = (cfg: Partial<SaunaCardConfig>): string[] => {
+      const editor = new SaunaCardEditor();
+      editor.setConfig({ type: "custom:sauna-card", ...cfg });
+      return (editor as unknown as { _schema(): Array<{ name: string }> })
+        ._schema()
+        .map((s) => s.name);
+    };
+    expect(names({})).toContain("show_start_cost");
+    expect(names({ show_main: false })).not.toContain("show_start_cost");
+    expect(names({ show_main: false, layout: "compact" })).toContain(
+      "show_start_cost",
+    );
+  });
+
+  it("renders a cost sensor picker for every cost figure", async () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card" });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    expect(
+      editor.shadowRoot!.querySelectorAll(".costfold ha-entity-picker").length,
+    ).toBe(8);
+    document.body.removeChild(editor);
+  });
+
+  it("sets and clears the cost entity map", () => {
+    const { editor, emitted } = makeEditor();
+    const api = editor as unknown as {
+      _setCostEntities(m: Record<string, string>): void;
+    };
+    api._setCostEntities({ month: "sensor.month" });
+    expect(emitted.at(-1)!.cost_entities).toEqual({ month: "sensor.month" });
+    api._setCostEntities({});
+    expect("cost_entities" in emitted.at(-1)!).toBe(false);
+  });
+
+  it("names every entity picker (cost and manual mapping)", async () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: { thermostat: "climate.x" },
+    });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const pickers = [
+      ...editor.shadowRoot!.querySelectorAll("ha-entity-picker"),
+    ];
+    expect(pickers.length).toBe(9); // 8 cost sensors + 1 mapped manual entity
+    for (const p of pickers) {
+      expect(p.getAttribute("aria-label")).toBeTruthy();
+    }
+    expect(
+      editor
+        .shadowRoot!.querySelector(".costfold ha-entity-picker")!
+        .getAttribute("aria-label"),
+    ).toBe("Cost if started now");
+    document.body.removeChild(editor);
+  });
 });
 
 // Access the editor's private tile-list API for focused unit tests.
@@ -194,6 +278,8 @@ describe("sauna-card-editor tile list", () => {
       "remaining",
       "door",
       "sessions",
+      // Added for costs (issue #55); hidden until a cost sensor is chosen.
+      "cost_month",
     ]);
   });
 
