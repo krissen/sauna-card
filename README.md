@@ -189,6 +189,14 @@ developer documentation (the entry point for extending the card) lives in
 - **Docs:** the [`docs/`](docs/) folder
 - **Like it?** [Buy me a coffee!](https://coff.ee/krissen)
 
+## Contributors
+
+**Maintainer:** [@krissen](https://github.com/krissen)
+
+Thank you to everyone who has contributed to this project:
+
+- [@g33km4n](https://github.com/g33km4n) - Smart preheat confirmation (#49)
+
 ## License
 
 [MIT](LICENSE) © Kristian Niemi
