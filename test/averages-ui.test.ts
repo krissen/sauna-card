@@ -71,7 +71,10 @@ function makeHass(callWS?: Hass["callWS"]): Hass {
 }
 
 /** First statistic rows far back, and the period changes by statistic id. */
-function statsWS(): { callWS: Hass["callWS"]; calls: HassWsMessage[] } {
+function statsWS(firsts = Date.now() - 90 * 24 * 3600_000): {
+  callWS: Hass["callWS"];
+  calls: HassWsMessage[];
+} {
   const calls: HassWsMessage[] = [];
   const changes: Record<string, number> = {
     [COUNT]: 4,
@@ -86,7 +89,7 @@ function statsWS(): { callWS: Hass["callWS"]; calls: HassWsMessage[] } {
       // last-increase fallback, which needs a positive change.
       const id = (msg.statistic_ids as string[])[0];
       return Promise.resolve({
-        [id]: [{ start: Date.now() - 90 * 24 * 3600_000, change: 1 }],
+        [id]: [{ start: firsts, change: 1 }],
       });
     }
     if (msg.type === "recorder/statistic_during_period") {
@@ -165,9 +168,11 @@ describe("average and last-session items", () => {
     mounted.push(card);
     card.hass = makeHass(ws.callWS);
     await settle(card);
-    // With no period chosen the window is set by the series, so it is named.
+    // With no period chosen the window is set by the series: the date is
+    // offered to screen readers and as a tooltip, not shown.
+    expect(card.shadowRoot!.querySelector(".tile .note")).toBeNull();
     expect(
-      norm(card.shadowRoot!.querySelector(".tile .note")?.textContent),
+      norm(card.shadowRoot!.querySelector(".tile .sr")?.textContent),
     ).toMatch(/^since /);
   });
 
@@ -202,6 +207,83 @@ describe("average and last-session items", () => {
     const shown = tiles(card);
     expect(shown["Last session start"]).toMatch(/^~/);
     expect(shown["Last session end"]).toMatch(/^~/);
+  });
+
+  describe("the since note", () => {
+    const T = new Date(2026, 5, 17, 12).getTime();
+    const hour = 3600_000;
+    const day = 24 * hour;
+    const cases: Array<
+      [string, "total" | "month" | undefined, number, "none" | "visible" | "sr"]
+    > = [
+      ["total", undefined, T - 90 * day, "sr"],
+      ["period with full history", "month", T - 90 * day, "none"],
+      ["period with short history", "month", T - 3 * hour, "visible"],
+    ];
+    for (const [name, period, firsts, kind] of cases) {
+      for (const where of ["card", "badge"] as const) {
+        it(`${where}: ${name}`, async () => {
+          vi.useFakeTimers({ now: T, toFake: ["Date"] });
+          try {
+            const ws = statsWS(firsts);
+            const config = {
+              average_period: period,
+              ...(where === "card"
+                ? { dashboard_tiles: ["average_energy"] }
+                : { content: "single", single_item: "average_energy" }),
+            };
+            let note: Element | null | undefined;
+            let sr: Element | null | undefined;
+            let title: string | null | undefined;
+            if (where === "card") {
+              const card = new SaunaCard();
+              card.setConfig({
+                type: "custom:sauna-card",
+                ...config,
+              } as Partial<SaunaCardConfig>);
+              document.body.appendChild(card);
+              mounted.push(card);
+              card.hass = makeHass(ws.callWS);
+              await settle(card);
+              note = card.shadowRoot!.querySelector(".tile .note");
+              sr = card.shadowRoot!.querySelector(".tile .sr");
+              title = card
+                .shadowRoot!.querySelector(".tile .v")
+                ?.getAttribute("title");
+            } else {
+              const badge = new SaunaBadge();
+              badge.setConfig({
+                type: "custom:sauna-badge",
+                ...config,
+              } as Partial<SaunaBadgeConfig>);
+              document.body.appendChild(badge);
+              mounted.push(badge);
+              badge.hass = makeHass(ws.callWS);
+              await settle(badge);
+              note = badge.shadowRoot!.querySelector(".seg .note");
+              sr = badge.shadowRoot!.querySelector(".seg .sr");
+              title = badge
+                .shadowRoot!.querySelector(".seg")
+                ?.getAttribute("title");
+            }
+            if (kind === "visible") {
+              expect(norm(note?.textContent)).toMatch(/^since /);
+              expect(sr).toBeNull();
+            } else if (kind === "sr") {
+              expect(note).toBeNull();
+              expect(norm(sr?.textContent)).toMatch(/^since /);
+              expect(title).toMatch(/^since /);
+            } else {
+              expect(note).toBeNull();
+              expect(sr).toBeNull();
+              expect(title).toBeNull();
+            }
+          } finally {
+            vi.useRealTimers();
+          }
+        });
+      }
+    }
   });
 
   it("offers the average period in the editors only when an average is picked", () => {

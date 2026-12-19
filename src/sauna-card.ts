@@ -1835,12 +1835,18 @@ export class SaunaCard extends LitElement {
     labelKey: string,
     value: string | typeof nothing,
     entityId?: string,
-    note?: string,
+    note?: { text: string; visible: boolean },
   ): TemplateResult | typeof nothing {
     if (value === nothing) return nothing;
+    // A hidden note is still offered as a tooltip and to screen readers.
     const inner = html`<div class="k">${this._t(labelKey)}</div>
-      <div class="v">${value}</div>
-      ${note ? html`<div class="note">${note}</div>` : nothing}`;
+      <div class="v" title=${note && !note.visible ? note.text : nothing}>
+        ${value}
+      </div>
+      ${note?.visible ? html`<div class="note">${note.text}</div>` : nothing}
+      ${note && !note.visible
+        ? html`<span class="sr">${note.text}</span>`
+        : nothing}`;
     return this._readout(MI_TAG.div, "tile", entityId, labelKey, inner);
   }
 
@@ -1853,19 +1859,25 @@ export class SaunaCard extends LitElement {
     const v = def.value(s, this._t);
     if (!v) return nothing;
     // An average can cover less than the chosen period; say since when, per
-    // figure.
+    // figure. Visibly only for a chosen period: for the whole history the date
+    // is a tooltip.
     const average = averageKeyOfItem(key);
     const since = average ? s.averages?.since?.[average] : undefined;
     const note =
       since === undefined
         ? undefined
-        : this._t("label.average_window", {
-            date: formatSessionTime(
-              since,
-              this._lang,
-              this.hass?.config?.time_zone,
-            ),
-          });
+        : {
+            text: this._t("label.average_window", {
+              date: formatSessionTime(
+                since,
+                this._lang,
+                this.hass?.config?.time_zone,
+              ),
+            }),
+            visible:
+              this._config.average_period !== undefined &&
+              this._config.average_period !== "total",
+          };
     return this._tile(
       def.labelKey,
       `${v.text}${v.unit ? ` ${v.unit}` : ""}`,
@@ -2490,6 +2502,15 @@ export class SaunaCard extends LitElement {
       font-size: 0.7rem;
       color: var(--secondary-text-color);
       margin-top: 2px;
+    }
+    /* Read by screen readers, not shown. */
+    .sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
     }
     /* Read-only displays that open HA's more-info dialog on tap/Enter. State is
        carried in aria-label/title, never colour alone (a11y); the affordance is

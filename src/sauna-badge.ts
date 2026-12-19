@@ -89,15 +89,16 @@ interface Unit {
   progress?: number;
   statusTinted: boolean;
   labelKey: string;
-  /** A short note next to the value (an average's common window). */
-  note?: string;
+  /** A short note for the value (an average's common window), shown or only
+   * offered as a tooltip. */
+  note?: { text: string; visible: boolean };
 }
 
 function unitFromItem(
   key: BadgeItemKey,
   s: SaunaState,
   tr: TFn,
-  note?: string,
+  note?: { text: string; visible: boolean },
 ): Unit {
   const def = BADGE_ITEMS[key];
   return {
@@ -652,12 +653,18 @@ export class SaunaBadge extends LitElement {
       default:
         core = html`${this._icon(u, cls)}${this._value(u, cls)}`;
     }
-    const note = u.note ? html`<span class="note">${u.note}</span>` : nothing;
+    const note = u.note?.visible
+      ? html`<span class="note">${u.note.text}</span>`
+      : u.note
+        ? html`<span class="sr">${u.note.text}</span>`
+        : nothing;
     const label = this._showLabel
       ? html`<span class="lbl">${this._t(u.labelKey)}</span>`
       : nothing;
     // Keep icon+value together on one line; only the label moves below it.
-    return html`<span class="seg"
+    return html`<span
+      class="seg"
+      title=${u.note && !u.note.visible ? u.note.text : nothing}
       ><span class="core">${core}${note}</span>${label}</span
     >`;
   }
@@ -678,19 +685,27 @@ export class SaunaBadge extends LitElement {
     return dev?.name_by_user ?? dev?.name ?? this._t("card.name");
   }
 
-  /** The note under/next to an average: since when its window runs. */
-  private _note(key: BadgeItemKey, s: SaunaState): string | undefined {
+  /** The note for an average: since when its window runs. Visibly only for a
+   * chosen period; for the whole history it is a tooltip. */
+  private _note(
+    key: BadgeItemKey,
+    s: SaunaState,
+  ): { text: string; visible: boolean } | undefined {
     const average = averageKeyOfItem(key);
     const since = average ? s.averages?.since?.[average] : undefined;
-    return since === undefined
-      ? undefined
-      : this._t("label.average_window", {
-          date: formatSessionTime(
-            since,
-            this._lang,
-            this.hass?.config?.time_zone,
-          ),
-        });
+    if (since === undefined) return undefined;
+    return {
+      text: this._t("label.average_window", {
+        date: formatSessionTime(
+          since,
+          this._lang,
+          this.hass?.config?.time_zone,
+        ),
+      }),
+      visible:
+        this._config.average_period !== undefined &&
+        this._config.average_period !== "total",
+    };
   }
 
   private _tap(s: SaunaState): void {
@@ -831,6 +846,15 @@ export class SaunaBadge extends LitElement {
     .note {
       font-size: 0.6em;
       color: var(--secondary-text-color);
+      white-space: nowrap;
+    }
+    /* Read by screen readers, not shown. */
+    .sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
       white-space: nowrap;
     }
     .b.below .lbl {

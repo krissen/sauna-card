@@ -296,18 +296,20 @@ describe("average matrix", () => {
                   );
             expect(text).toBe(expectedText(figure, component));
 
-            // The since note.
-            const note =
-              component === "card"
-                ? norm(
-                    (el as SaunaCard).shadowRoot?.querySelector(".tile .note")
-                      ?.textContent,
-                  )
-                : norm(
-                    (el as SaunaBadge).shadowRoot?.querySelector(".seg .note")
-                      ?.textContent,
-                  );
-            expect(note).toBe(expectedNote(choice, begin) ?? "");
+            // The since note: visible for a chosen period, only for screen
+            // readers (and as a tooltip) for the whole history.
+            const noteSel = component === "card" ? ".tile .note" : ".seg .note";
+            const srSel = component === "card" ? ".tile .sr" : ".seg .sr";
+            const root = (el as SaunaCard).shadowRoot;
+            const note = norm(root?.querySelector(noteSel)?.textContent);
+            const sr = norm(root?.querySelector(srSel)?.textContent);
+            const want = expectedNote(choice, begin) ?? "";
+            if (choice === "total") {
+              expect(note).toBe("");
+              expect(sr).toBe(want);
+            } else {
+              expect(note).toBe(want);
+            }
 
             // Exactly one count and one sum question, over one window.
             const changes = ws.calls.filter(
