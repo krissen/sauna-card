@@ -2634,43 +2634,49 @@ describe("show_main", () => {
         expect(card.getCardSize(), `${layout} ${n ?? "omitted"}`).toBe(
           expected,
         );
-        expect(card.getGridOptions().rows, `${layout} ${n ?? "omitted"}`).toBe(
-          expected,
-        );
       }
     }
   });
 
-  it("leaves the size hints unchanged when show_main is on or in compact", () => {
+  it("leaves the card size unchanged when show_main is on or in compact", () => {
     const card = new SaunaCard();
     for (const layout of ["status-dashboard", "thermostat-hero"] as const) {
       card.setConfig({ type: "custom:sauna-card", layout });
       expect(card.getCardSize()).toBe(5);
-      expect(card.getGridOptions()).toEqual({
-        rows: 6,
-        columns: 12,
-        min_columns: 6,
-      });
     }
     // Compact is unaffected by show_main.
     card.setConfig({ type: "custom:sauna-card", layout: "compact" });
     expect(card.getCardSize()).toBe(3);
-    expect(card.getGridOptions()).toEqual({
-      rows: 3,
-      columns: 12,
-      min_columns: 6,
-    });
     card.setConfig({
       type: "custom:sauna-card",
       layout: "compact",
       show_main: false,
     });
     expect(card.getCardSize()).toBe(3);
-    expect(card.getGridOptions()).toEqual({
-      rows: 3,
-      columns: 12,
-      min_columns: 6,
-    });
+  });
+
+  it("always lets the section view size the card to its content", () => {
+    const card = new SaunaCard();
+    for (const layout of [
+      "status-dashboard",
+      "thermostat-hero",
+      "compact",
+    ] as const) {
+      for (const showMain of [false, true]) {
+        for (const controls of ["none", "power+temp"] as const) {
+          card.setConfig({
+            type: "custom:sauna-card",
+            layout,
+            show_main: showMain,
+            controls,
+          });
+          expect(
+            card.getGridOptions(),
+            `${layout} show_main=${showMain} controls=${controls}`,
+          ).toEqual({ rows: "auto", columns: 12, min_columns: 6 });
+        }
+      }
+    }
   });
 
   it("shows the header alone when no tiles are selected, without error", async () => {

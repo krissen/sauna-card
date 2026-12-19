@@ -329,21 +329,18 @@ export class SaunaCard extends LitElement {
     return this._showMain ? 5 : this._tileRows();
   }
 
-  getGridOptions(): Record<string, number> {
-    if (this._sizingLayout() === "compact") {
-      const rows = this._controls === "none" ? 2 : 3;
-      return { rows, columns: 12, min_columns: 6 };
-    }
-    return {
-      rows: this._showMain ? 6 : this._tileRows(),
-      columns: 12,
-      min_columns: 6,
-    };
+  getGridOptions(): Record<string, number | string> {
+    // "auto": the section view makes the card as high as its content, so it
+    // never clips the card or overlaps the one below. A fixed row count can't
+    // know the rendered height (tiles wrap, the main area varies), so no
+    // layout or controls branch belongs here.
+    return { rows: "auto", columns: 12, min_columns: 6 };
   }
 
-  /** Grid rows for a card without its main area: the header plus one row per
-   * three tiles. Counts the configured list for the layout (the dashboard has
-   * defaults, the hero list starts empty), not only the tiles that render. */
+  /** Grid rows for getCardSize (the masonry view) on a card without its main
+   * area: the header plus one row per three tiles. Counts the configured list
+   * for the layout (the dashboard has defaults, the hero list starts empty),
+   * not only the tiles that render. */
   private _tileRows(): number {
     const count =
       this._layout === "thermostat-hero"
