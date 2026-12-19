@@ -1,7 +1,7 @@
 import { LitElement, html, css, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import type { CostEntities, Hass, SaunaBadgeConfig } from "./types";
-import { BADGE_ITEM_KEYS, BADGE_ITEMS } from "./status";
+import { offeredItemKeys, BADGE_ITEMS } from "./status";
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
 import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
@@ -62,7 +62,12 @@ export class SaunaBadgeEditor extends LitElement {
 
   /** Item-key dropdown options, labelled from the shared item catalog. */
   private _itemOptions(): Array<{ value: string; label: string }> {
-    return BADGE_ITEM_KEYS.map((k) => ({
+    // A saved selection may hold a key no longer offered (the legacy
+    // records); it must still show its label and stay removable.
+    return offeredItemKeys([
+      this._config.single_item,
+      ...(this._config.items ?? []),
+    ]).map((k) => ({
       value: k,
       label: t(BADGE_ITEMS[k].labelKey, this._lang),
     }));

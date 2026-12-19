@@ -292,7 +292,7 @@ describe("CostsController", () => {
       });
       if ("calendar" in period) {
         expect(msg.calendar).toEqual({ period: period.calendar });
-      } else {
+      } else if ("days" in period) {
         expect(msg.rolling_window).toEqual({ duration: { days: period.days } });
       }
       c.dispose();

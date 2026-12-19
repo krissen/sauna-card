@@ -127,3 +127,67 @@ describe("sauna-badge-editor", () => {
     document.body.removeChild(editor);
   });
 });
+
+describe("saved legacy items", () => {
+  const LEGACY_LABEL = "Sessions in total";
+  interface EditorApi {
+    _itemOptions(): Array<{ value: string; label: string }>;
+    _valueChanged(ev: CustomEvent): void;
+    _config: SaunaBadgeConfig;
+  }
+  const apiOf = (e: SaunaBadgeEditor): EditorApi => e as unknown as EditorApi;
+  const emit = (e: SaunaBadgeEditor, value: Partial<SaunaBadgeConfig>): void =>
+    apiOf(e)._valueChanged(
+      new CustomEvent("value-changed", { detail: { value } }),
+    );
+
+  for (const place of ["single_item", "items"] as const)
+    for (const saved of [
+      ["records"],
+      ["sessions_total"],
+      ["records", "sessions_total"],
+    ] as const) {
+      it(`${place} × ${saved.join("+")}`, () => {
+        const editor = new SaunaBadgeEditor();
+        editor.setConfig({
+          type: "custom:sauna-badge",
+          content: place === "single_item" ? "single" : "row",
+          ...(place === "single_item"
+            ? { single_item: saved[0] }
+            : { items: [...saved] }),
+        });
+        // Open: every saved key is offered, with the shared total label.
+        const offered = apiOf(editor)._itemOptions();
+        for (const k of saved) {
+          expect(offered).toContainEqual({ value: k, label: LEGACY_LABEL });
+        }
+        if (saved.length > 1) {
+          // Both stay distinct options.
+          expect(offered.filter((o) => o.value === "records")).toHaveLength(1);
+          expect(
+            offered.filter((o) => o.value === "sessions_total"),
+          ).toHaveLength(1);
+        }
+        // Change something else: the saved item is not dropped.
+        emit(editor, { scale: 2 });
+        expect(
+          place === "single_item"
+            ? apiOf(editor)._config.single_item
+            : apiOf(editor)._config.items,
+        ).toEqual(place === "single_item" ? saved[0] : saved);
+        // Remove one: the other stays.
+        emit(
+          editor,
+          place === "single_item"
+            ? { single_item: "" }
+            : { items: saved.slice(1) },
+        );
+        if (place === "single_item") {
+          // A single field clears to empty; nothing is left behind.
+          expect(apiOf(editor)._config.single_item).toBeFalsy();
+        } else {
+          expect(apiOf(editor)._config.items).toEqual(saved.slice(1));
+        }
+      });
+    }
+});

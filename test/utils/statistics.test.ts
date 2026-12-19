@@ -43,6 +43,16 @@ describe("statisticRequest", () => {
       rolling_window: { duration: { days: 7 } },
     });
   });
+
+  it("sends no period for the whole statistics range", () => {
+    // The recorder sums since statistics began when no period is given, which
+    // is what makes a reset sensor lose nothing.
+    expect(statisticRequest("sensor.records", { all: true })).toEqual({
+      type: "recorder/statistic_during_period",
+      statistic_id: "sensor.records",
+      types: ["change"],
+    });
+  });
 });
 
 describe("fetchStatisticChange", () => {
@@ -127,6 +137,12 @@ describe("periodKey", () => {
   it("keeps one key for a rolling window (it moves with the clock)", () => {
     expect(periodKey({ days: 7 }, new Date(2026, 5, 17))).toBe(
       periodKey({ days: 7 }, new Date(2026, 7, 3)),
+    );
+  });
+
+  it("keeps one key for the whole range (it has no boundary)", () => {
+    expect(periodKey({ all: true }, new Date(2026, 5, 17))).toBe(
+      periodKey({ all: true }, new Date(2027, 0, 1)),
     );
   });
 });
