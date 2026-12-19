@@ -1762,28 +1762,69 @@ export class SaunaCard extends LitElement {
         ${dot}`;
     }
 
-    // Clock-time labels. Heat-up: start, now and ready; a colliding now is
-    // left out. Cooldown keeps its start / middle / end. Card locale.
+    // Clock-time labels. Heat-up: start, now and ready; the now label sits
+    // under the now marker and is left out when its box would touch a
+    // neighbour (judged on the 300 px reference width). The rightmost label is
+    // the ready time the forecast ends at, not the rounded axis end. Cooldown
+    // keeps start / middle / end. Card locale.
     const fmtTime = (t: number): string =>
       new Date(t).toLocaleTimeString(this._lang, {
         hour: "2-digit",
         minute: "2-digit",
       });
-    const startLabel = fmtTime(tMin);
-    const nowLabel = fmtTime(now);
-    const endLabel = fmtTime(tMax);
-    const labels =
+    // Clock text is digits and a colon at 0.68rem: ~6.5 px each.
+    const labelPx = (text: string): number => text.length * 6.5;
+    const AXIS_W = 300;
+    const GAP = 4;
+    interface AxisLabel {
+      text: string;
+      /** Left edge of the text, in percent of the axis width. */
+      pos: number;
+      anchor: "start" | "mid" | "end";
+    }
+    const labels: AxisLabel[] = [];
+    const endText =
       phase === "heatup"
-        ? [
-            startLabel,
-            ...[nowLabel].filter((l) => l !== startLabel && l !== endLabel),
-            ...[endLabel].filter((l) => l !== startLabel),
-          ]
-        : [startLabel, fmtTime((tMin + tMax) / 2), endLabel];
+        ? readyAt !== undefined
+          ? fmtTime(readyAt)
+          : fmtTime(now)
+        : fmtTime(tMax);
+    if (phase === "heatup") {
+      const startText = fmtTime(tMin);
+      const nowText = fmtTime(now);
+      const nowPx = ((now - tMin) / (tMax - tMin)) * AXIS_W;
+      const collides =
+        nowPx - labelPx(nowText) / 2 < labelPx(startText) + GAP ||
+        nowPx + labelPx(nowText) / 2 > AXIS_W - labelPx(endText) - GAP;
+      labels.push({ text: startText, pos: 0, anchor: "start" });
+      if (nowText !== startText && nowText !== endText && !collides) {
+        labels.push({
+          text: nowText,
+          pos: (nowPx / AXIS_W) * 100,
+          anchor: "mid",
+        });
+      }
+      if (endText !== startText) {
+        labels.push({ text: endText, pos: 100, anchor: "end" });
+      }
+    } else {
+      labels.push(
+        { text: fmtTime(tMin), pos: 0, anchor: "start" },
+        { text: fmtTime((tMin + tMax) / 2), pos: 50, anchor: "mid" },
+        { text: fmtTime(tMax), pos: 100, anchor: "end" },
+      );
+    }
     const axis =
       tMax > tMin
         ? html`<div class="graph-axis" aria-hidden="true">
-            ${labels.map((l) => html`<span>${l}</span>`)}
+            ${labels.map(
+              (l) =>
+                html`<span
+                  class=${l.anchor}
+                  style=${`left:${l.pos.toFixed(1)}%`}
+                  >${l.text}</span
+                >`,
+            )}
           </div>`
         : nothing;
 
@@ -1799,7 +1840,7 @@ export class SaunaCard extends LitElement {
           });
     const aria =
       readyAt !== undefined
-        ? `${ariaBase} ${this._t("graph.aria_ready", { time: endLabel })}`
+        ? `${ariaBase} ${this._t("graph.aria_ready", { time: endText })}`
         : ariaBase;
     const captionKey = twoTone
       ? "graph.session"
@@ -2121,11 +2162,22 @@ export class SaunaCard extends LitElement {
       overflow: visible;
     }
     .graph-axis {
-      display: flex;
-      justify-content: space-between;
+      position: relative;
+      height: 1.1em;
       margin-top: 3px;
       font-size: 0.68rem;
       color: var(--secondary-text-color);
+    }
+    .graph-axis span {
+      position: absolute;
+      top: 0;
+      white-space: nowrap;
+    }
+    .graph-axis span.mid {
+      transform: translateX(-50%);
+    }
+    .graph-axis span.end {
+      transform: translateX(-100%);
     }
     .graph-area {
       fill: var(--sauna-heat-color);

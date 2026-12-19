@@ -173,12 +173,75 @@ describe("heat-up forecast through the whole fixture session", () => {
         const ready = Math.max(ariaReadyMinutes(card) ?? -Infinity, end);
         expect(Math.abs(ready - fx.readyAtMin)).toBeLessThanOrEqual(30);
 
-        // Text and graph agree (the axis rounds up to 5 min).
+        // Text and graph agree: the rightmost clock time is exactly the time
+        // the badge promises (now + its minutes).
         const text = badgeMinutes(card);
         if (text !== undefined) {
-          expect(Math.abs(minute + text - end)).toBeLessThanOrEqual(6);
+          expect(minutesOf(labels[labels.length - 1])).toBe(minute + text);
+        }
+
+        // The now label, when shown, sits under the now marker.
+        const spans = [
+          ...(card.shadowRoot?.querySelectorAll<HTMLElement>(
+            ".graph-axis span",
+          ) ?? []),
+        ];
+        for (const span of spans) expect(span.style.left).toBeTruthy();
+        const nowSpan = spans.find((span) => span.classList.contains("mid"));
+        if (nowSpan) {
+          const markerX = Number(
+            card.shadowRoot?.querySelector(".graph-now")?.getAttribute("x1"),
+          );
+          const labelFrac = parseFloat(nowSpan.style.left) / 100;
+          const markerFrac = (markerX - 10) / 280;
+          expect(Math.abs(labelFrac - markerFrac)).toBeLessThan(0.01);
+        }
+        // No two clock labels overlap on a 300 px wide axis.
+        const boxes = spans.map((span) => {
+          const w = (span.textContent ?? "").length * 6.5;
+          const left = (parseFloat(span.style.left) / 100) * 300;
+          const shift = span.classList.contains("mid")
+            ? -w / 2
+            : span.classList.contains("end")
+              ? -w
+              : 0;
+          return [left + shift, left + shift + w];
+        });
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            expect(boxes[i][1]).toBeLessThanOrEqual(boxes[j][0]);
+          }
         }
       }
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("clock labels", () => {
+  const runTo = async (card: SaunaCard, minute: number): Promise<void> => {
+    for (let m = 0; m <= minute; m++) {
+      if (m > 0) vi.advanceTimersByTime(MIN);
+      card.hass = hassAt(m);
+      await card.updateComplete;
+    }
+  };
+
+  it("labels the right edge with the ready time, not the rounded axis end", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard();
+      card.hass = hassAt(0, { power: "off" });
+      await card.updateComplete;
+      await runTo(card, 60);
+      const text = badgeMinutes(card);
+      expect(text).toBeDefined();
+      expect(minutesOf(axisLabels(card)[axisLabels(card).length - 1])).toBe(
+        60 + text!,
+      );
       document.body.removeChild(card);
     } finally {
       vi.useRealTimers();
@@ -391,6 +454,12 @@ describe("forecast edge cases", () => {
           ?.querySelector("figure.graph")
           ?.getAttribute("aria-label") ?? "";
       expect(aria).not.toContain("ready at");
+      // No forecast: start and now, never an invented ready time.
+      const labels = axisLabels(card);
+      expect(minutesOf(labels[labels.length - 1])).toBe(30);
+      expect(
+        card.shadowRoot?.querySelector(".graph-axis span.mid"),
+      ).toBeFalsy();
       document.body.removeChild(card);
     } finally {
       vi.useRealTimers();
