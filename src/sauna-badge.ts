@@ -28,6 +28,7 @@ import {
 } from "./status";
 import { detectLang, t } from "./i18n";
 import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
+import { withPassLengths } from "./utils/duration";
 import { fireMoreInfo } from "./utils/more-info";
 import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
 import {
@@ -216,7 +217,12 @@ export class SaunaBadge extends LitElement {
     if (config.entity_map !== undefined && !isPlainObject(config.entity_map)) {
       throw new Error(`sauna-badge: "entity_map" must be an object`);
     }
-    for (const key of ["show_label", "show_version", "debug"]) {
+    for (const key of [
+      "show_label",
+      "show_version",
+      "debug",
+      "include_heat_up",
+    ]) {
       if (config[key] !== undefined && typeof config[key] !== "boolean") {
         throw new Error(`sauna-badge: "${key}" must be a boolean`);
       }
@@ -440,11 +446,13 @@ export class SaunaBadge extends LitElement {
   /** The state items render from: while heating, the shared estimate replaces
    * the raw one (the card does the same). */
   private _displayState(s: SaunaState): SaunaState {
-    if (s.status !== "heating") return s;
+    // The pass lengths carry the heat-up rule once, for every surface.
+    const base = withPassLengths(s, this._config.include_heat_up !== false);
+    if (s.status !== "heating") return base;
     const now = Date.now();
-    const at = this._etaAt(s, now);
+    const at = this._etaAt(base, now);
     return {
-      ...s,
+      ...base,
       readyEtaMinutes:
         at === undefined
           ? undefined
