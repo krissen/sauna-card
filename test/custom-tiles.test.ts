@@ -395,3 +395,38 @@ describe("a card without a sauna", () => {
     expect(card.shadowRoot!.querySelectorAll(".tile").length).toBe(0);
   });
 });
+
+describe("long custom values", () => {
+  it("marks them so they are clipped, not stretched", async () => {
+    const hass = makeHass("text", false);
+    hass.states[ENTITY] = {
+      entity_id: ENTITY,
+      state:
+        "A very long state that would stretch the pill far beyond the screen",
+      attributes: {},
+    };
+    const badge = new SaunaBadge();
+    badge.setConfig({
+      type: "custom:sauna-badge",
+      content: "single",
+      single_item: { entity: ENTITY },
+    } as unknown as SaunaBadgeConfig);
+    document.body.appendChild(badge);
+    mounted.push(badge);
+    badge.hass = hass;
+    await badge.updateComplete;
+    expect(badge.shadowRoot!.querySelector(".val.custom")).toBeTruthy();
+
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      layout: "compact",
+      compact_slots: { mid: { entity: ENTITY } },
+    } as unknown as SaunaCardConfig);
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = hass;
+    await card.updateComplete;
+    expect(card.shadowRoot!.querySelector(".cval.custom")).toBeTruthy();
+  });
+});

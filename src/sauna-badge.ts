@@ -490,8 +490,9 @@ export class SaunaBadge extends LitElement {
 
   private _value(u: Unit, cls: string): TemplateResult {
     const v = u.value;
-    if (!v) return html`<span class="val">—</span>`;
-    return html`<span class="val ${cls}"
+    const custom = u.tapEntity ? "custom" : "";
+    if (!v) return html`<span class="val ${custom}">—</span>`;
+    return html`<span class="val ${cls} ${custom}"
       >${v.text}${v.unit
         ? html`<span class="unit">${v.unit}</span>`
         : nothing}</span
@@ -527,7 +528,7 @@ export class SaunaBadge extends LitElement {
         core = html`${this._icon(u, cls)}${this._value(u, cls)}`;
     }
     const label = this._showLabel
-      ? html`<span class="lbl">${u.label}</span>`
+      ? html`<span class="lbl ${u.tapEntity ? "custom" : ""}">${u.label}</span>`
       : nothing;
     // Keep icon+value together on one line; only the label moves below it.
     return html`<span class="seg"
@@ -685,6 +686,19 @@ export class SaunaBadge extends LitElement {
     }
     .val {
       font-variant-numeric: tabular-nums;
+    }
+    /* A custom sensor's name and value can be any length: clip them instead of
+       stretching the pill. */
+    .val.custom {
+      max-width: 22ch;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .lbl.custom {
+      max-width: 14ch;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .unit {
       font-size: 0.66em;

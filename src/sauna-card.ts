@@ -2090,7 +2090,7 @@ export class SaunaCard extends LitElement {
       entry.entity,
       entityDisplayName(this.hass, entry),
       html`${iconTemplate(entityIcon(this.hass, entry, st))}
-        <span class="cval">${formatEntityState(this.hass, st)}</span>`,
+        <span class="cval custom">${formatEntityState(this.hass, st)}</span>`,
     );
   }
 
@@ -2659,6 +2659,13 @@ export class SaunaCard extends LitElement {
       font-size: 0.66em;
       color: var(--secondary-text-color);
       margin-left: 1px;
+    }
+    /* A custom sensor's value can be any length: clip it, don't stretch. */
+    .cval.custom {
+      max-width: 16ch;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .ccontrols {
       display: flex;
