@@ -223,6 +223,37 @@ export function buildSaunaState(
     ready === true ||
     (powerDraw !== undefined && powerDraw > POWER_DRAW_ON_W);
   const powerOn = runningSignal ? true : switchPower;
+  // When that on/off changed comes from the signals that made it, so a signal
+  // that did not move can never date the edge: on takes the earliest of those
+  // now on, off the latest (the last one to turn off ended the pass). The
+  // numeric power sensor is left out (its last_changed says nothing about when
+  // the draw crossed the threshold), and the climate entity only counts when it
+  // is the on/off source (its last_changed is the mode, not hvac_action).
+  const signalAt = (
+    on: boolean | undefined,
+    entityId: string | undefined,
+  ): { on: boolean; at: number } | undefined => {
+    if (on === undefined || entityId === undefined) return undefined;
+    const raw = hass.states[entityId]?.last_changed;
+    const at = raw === undefined ? NaN : Date.parse(raw);
+    return Number.isFinite(at) ? { on, at } : undefined;
+  };
+  const switchSource =
+    e.power ?? (switchPower !== undefined ? e.thermostat : undefined);
+  const edgeTimes = [
+    signalAt(heatingActive, e.heating),
+    signalAt(ready, e.ready),
+    signalAt(switchPower, switchSource),
+  ]
+    .filter((x): x is { on: boolean; at: number } => x !== undefined)
+    .filter((x) => x.on === (powerOn === true))
+    .map((x) => x.at);
+  const powerChangedAt =
+    powerOn === undefined || edgeTimes.length === 0
+      ? undefined
+      : powerOn
+        ? Math.min(...edgeTimes)
+        : Math.max(...edgeTimes);
   // The trend sensor reports its own rate unit and HA does not convert it; the
   // internal rate is °C/min, so only a sensor whose unit says °F/min is scaled.
   const trendUnit = e.tempTrend
@@ -292,6 +323,7 @@ export function buildSaunaState(
     available: Object.keys(e).length > 0,
     powerOn,
     switchPower,
+    powerChangedAt,
     status: deriveStatus(
       powerOn,
       heatingActive,

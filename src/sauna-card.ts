@@ -36,7 +36,7 @@ import {
   type TempSample,
   type CooldownAnchor,
 } from "./graph-phase";
-import { fetchHistory, fetchLastSession, lastChangedAt } from "./utils/history";
+import { fetchHistory, fetchLastSession } from "./utils/history";
 import { PassHistory } from "./utils/pass-history";
 import { FetchGate } from "./utils/fetch-gate";
 import { withPassLengths } from "./utils/duration";
@@ -1250,13 +1250,12 @@ export class SaunaCard extends LitElement {
       // A moment without state is no information at all: feeding it would
       // look like a device change and end the pass. Only a real state is
       // tracked, on the configured running entity.
-      const startEntity = this._startEntity(s);
       this._sessionStart.track(
         s.deviceId,
-        startEntity,
+        this._startEntity(s),
         s.powerOn,
         now,
-        lastChangedAt(this.hass, startEntity),
+        s.powerChangedAt,
       );
     }
     // The heat-up curve belongs to one pass. Its identity is everything that
@@ -1313,8 +1312,7 @@ export class SaunaCard extends LitElement {
     // The window opens when the sauna stopped, not when the tab saw it: the
     // running entity's own last change dates the off transition, so a tab
     // that slept does not place the cooldown hours late.
-    const stoppedAt =
-      lastChangedAt(this.hass, s?.entities.power ?? s?.entities.heating) ?? now;
+    const stoppedAt = s?.powerChangedAt ?? now;
     const opened = cooldownAnchorOnStop(
       prev,
       status,

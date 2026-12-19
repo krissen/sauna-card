@@ -152,12 +152,17 @@ export class SessionStartTracker {
         this._sessionSeen = false;
         this._newGeneration();
       }
+      // An on edge is never dated before the off period already seen, even
+      // when one signal (say the switch) was on long before it.
+      const sinceOff = this._offSince;
       this._passEnded = false;
       this._offSince = undefined;
       // A start is only observed when the element watched this session begin:
       // it was off first. A first sighting may be mid-session, and a resume
       // after a short pause must not restart the forecast.
-      if (!this._sessionSeen && this._offSinceSeen) this._start = at;
+      if (!this._sessionSeen && this._offSinceSeen) {
+        this._start = sinceOff !== undefined ? Math.max(at, sinceOff) : at;
+      }
       this._sessionSeen = true;
     } else {
       this._offSince ??= at;

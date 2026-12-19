@@ -10,7 +10,11 @@ import type {
   LastSessionSnapshot,
   SaunaState,
 } from "../types";
-import { fetchSessionsAnswer, type SwitchSession } from "./history";
+import {
+  fetchSessionsAnswer,
+  lastChangedAt,
+  type SwitchSession,
+} from "./history";
 import { formatCost, type CostOptions } from "./costs";
 import {
   StatisticTracker,
@@ -420,13 +424,9 @@ export class LastSessionController {
       // The recorder's last_changed is on the same clock as the history.
       // shortcut: after a Home Assistant restart last_changed is the restart,
       // so a pass missed at the same moment stays hidden until a card reload.
-      const seen =
-        countState?.last_changed !== undefined
-          ? Date.parse(countState.last_changed)
-          : NaN;
-      this._increaseAt = Number.isFinite(seen)
-        ? Math.min(seen, this._now)
-        : this._now;
+      const seen = lastChangedAt(this._hass, countId);
+      this._increaseAt =
+        seen !== undefined ? Math.min(seen, this._now) : this._now;
       // Everything held was for the session that just ended, and the retry
       // horizon starts over from here.
       this._exact = undefined;

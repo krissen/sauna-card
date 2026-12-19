@@ -34,6 +34,8 @@ interface Reading {
   temp: number;
   /** When the shown power state began. */
   powerAt: number;
+  /** When the shown heat relay state began (it may differ from power). */
+  heatAt: number;
   /** When the counter reached its value. */
   countAt: number;
 }
@@ -50,7 +52,7 @@ function hassAt(r: Reading, callWS: Hass["callWS"]): Hass {
       entity_id: HEAT,
       state: r.heat,
       attributes: {},
-      last_changed: new Date(r.powerAt).toISOString(),
+      last_changed: new Date(r.heatAt).toISOString(),
     },
     [COUNT]: {
       entity_id: COUNT,
@@ -281,6 +283,7 @@ const running: Reading = {
   count: "5",
   temp: 50,
   powerAt: passOn,
+  heatAt: passOn + 10_000,
   countAt: passOn,
 };
 
@@ -290,6 +293,7 @@ const ended = (temp: number): Reading => ({
   count: "6",
   temp,
   powerAt: passOff,
+  heatAt: passOff - 10_000,
   countAt: passOff,
 });
 
@@ -303,6 +307,7 @@ const scenarios: Array<[string, Reading, Reading, Row[]]> = [
       count: "5",
       temp: 40,
       powerAt: T0 - 2 * H,
+      heatAt: T0 - 2 * H + 30_000,
       countAt: T0 - 2 * H,
     },
     {
@@ -311,6 +316,7 @@ const scenarios: Array<[string, Reading, Reading, Row[]]> = [
       count: "6",
       temp: 70,
       powerAt: T0 + H,
+      heatAt: T0 + H - 30_000,
       countAt: T0 + H,
     },
     [
@@ -326,6 +332,7 @@ const scenarios: Array<[string, Reading, Reading, Row[]]> = [
       count: "5",
       temp: 40,
       powerAt: T0 - 2 * H,
+      heatAt: T0 - 2 * H - 30_000,
       countAt: T0 - 2 * H,
     },
     {
@@ -334,6 +341,7 @@ const scenarios: Array<[string, Reading, Reading, Row[]]> = [
       count: "5",
       temp: 40,
       powerAt: T0 + H,
+      heatAt: T0 + H + 10_000,
       countAt: T0 - 2 * H,
     },
     [{ s: "on", lu: (T0 + H) / 1000 }],

@@ -425,6 +425,11 @@ export interface SaunaState {
    * hold-phase latch to the app-started case (a switch-controlled session has an
    * authoritative off and must not be latched). undefined when none is mapped. */
   switchPower?: boolean;
+  /** When `powerOn` last changed, from the signals that made it: on, the
+   * earliest of the signals now on; off, the latest (the last one to turn off
+   * ended the pass). Never later than the reader's now. Absent when no signal
+   * is datable; the reader then uses the time it saw the edge. */
+  powerChangedAt?: number;
   /** Home Assistant's temperature unit for display. Every temperature below is
    * °C regardless; convert only when showing or sending. Defaults to °C. */
   tempUnit?: TempUnit;
