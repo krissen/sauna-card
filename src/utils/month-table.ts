@@ -31,6 +31,9 @@ import { zonedParts, zonedTimeToUtc } from "./time-zone";
 /** A column of the month table, in the natural order. */
 export type MonthColumnKey = MonthTableColumn;
 
+/** Months the table shows when the card does not say (the card allows 1-36). */
+export const DEFAULT_MONTH_TABLE_MONTHS = 5;
+
 export const MONTH_COLUMNS: readonly MonthColumnKey[] = [
   "sessions",
   "energy",

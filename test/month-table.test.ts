@@ -3,6 +3,7 @@ import { BADGE_ITEMS } from "../src/status";
 import { t } from "../src/i18n";
 import { formatCost } from "../src/utils/costs";
 import {
+  DEFAULT_MONTH_TABLE_MONTHS,
   MONTH_COLUMNS,
   MonthTableController,
   buildMonthRows,
@@ -449,6 +450,10 @@ describe("the month table in the card", () => {
     document.body.removeChild(card);
   });
 
+  it("shows five months by default", () => {
+    expect(DEFAULT_MONTH_TABLE_MONTHS).toBe(5);
+  });
+
   it("offers the columns in the natural order", () => {
     expect(MONTH_COLUMNS).toEqual([
       "sessions",
@@ -540,5 +545,137 @@ describe("month cells match the tiles", () => {
       TZ,
     );
     expect(rows.some((r) => r.values.cost !== undefined)).toBe(false);
+  });
+});
+
+describe("month table layout decision", () => {
+  const mountWithTable = async (): Promise<SaunaCard> => {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: MANUAL.entity_map,
+      cost_entities: { month: "sensor.cost" },
+      dashboard_tiles: [],
+      month_table: true,
+    });
+    document.body.appendChild(card);
+    // The tracker needs a callWS to fire; with only a current sensor the
+    // fetch builds the rows without calling it.
+    card.hass = makeHass({ callWS: vi.fn() as unknown as Hass["callWS"] });
+    await card.updateComplete;
+    // The controller's fetch resolves a microtask later, then re-renders.
+    await flush();
+    await card.updateComplete;
+    return card;
+  };
+
+  it("uses the table when it fits and the month list when it does not", async () => {
+    const card = await mountWithTable();
+    const wrap = card.shadowRoot!.querySelector(".month-wrap") as HTMLElement;
+    const table = wrap.querySelector("table")!;
+    Object.defineProperty(wrap, "clientWidth", {
+      value: 300,
+      configurable: true,
+    });
+    Object.defineProperty(table, "scrollWidth", {
+      value: 400,
+      configurable: true,
+    });
+    const measure = () =>
+      (card as unknown as { _measureMonthTable(): void })._measureMonthTable();
+    measure();
+    await card.updateComplete;
+    expect(
+      card
+        .shadowRoot!.querySelector(".month-wrap")!
+        .classList.contains("narrow"),
+    ).toBe(true);
+    // Measuring again at the same widths keeps the same answer (no flip-flop).
+    measure();
+    measure();
+    await card.updateComplete;
+    expect(
+      card
+        .shadowRoot!.querySelector(".month-wrap")!
+        .classList.contains("narrow"),
+    ).toBe(true);
+    // Wider than the table needs: back to the table.
+    Object.defineProperty(wrap, "clientWidth", {
+      value: 500,
+      configurable: true,
+    });
+    measure();
+    await card.updateComplete;
+    expect(
+      card
+        .shadowRoot!.querySelector(".month-wrap")!
+        .classList.contains("narrow"),
+    ).toBe(false);
+    document.body.removeChild(card);
+  });
+
+  it("disconnects its ResizeObserver when the card is removed", async () => {
+    const instances: Array<{ disconnected: boolean; observed: unknown[] }> = [];
+    class FakeRO {
+      disconnected = false;
+      observed: unknown[] = [];
+      private _cb: () => void;
+      constructor(cb: () => void) {
+        this._cb = cb;
+        instances.push(this);
+      }
+      observe(el: unknown): void {
+        this.observed.push(el);
+      }
+      disconnect(): void {
+        this.disconnected = true;
+      }
+      fire(): void {
+        this._cb();
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeRO);
+    try {
+      const card = await mountWithTable();
+      expect(instances.length).toBe(1);
+      expect(instances[0].observed.length).toBe(1);
+      card.remove();
+      expect(instances[0].disconnected).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("rejects invalid month table options", () => {
+    const card = new SaunaCard();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", month_table: "yes" }),
+    ).toThrow();
+    for (const months of [0, 37, 1.5, "x"]) {
+      expect(() =>
+        card.setConfig({
+          type: "custom:sauna-card",
+          month_table_months: months,
+        }),
+      ).toThrow();
+    }
+    expect(() =>
+      card.setConfig({
+        type: "custom:sauna-card",
+        month_table_columns: ["nope"],
+      }),
+    ).toThrow();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", month_table_columns: "x" }),
+    ).toThrow();
+    expect(() =>
+      card.setConfig({
+        type: "custom:sauna-card",
+        month_table: true,
+        month_table_months: 5,
+        month_table_columns: ["cost"],
+      }),
+    ).not.toThrow();
   });
 });

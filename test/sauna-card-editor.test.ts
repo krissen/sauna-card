@@ -346,6 +346,31 @@ describe("sauna-card-editor", () => {
     document.body.removeChild(editor);
   });
 
+  it("does not bake the default month count into the config", () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card" });
+    const emitted: SaunaCardConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      emitted.push((e as CustomEvent).detail.config),
+    );
+    (
+      editor as unknown as { _valueChanged(e: CustomEvent): void }
+    )._valueChanged(
+      new CustomEvent("value-changed", {
+        detail: { value: { type: "custom:sauna-card", month_table_months: 5 } },
+      }),
+    );
+    expect("month_table_months" in emitted.at(-1)!).toBe(false);
+    (
+      editor as unknown as { _valueChanged(e: CustomEvent): void }
+    )._valueChanged(
+      new CustomEvent("value-changed", {
+        detail: { value: { type: "custom:sauna-card", month_table_months: 8 } },
+      }),
+    );
+    expect(emitted.at(-1)!.month_table_months).toBe(8);
+  });
+
   it("gives every field an accessible name", async () => {
     const editor = new SaunaCardEditor();
     editor.setConfig({
@@ -797,5 +822,25 @@ describe("saved legacy items in the card editor", () => {
     );
     expect(names).toEqual([LABEL]);
     document.body.removeChild(editor);
+  });
+});
+
+describe("sauna-card-editor month table options", () => {
+  it("offers them only outside the compact layout", () => {
+    const names = (cfg: Partial<SaunaCardConfig>): string[] => {
+      const editor = new SaunaCardEditor();
+      editor.setConfig({ type: "custom:sauna-card", ...cfg });
+      return (editor as unknown as { _schema(): Array<{ name: string }> })
+        ._schema()
+        .map((s) => s.name);
+    };
+    expect(names({})).toEqual(
+      expect.arrayContaining([
+        "month_table",
+        "month_table_months",
+        "month_table_columns",
+      ]),
+    );
+    expect(names({ layout: "compact" })).not.toContain("month_table");
   });
 });

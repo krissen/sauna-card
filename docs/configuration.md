@@ -50,7 +50,7 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `show_cost_currency` | `boolean` | `true` | Show the currency on cost values. |
 | `cost_decimals` | `number` | `0` | Decimals on cost values (0–10). |
 | `month_table` | `boolean` | `false` | Show a month-by-month table under the tiles. Works with `show_main: false`; not in `compact`. |
-| `month_table_months` | `number` | `12` | Months covered (1–36). |
+| `month_table_months` | `number` | `5` | Months covered (1–36). |
 | `month_table_columns` | `array` | *(all with data)* | Columns, in order: `sessions`, `energy`, `cost`, `cost_per_session`, `sauna_time`. |
 | `show_version` | `boolean` | `true` | Log a version banner to the browser console once on load. See [Advanced](#advanced). |
 | `debug` | `boolean` | `false` | Emit verbose `console.debug` logging for diagnostics. See [Advanced](#advanced). |

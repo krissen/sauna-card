@@ -44,6 +44,7 @@ import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
 import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
 import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
 import {
+  DEFAULT_MONTH_TABLE_MONTHS,
   MONTH_COLUMNS,
   MonthTableController,
   formatMonthValue,
@@ -329,6 +330,13 @@ export class SaunaCard extends LitElement {
   private _newMonthTableController(): MonthTableController {
     return new MonthTableController(() => this.requestUpdate());
   }
+
+  // Whether the month table is shown as the month list instead of the table:
+  // decided by measuring the rendered table, not by a fixed width.
+  @state() private _monthNarrow = false;
+  private _monthResize?: ResizeObserver;
+  private _monthLastWidth?: number;
+  private _monthSig?: string;
 
   // Statistics-backed figures, one controller per catalog family so their slot
   // keys stay apart: session counts (records sensor) and energy per period
@@ -966,6 +974,10 @@ export class SaunaCard extends LitElement {
     this._prevDeviceKey = undefined;
     this._costs.dispose();
     this._monthTable.dispose();
+    this._monthResize?.disconnect();
+    this._monthResize = undefined;
+    this._monthLastWidth = undefined;
+    this._monthSig = undefined;
     this._sessions.dispose();
     this._energy.dispose();
     this._time.dispose();
@@ -1005,6 +1017,7 @@ export class SaunaCard extends LitElement {
   // Clear the optimistic target once the device reports the value we set, and
   // drop a stale "start failed" notice once the sauna is actually running.
   protected override updated(changed: PropertyValues): void {
+    this._maybeMeasureMonth();
     if (!changed.has("hass") || !this.hass) return;
     const s = this._state();
     if (s && pendingTargetSettled(this._pendingTarget, s.targetTemp)) {
@@ -1078,7 +1091,7 @@ export class SaunaCard extends LitElement {
     this._monthTable.sync(
       this.hass,
       on && s ? monthSources(this.hass, s, this._config) : undefined,
-      this._config.month_table_months ?? 12,
+      this._config.month_table_months ?? DEFAULT_MONTH_TABLE_MONTHS,
     );
   }
 
@@ -2258,6 +2271,55 @@ export class SaunaCard extends LitElement {
 
   // ---- month table ----
 
+  /** Watch the table's width and re-measure when its content changes. */
+  private _maybeMeasureMonth(): void {
+    if (this._config.month_table !== true) return;
+    const wrap = this.renderRoot.querySelector<HTMLElement>(".month-wrap");
+    if (!wrap) return;
+    if (!this._monthResize && typeof ResizeObserver !== "undefined") {
+      this._monthResize = new ResizeObserver((entries) => {
+        const width = Math.round(entries[0]?.contentRect.width ?? 0);
+        // Only a width change can change the answer: a mode change (which
+        // changes the height) cannot start a loop.
+        if (width === this._monthLastWidth) return;
+        this._monthLastWidth = width;
+        this._measureMonthTable();
+      });
+      this._monthResize.observe(wrap);
+    }
+    const sig = this._monthSignature();
+    if (sig === this._monthSig) return;
+    this._monthSig = sig;
+    this._measureMonthTable();
+  }
+
+  /** What the table currently shows, for deciding when to re-measure. */
+  private _monthSignature(): string {
+    const rows = this._monthTable.rows;
+    return [
+      this._lang,
+      (this._config.month_table_columns ?? MONTH_COLUMNS).join(","),
+      ...rows.map((r) => `${r.start}:${Object.values(r.values).join(",")}`),
+    ].join("|");
+  }
+
+  /**
+   * Show the table when this table fits, the month list otherwise. The answer
+   * is always computed from the table layout (the class is removed while
+   * measuring), never from the current mode, so it cannot oscillate at one
+   * width.
+   */
+  private _measureMonthTable(): void {
+    const wrap = this.renderRoot.querySelector<HTMLElement>(".month-wrap");
+    const table = wrap?.querySelector("table.month-table");
+    if (!wrap || !table) return;
+    const wasNarrow = wrap.classList.contains("narrow");
+    wrap.classList.remove("narrow");
+    const fits = table.scrollWidth <= wrap.clientWidth;
+    if (!fits) wrap.classList.add("narrow");
+    if (!fits !== wasNarrow) this._monthNarrow = !fits;
+  }
+
   /** The month-by-month table, when enabled and it has rows. */
   private _monthTableBlock(): TemplateResult | typeof nothing {
     if (this._config.month_table !== true) return nothing;
@@ -2271,7 +2333,7 @@ export class SaunaCard extends LitElement {
     const timeZone = this.hass?.config?.time_zone;
     // Explicit roles: the narrow layout sets display: block, which drops the
     // implicit table roles in the browser, so every part names its role.
-    return html`<div class="month-wrap">
+    return html`<div class="month-wrap ${this._monthNarrow ? "narrow" : ""}">
       <table class="month-table" role="table">
         <caption>
           ${this._t("month_table.caption")}
@@ -3474,9 +3536,6 @@ export class SaunaCard extends LitElement {
       margin-top: 8px;
     }
     /* Month-by-month table */
-    .month-wrap {
-      container-type: inline-size;
-    }
     .month-table {
       width: 100%;
       border-collapse: collapse;
@@ -3504,15 +3563,6 @@ export class SaunaCard extends LitElement {
     .month-table tbody th {
       white-space: nowrap;
     }
-    /* The first column starts and the last ends with the card content. */
-    .month-table th:first-child,
-    .month-table td:first-child {
-      padding-left: 0;
-    }
-    .month-table th:last-child,
-    .month-table td:last-child {
-      padding-right: 0;
-    }
     .month-table thead th {
       color: var(--secondary-text-color);
       font-weight: 600;
@@ -3534,58 +3584,62 @@ export class SaunaCard extends LitElement {
       color: var(--secondary-text-color);
       font-size: 0.9em;
     }
-    /* Narrow card: each month becomes a block of "label: value" lines. The
-       header row is only visually hidden, so the table semantics stay. */
-    @container (max-width: 440px) {
-      .month-table thead {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip: rect(0 0 0 0);
-        white-space: nowrap;
-      }
-      .month-table,
-      .month-table tbody,
-      .month-table tr,
-      .month-table th,
-      .month-table td {
-        display: block;
-      }
-      .month-table tr {
-        padding: 6px 0;
-      }
-      .month-table tbody tr + tr {
-        border-top: 1px solid var(--divider-color);
-      }
-      .month-table tbody tr + tr th,
-      .month-table tbody tr + tr td {
-        border-top: none;
-      }
-      /* The caption is no table caption in block mode: it must wrap normally
-         and stay on one line when it fits. */
-      .month-table caption {
-        display: block;
-      }
-      .month-table td {
-        display: block;
-        padding: 2px 0;
-        text-align: left;
-        white-space: normal;
-      }
-      /* The value itself never breaks; the label may. */
-      .month-table td .cellv {
-        white-space: nowrap;
-      }
-      /* Empty cells are not shown at all, and a label is only printed when
-         the cell has a value. */
-      .month-table td:empty {
-        display: none;
-      }
-      .month-table td[data-label]::before {
-        content: attr(data-label) ": ";
-        color: var(--secondary-text-color);
-      }
+    /* The first column starts and the last ends with the card content. */
+    .month-table th:first-child,
+    .month-table td:first-child {
+      padding-left: 0;
+    }
+    .month-table th:last-child,
+    .month-table td:last-child {
+      padding-right: 0;
+    }
+    /* Too narrow for this table (decided by measuring it): the months become
+       blocks of value pairs that flow and wrap between pairs. The header row
+       is only visually hidden, so the table semantics stay. */
+    .month-wrap.narrow .month-table thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+    .month-wrap.narrow .month-table,
+    .month-wrap.narrow .month-table tbody,
+    .month-wrap.narrow .month-table tr,
+    .month-wrap.narrow .month-table th,
+    .month-wrap.narrow .month-table td {
+      display: block;
+    }
+    .month-wrap.narrow .month-table caption {
+      display: block;
+    }
+    .month-wrap.narrow .month-table tr {
+      padding: 6px 0;
+    }
+    .month-wrap.narrow .month-table tbody tr + tr {
+      border-top: 1px solid var(--divider-color);
+    }
+    .month-wrap.narrow .month-table tbody tr + tr th,
+    .month-wrap.narrow .month-table tbody tr + tr td {
+      border-top: none;
+    }
+    .month-wrap.narrow .month-table td {
+      display: inline-block;
+      padding: 2px 10px 2px 0;
+      text-align: left;
+      white-space: normal;
+    }
+    /* Empty cells are not shown at all, and the label sticks to its value. */
+    .month-wrap.narrow .month-table td:empty {
+      display: none;
+    }
+    .month-wrap.narrow .month-table td[data-label]::before {
+      content: attr(data-label) ": ";
+      color: var(--secondary-text-color);
+    }
+    .month-wrap.narrow .month-table td .cellv {
+      white-space: nowrap;
     }
     @media (prefers-reduced-motion: reduce) {
       .progress > i {

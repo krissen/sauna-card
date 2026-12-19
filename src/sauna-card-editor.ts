@@ -11,7 +11,7 @@ import type {
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
 import { isBadgeItemKey, type BadgeItemKey } from "./status";
 import { DEFAULT_DASHBOARD_TILES, DEFAULT_COMPACT_SLOTS } from "./sauna-card";
-import { MONTH_COLUMNS } from "./utils/month-table";
+import { DEFAULT_MONTH_TABLE_MONTHS, MONTH_COLUMNS } from "./utils/month-table";
 import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
 import {
@@ -403,6 +403,10 @@ export class SaunaCardEditor extends LitElement {
     for (const key of DEFAULT_ON_BOOLEANS) {
       if (patchRec[key] === true) patchRec[key] = undefined;
     }
+    // The months field shows its default; an unchanged value is not baked in.
+    if (patchRec.month_table_months === DEFAULT_MONTH_TABLE_MONTHS) {
+      patchRec.month_table_months = undefined;
+    }
     const was = this._config.integration;
     if (value.integration === "manual" && was !== "manual") {
       // Switching to manual: seed an (empty) map and drop the Harvia device id.
@@ -732,6 +736,8 @@ export class SaunaCardEditor extends LitElement {
       include_heat_up: this._config.include_heat_up ?? true,
       tap_more_info: this._config.tap_more_info ?? true,
       show_start_cost: this._config.show_start_cost ?? true,
+      month_table_months:
+        this._config.month_table_months ?? DEFAULT_MONTH_TABLE_MONTHS,
       show_cost_currency: this._config.show_cost_currency ?? true,
     };
     // Split the form at the source picker so the manual entity-map section can
