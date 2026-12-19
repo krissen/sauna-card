@@ -5,11 +5,11 @@ import { describe, it, expect } from "vitest";
 const read = (path: string): string =>
   readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
-/** The first fenced yaml block after a heading. */
+/** The package example after a heading: the yaml block that names its file. */
 function yamlBlockAfter(md: string, heading: string): string {
   const start = md.indexOf(heading);
   if (start < 0) throw new Error(`heading not found: ${heading}`);
-  const match = /```yaml\n([\s\S]*?)```/.exec(md.slice(start));
+  const match = /```yaml\n(# packages\/[\s\S]*?)```/.exec(md.slice(start));
   if (!match) throw new Error(`no yaml block after ${heading}`);
   return match[1];
 }
