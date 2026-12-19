@@ -285,36 +285,45 @@ export class SaunaBadge extends LitElement {
    * the remaining item's estimate fallback). */
   private _needsEstimate(s: SaunaState): boolean {
     const keys = this._shownKeys();
-    if (keys.includes("eta")) return true;
+    if (keys.includes("eta") || keys.includes("ready_at")) return true;
     return (
       keys.includes("remaining") &&
       !(s.remainingMinutes !== undefined && s.remainingMinutes > 0)
     );
   }
 
-  /** Minutes until ready, with the shared rule when the start is known.
+  /** Estimated ready time, with the shared rule when the start is known.
    * Without a start the card's fallback applies: the raw integration ETA (the
    * badge has no local trend to derive one). */
-  private _etaMinutes(s: SaunaState, now: number): number | undefined {
+  private _etaAt(s: SaunaState, now: number): number | undefined {
     const start = this._sessionStart.start;
-    if (start === undefined) return s.readyEtaMinutes;
-    const at = forecastReadyAt({
+    if (start === undefined) {
+      return s.readyEtaMinutes === undefined
+        ? undefined
+        : now + s.readyEtaMinutes * 60000;
+    }
+    return forecastReadyAt({
       now,
       start,
       heatUpMin: s.heatUpMinutes,
       etaMin: s.readyEtaMinutes,
     });
-    return at === undefined
-      ? undefined
-      : Math.max(1, Math.round((at - now) / 60000));
   }
 
   /** The state items render from: while heating, the shared estimate replaces
    * the raw one (the card does the same). */
   private _displayState(s: SaunaState): SaunaState {
-    return s.status === "heating"
-      ? { ...s, readyEtaMinutes: this._etaMinutes(s, Date.now()) }
-      : s;
+    if (s.status !== "heating") return s;
+    const now = Date.now();
+    const at = this._etaAt(s, now);
+    return {
+      ...s,
+      readyEtaMinutes:
+        at === undefined
+          ? undefined
+          : Math.max(1, Math.round((at - now) / 60000)),
+      readyAtIso: at === undefined ? undefined : new Date(at).toISOString(),
+    };
   }
 
   // Raw derived state, straight from the adapter (no hold-phase latch).

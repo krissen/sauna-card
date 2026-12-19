@@ -1119,7 +1119,7 @@ export class SaunaCard extends LitElement {
     }
     if (layout !== "compact" && this._showStatus) return true;
     const keys = this._shownItemKeys(layout);
-    if (keys.includes("eta")) return true;
+    if (keys.includes("eta") || keys.includes("ready_at")) return true;
     return (
       keys.includes("remaining") &&
       !(s.remainingMinutes !== undefined && s.remainingMinutes > 0)
@@ -1228,9 +1228,19 @@ export class SaunaCard extends LitElement {
    * estimate replaces the integration's raw one, so every place that shows
    * time-to-ready agrees. */
   private _displayState(s: SaunaState): SaunaState {
-    return s.status === "heating"
-      ? { ...s, readyEtaMinutes: this._etaMinutes(s, Date.now()) }
-      : s;
+    if (s.status !== "heating") return s;
+    const now = Date.now();
+    const at = this._forecastReadyAt(s, now);
+    return {
+      ...s,
+      readyEtaMinutes:
+        at === undefined
+          ? undefined
+          : Math.max(1, Math.round((at - now) / 60000)),
+      // ready_at shows the same forecast as the eta item and the graph, not the
+      // integration's own timestamp.
+      readyAtIso: at === undefined ? undefined : new Date(at).toISOString(),
+    };
   }
 
   /** Wall-clock HH:mm in the card's locale. */

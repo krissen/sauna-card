@@ -196,7 +196,11 @@ describe("heat-up forecast through the whole fixture session", () => {
           ) ?? []),
         ];
         for (const span of spans) expect(span.style.left).toBeTruthy();
-        const nowSpan = spans.find((span) => span.classList.contains("mid"));
+        const nowSpan = spans.find(
+          (span) =>
+            span.classList.contains("mid") &&
+            span.textContent === clock(T0 + minute * MIN),
+        );
         if (nowSpan) {
           const markerX = Number(
             card.shadowRoot?.querySelector(".graph-now")?.getAttribute("x1"),
@@ -1438,4 +1442,138 @@ describe("heat-up buffer follows the pass", () => {
       await runCell(c);
     });
   }
+});
+
+describe("ready_at follows the same forecast", () => {
+  const CONFIG = {
+    type: "custom:sauna-card",
+    integration: "manual",
+    entity_map: MAP,
+    dashboard_tiles: ["ready_at"],
+  };
+  const runTo = async (card: SaunaCard, minute: number): Promise<void> => {
+    for (let m = 0; m <= minute; m++) {
+      if (m > 0) vi.advanceTimersByTime(MIN);
+      card.hass = hassAt(m);
+      await card.updateComplete;
+    }
+  };
+  const readyAtTile = (card: SaunaCard): string | undefined => {
+    const tiles = [...(card.shadowRoot?.querySelectorAll(".tile") ?? [])];
+    return tiles
+      .find((el) => el.querySelector(".k")?.textContent === "Ready at")
+      ?.querySelector(".v")
+      ?.textContent?.trim();
+  };
+  const startCalls = (hass: Hass): number =>
+    (
+      hass.callWS as unknown as {
+        mock: { calls: Array<[{ entity_ids?: string[] }]> };
+      }
+    ).mock.calls.filter((c) => c[0].entity_ids?.[0] === "binary_sensor.heat")
+      .length;
+
+  it("shows the graph's clock time in the ready_at tile", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard(CONFIG);
+      card.hass = hassAt(0, { power: "off" });
+      await card.updateComplete;
+      await runTo(card, 60);
+      const right = axisLabels(card)[axisLabels(card).length - 1];
+      // Same time; the tile uses the browser locale, the graph the card locale.
+      expect(minutesOf(readyAtTile(card)!)).toBe(minutesOf(right));
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("looks the start up when only ready_at is shown", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const callWS = vi.fn().mockResolvedValue({});
+      const card = mountCard({
+        ...CONFIG,
+        show_main: false,
+        show_status: false,
+      });
+      card.hass = { ...hassAt(10), callWS } as unknown as Hass;
+      await card.updateComplete;
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      expect(startCalls(card.hass!)).toBe(1);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves ready_at alone outside heating", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const hass = hassAt(0, { power: "off" });
+      hass.states["sensor.ready"] = {
+        entity_id: "sensor.ready",
+        state: "2026-12-19T20:00:00",
+        attributes: {},
+      };
+      const card = mountCard({
+        ...CONFIG,
+        entity_map: { ...MAP, readyAt: "sensor.ready" },
+      });
+      card.hass = hass;
+      await card.updateComplete;
+      expect(readyAtTile(card)).toBe(
+        new Date("2026-12-19T20:00:00").toLocaleTimeString(undefined, {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+      );
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does the same in the badge", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard(CONFIG);
+      card.hass = hassAt(0, { power: "off" });
+      await card.updateComplete;
+      await runTo(card, 60);
+      // The badge mounts at the same moment, with the start in history.
+      const callWS = vi.fn().mockResolvedValue({
+        "binary_sensor.heat": [
+          { s: "off", lu: Math.round((T0 - 60 * MIN) / 1000) },
+          { s: "on", lu: Math.round(T0 / 1000) },
+        ],
+      });
+      const badge = new SaunaBadge();
+      badge.setConfig({
+        type: "custom:sauna-badge",
+        integration: "manual",
+        entity_map: MAP,
+        content: "row",
+        items: ["ready_at"],
+      });
+      document.body.appendChild(badge);
+      badge.hass = { ...hassAt(60), callWS } as unknown as Hass;
+      await badge.updateComplete;
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      await badge.updateComplete;
+      const text = badge.shadowRoot?.querySelector(".val")?.textContent ?? "";
+      expect(minutesOf(text)).toBe(
+        minutesOf(axisLabels(card)[axisLabels(card).length - 1]),
+      );
+      document.body.removeChild(badge);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
