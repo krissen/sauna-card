@@ -115,14 +115,21 @@ export class SessionStartTracker {
    * Feed the running entity's derived on/off once per update. `deviceId` and
    * `entityId` identify what is shown; a change drops the previous session.
    * `on` is `powerOn` from SaunaState: true running, false off, undefined
-   * unknown (which never ends a session).
+   * unknown (which never ends a session). `changedAt` is the entity's own last
+   * change, so an edge the tab saw late (it slept or lost the connection) is
+   * still dated when it happened; without it the sighting time is used.
    */
   track(
     deviceId: string | undefined,
     entityId: string | undefined,
     on: boolean | undefined,
     now: number,
+    changedAt?: number,
   ): void {
+    const at =
+      changedAt !== undefined && Number.isFinite(changedAt)
+        ? Math.min(changedAt, now)
+        : now;
     const key = `${deviceId ?? ""}|${entityId ?? ""}`;
     if (key !== this._key) {
       // The first sighting only adopts the key; a later change drops the pass.
@@ -150,10 +157,10 @@ export class SessionStartTracker {
       // A start is only observed when the element watched this session begin:
       // it was off first. A first sighting may be mid-session, and a resume
       // after a short pause must not restart the forecast.
-      if (!this._sessionSeen && this._offSinceSeen) this._start = now;
+      if (!this._sessionSeen && this._offSinceSeen) this._start = at;
       this._sessionSeen = true;
     } else {
-      this._offSince ??= now;
+      this._offSince ??= at;
       this._offSinceSeen = true;
       if (now - this._offSince > SESSION_GAP_MS && !this._passEnded) {
         this._passEnded = true;

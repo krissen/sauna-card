@@ -33,6 +33,7 @@ import {
 } from "./status";
 import { detectLang, t } from "./i18n";
 import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
+import { lastChangedAt } from "./utils/history";
 import { withPassLengths } from "./utils/duration";
 import { fireMoreInfo } from "./utils/more-info";
 import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
@@ -435,16 +436,19 @@ export class SaunaBadge extends LitElement {
     // The configured role first: a temporarily missing entity is not a new
     // device or pass.
     const e = this._config.entity_map ?? {};
+    const startEntity =
+      e.heating ??
+      e.power ??
+      e.thermostat ??
+      s.entities.heating ??
+      s.entities.power ??
+      s.entities.thermostat;
     this._sessionStart.track(
       s.deviceId,
-      e.heating ??
-        e.power ??
-        e.thermostat ??
-        s.entities.heating ??
-        s.entities.power ??
-        s.entities.thermostat,
+      startEntity,
       s.powerOn,
       now,
+      lastChangedAt(this.hass, startEntity),
     );
     // Only an item that shows time-to-ready needs the start, and only while
     // the sauna heats: one history call per session, never per update.

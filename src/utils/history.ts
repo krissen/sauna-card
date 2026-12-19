@@ -224,3 +224,17 @@ export async function fetchSessionsAnswer(
     ? { status: "value", value: { sessions, running: prevOn } }
     : { status: "empty" };
 }
+
+/**
+ * The moment the entity last changed, from hass, or undefined. It is the
+ * recorder's clock, so it can date an edge the element only saw late (a tab
+ * that slept or lost its connection).
+ */
+export function lastChangedAt(
+  hass: Hass | undefined,
+  entityId: string | undefined,
+): number | undefined {
+  const raw = entityId ? hass?.states[entityId]?.last_changed : undefined;
+  const at = raw === undefined ? NaN : Date.parse(raw);
+  return Number.isFinite(at) ? at : undefined;
+}

@@ -36,7 +36,7 @@ import {
   type TempSample,
   type CooldownAnchor,
 } from "./graph-phase";
-import { fetchHistory, fetchLastSession } from "./utils/history";
+import { fetchHistory, fetchLastSession, lastChangedAt } from "./utils/history";
 import { PassHistory } from "./utils/pass-history";
 import { FetchGate } from "./utils/fetch-gate";
 import { withPassLengths } from "./utils/duration";
@@ -280,10 +280,10 @@ export class SaunaCard extends LitElement {
   // A re-attachment must restart the pass state even when hass and the config
   // are the same objects (no property change would otherwise trigger it).
   private _reconnected = false;
-  // Whether we've already tried to reconstruct a cooldown for the current
-  // off-episode from the recorder (so we attempt it once, not every update).
-  // Reset when the sauna is powered on again.
-  private _cooldownReconstructAttempted = false;
+  // The off-episode a cooldown reconstruction was tried for: the switch and
+  // its last change, so a new off transition is a new episode even when the
+  // tab slept through it (and the old boolean would have said "already tried").
+  private _cooldownReconstructFor?: string;
   /** When the cooldown reconstruction may try again: a failed lookup is
    * retried after five minutes, an empty one is final. */
   private _reconstructGate = new FetchGate(5 * 60_000);
@@ -939,7 +939,7 @@ export class SaunaCard extends LitElement {
     this._heatup.reset();
     this._cooldown.reset();
     this._cooldownAnchor = undefined;
-    this._cooldownReconstructAttempted = false;
+    this._cooldownReconstructFor = undefined;
     this._reconstructGate.reset();
     this._startLookup = undefined;
     this._prevGraphPhase = undefined;
@@ -1250,11 +1250,13 @@ export class SaunaCard extends LitElement {
       // A moment without state is no information at all: feeding it would
       // look like a device change and end the pass. Only a real state is
       // tracked, on the configured running entity.
+      const startEntity = this._startEntity(s);
       this._sessionStart.track(
         s.deviceId,
-        this._startEntity(s),
+        startEntity,
         s.powerOn,
         now,
+        lastChangedAt(this.hass, startEntity),
       );
     }
     // The heat-up curve belongs to one pass. Its identity is everything that
@@ -1308,13 +1310,18 @@ export class SaunaCard extends LitElement {
     // "off" (power off). We require a captured _sessionStartTemp, so this only
     // fires after a real heating session (the true pre-heat baseline) and never
     // on a mid-session mount, where we can't know how far the sauna has to cool.
+    // The window opens when the sauna stopped, not when the tab saw it: the
+    // running entity's own last change dates the off transition, so a tab
+    // that slept does not place the cooldown hours late.
+    const stoppedAt =
+      lastChangedAt(this.hass, s?.entities.power ?? s?.entities.heating) ?? now;
     const opened = cooldownAnchorOnStop(
       prev,
       status,
       this._sessionStartTemp,
       this._cooldownTargetC(),
       DEFAULT_COOLDOWN_TARGET,
-      now,
+      Math.min(stoppedAt, now),
     );
     if (opened) {
       // Carry the heat-up start on the anchor: the tracker forgets it after a
@@ -1358,10 +1365,6 @@ export class SaunaCard extends LitElement {
       }
     }
 
-    // A new session (powered on) lets the next off-episode reconstruct afresh.
-    if (status === "heating" || status === "ready" || status === "idle") {
-      this._cooldownReconstructAttempted = false;
-    }
     // No live anchor but possibly still cooling after a reload — rebuild it from
     // the recorder (the in-memory anchor doesn't survive a reload).
     if (s && !this._cooldownAnchor) this._maybeReconstructCooldown(s, now);
@@ -1441,7 +1444,7 @@ export class SaunaCard extends LitElement {
    * back to DEFAULT_COOLDOWN_TARGET when not explicitly configured.
    */
   private _maybeReconstructCooldown(s: SaunaState, now: number): void {
-    if (this._cooldownAnchor || this._cooldownReconstructAttempted) return;
+    if (this._cooldownAnchor) return;
     // The conditions above already stop a retry by themselves (an anchor or a
     // powered-on sauna), so the gate only paces a failed lookup.
     if (!this._reconstructGate.mayAsk(now)) return;
@@ -1461,7 +1464,11 @@ export class SaunaCard extends LitElement {
     if (!this.hass?.callWS) return;
     const switchId = s.entities.power;
     if (!switchId) return;
-    this._cooldownReconstructAttempted = true;
+    // Once per off-episode: the switch and its last change identify it, so a
+    // tab that slept does not take a new episode for the old attempt.
+    const episode = `${switchId}|${this.hass.states[switchId]?.last_changed ?? ""}`;
+    if (this._cooldownReconstructFor === episode) return;
+    this._cooldownReconstructFor = episode;
     this._reconstructGate.asked();
 
     const since = new Date(now - COOLDOWN_MAX_MS);
@@ -1505,7 +1512,7 @@ export class SaunaCard extends LitElement {
       .catch(() => {
         // An error is not "nothing recorded": try again after the interval.
         this._reconstructGate.settled(Date.now());
-        this._cooldownReconstructAttempted = false;
+        this._cooldownReconstructFor = undefined;
       });
   }
 

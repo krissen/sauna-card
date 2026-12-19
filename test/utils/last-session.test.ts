@@ -13,6 +13,7 @@ import {
 } from "../../src/status";
 import type {
   Hass,
+  HassEntityState,
   HassWsMessage,
   LastSessionField,
   SaunaState,
@@ -1442,4 +1443,113 @@ describe("resolveLastSession: every combination", () => {
                     );
                   } else expect(plan.window).toBeUndefined();
                 });
+});
+
+describe("the increase time is when it happened", () => {
+  const T = Date.UTC(2026, 5, 17, 19, 10, 0);
+  const H = 3600_000;
+  const on = T - 4 * H;
+  const off = T - 3 * H; // the pass ended three hours ago
+
+  /** One full run where the counter's new value is delivered late: its last
+   * change says when it really moved. */
+  async function runLate(opts: {
+    rows: Array<{ s: string; lu: number }>;
+    lastChanged: number;
+    hour?: number;
+    duration?: number;
+  }): Promise<LastSessionController> {
+    let clock = T;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      if (msg.type === "history/history_during_period") {
+        return Promise.resolve(opts.rows.length ? { [HEAT]: opts.rows } : {});
+      }
+      if (msg.type === "recorder/statistics_during_period") {
+        const id = (msg.statistic_ids as string[])[0];
+        return Promise.resolve(
+          opts.hour === undefined
+            ? {}
+            : { [id]: [{ start: opts.hour, change: 1 }] },
+        );
+      }
+      if (msg.type === "recorder/statistic_during_period") {
+        return Promise.resolve({ change: null });
+      }
+      return Promise.resolve({});
+    });
+    const hass = makeHass(callWS as unknown as Hass["callWS"], min(100));
+    const countState = (state: string): HassEntityState => ({
+      entity_id: COUNT,
+      state,
+      attributes: {},
+      last_changed: new Date(opts.lastChanged).toISOString(),
+    });
+    hass.states[COUNT] = countState("5");
+    const c = new LastSessionController(() => {});
+    const run = (): void =>
+      c.sync(
+        hass,
+        stateWith({
+          lastSessionDuration: opts.duration ?? 60,
+          entities: {
+            heating: HEAT,
+            lastSessionDuration: DURATION,
+            records: COUNT,
+          },
+        }),
+        new Set(["start", "end"]),
+        { lang: "en" },
+      );
+    run();
+    for (let i = 0; i < 3; i++) await flush();
+    // The counter moved long ago; the card only learns it now.
+    hass.states[COUNT] = countState("6");
+    run();
+    for (let i = 0; i < 3; i++) await flush();
+    // The retry the unusable answer scheduled.
+    clock += 5 * min(1);
+    run();
+    for (let i = 0; i < 4; i++) await flush();
+    return c;
+  }
+
+  it("keeps the exact times when the counter arrives late", async () => {
+    const c = await runLate({
+      rows: [
+        { s: "on", lu: on / 1000 },
+        { s: "off", lu: off / 1000 },
+      ],
+      lastChanged: off,
+    });
+    expect(c.snapshot.start).toBe(on);
+    expect(c.snapshot.end).toBe(off);
+    expect(c.snapshot.approximate).toBe(false);
+    c.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the counter window when the counter arrives late", async () => {
+    const hour = off - 10 * 60_000; // the hour the pass ended in
+    const c = await runLate({ rows: [], lastChanged: off, hour });
+    expect(c.snapshot.approximate).toBe(true);
+    expect(c.snapshot.end).toBe(hour + 30 * 60_000);
+    c.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("still rejects yesterday's times for a live increase", async () => {
+    const yOff = T - 24 * H;
+    const c = await runLate({
+      rows: [
+        { s: "on", lu: (yOff - 30 * 60_000) / 1000 },
+        { s: "off", lu: yOff / 1000 },
+      ],
+      lastChanged: T, // seen as it happens
+      duration: 30,
+    });
+    expect(c.snapshot.start).not.toBe(yOff - 30 * 60_000);
+    c.dispose();
+    vi.restoreAllMocks();
+  });
 });
