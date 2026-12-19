@@ -421,16 +421,65 @@ describe("cost items in the card", () => {
     expect(tileValues(card)).toEqual(["7 kr"]);
 
     card.remove(); // disconnectedCallback disposes the cost controller
-    document.body.appendChild(card); // connectedCallback revives it
-    card.hass = makeHass({
-      callWS: ws.callWS,
-      sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
-    });
+    document.body.appendChild(card); // connectedCallback revives it and updates
     await card.updateComplete;
-    expect(ws.calls()).toBe(2); // fetched again after the reconnect
+    // No new hass, no new config: the readouts are still synced again, and the
+    // old amount is not kept while the refetch is out.
+    expect(ws.calls()).toBe(2);
+    expect(tileValues(card)).toEqual([]);
     ws.resolve(1, { change: 9 });
     await settle(card);
     expect(tileValues(card)).toEqual(["9 kr"]);
+    expect(card.isUpdatePending).toBe(false); // no update loop
+  });
+
+  it("does not loop or refetch for repeated updates with the same values", async () => {
+    const ws = deferredWS({ "history/history_during_period": {} });
+    const card = await mountCard(
+      { cost_entities: { total: TOTAL }, dashboard_tiles: ["cost_month"] },
+      makeHass({
+        callWS: ws.callWS,
+        sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+      }),
+    );
+    ws.resolve(0, { change: 7 });
+    await settle(card);
+    for (let i = 0; i < 5; i++) {
+      card.hass = makeHass({
+        callWS: ws.callWS,
+        sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+      });
+      await card.updateComplete;
+      expect(card.isUpdatePending).toBe(false);
+    }
+    expect(ws.calls()).toBe(1); // same values: no extra request
+  });
+
+  it("syncs an own period sensor again on reconnect (no request)", async () => {
+    const card = await mountCard(
+      { cost_entities: { month: MONTH }, dashboard_tiles: ["cost_month"] },
+      makeHass({ sensors: { [MONTH]: { state: "12", unit: "SEK" } } }),
+    );
+    expect(tileValues(card)).toEqual(["12 kr"]);
+    card.remove();
+    document.body.appendChild(card);
+    await card.updateComplete;
+    expect(tileValues(card)).toEqual(["12 kr"]); // fresh sync, no fetch
+  });
+
+  it("syncs cost items when the configuration changes", async () => {
+    const card = await mountCard(
+      { cost_entities: { month: MONTH }, dashboard_tiles: ["humidity"] },
+      makeHass({ sensors: { [MONTH]: { state: "12", unit: "SEK" } } }),
+    );
+    expect(tileValues(card)).toEqual([]);
+    card.setConfig({
+      type: "custom:sauna-card",
+      cost_entities: { month: MONTH },
+      dashboard_tiles: ["cost_month"],
+    });
+    await card.updateComplete;
+    expect(tileValues(card)).toEqual(["12 kr"]);
   });
 
   it("hides a period when the month shifts, even if the refetch fails", async () => {
@@ -602,16 +651,76 @@ describe("cost items in the badge", () => {
     expect(badgeText(badge)).toContain("7 kr");
 
     badge.remove();
-    document.body.appendChild(badge);
-    badge.hass = makeHass({
-      callWS: ws.callWS,
-      sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
-    });
+    document.body.appendChild(badge); // no new hass or config afterwards
     await badge.updateComplete;
     expect(ws.calls()).toBe(2);
     ws.resolve(1, { change: 9 });
     await settle(badge);
     expect(badgeText(badge)).toContain("9 kr");
+    expect(badge.isUpdatePending).toBe(false);
+  });
+
+  it("syncs cost items when the configuration changes", async () => {
+    const badge = await mountBadge(
+      {
+        content: "single",
+        single_item: "status",
+        cost_entities: { month: MONTH },
+      },
+      makeHass({ sensors: { [MONTH]: { state: "12", unit: "SEK" } } }),
+    );
+    expect(badgeText(badge)).not.toContain("12 kr");
+    badge.setConfig({
+      type: "custom:sauna-badge",
+      content: "single",
+      single_item: "cost_month",
+      cost_entities: { month: MONTH },
+    });
+    await badge.updateComplete;
+    expect(badgeText(badge)).toContain("12 kr");
+  });
+
+  it("reconnects with an own period sensor: shows it again, no request", async () => {
+    const badge = await mountBadge(
+      {
+        content: "single",
+        single_item: "cost_month",
+        cost_entities: { month: MONTH },
+      },
+      makeHass({ sensors: { [MONTH]: { state: "12", unit: "SEK" } } }),
+    );
+    expect(badgeText(badge)).toContain("12 kr");
+    badge.remove();
+    document.body.appendChild(badge);
+    await badge.updateComplete;
+    expect(badgeText(badge)).toContain("12 kr");
+    expect(badge.isUpdatePending).toBe(false);
+  });
+
+  it("does not loop or refetch for repeated updates with the same values", async () => {
+    const ws = deferredWS();
+    const badge = await mountBadge(
+      {
+        content: "single",
+        single_item: "cost_month",
+        cost_entities: { total: TOTAL },
+      },
+      makeHass({
+        callWS: ws.callWS,
+        sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+      }),
+    );
+    ws.resolve(0, { change: 7 });
+    await settle(badge);
+    for (let i = 0; i < 5; i++) {
+      badge.hass = makeHass({
+        callWS: ws.callWS,
+        sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+      });
+      await badge.updateComplete;
+      expect(badge.isUpdatePending).toBe(false);
+    }
+    expect(ws.calls()).toBe(1);
   });
 
   it("hides a period when the week shifts, even if the refetch fails", async () => {

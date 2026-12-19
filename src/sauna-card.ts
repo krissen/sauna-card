@@ -761,8 +761,11 @@ export class SaunaCard extends LitElement {
   override connectedCallback(): void {
     super.connectedCallback();
     // A disconnected element disposed its cost controller; reconnect revives it
-    // so the periods show and update again without a page reload.
+    // and asks for an update, so the readouts are synced again even when no new
+    // hass or config arrives (HA reuses the instance when a dashboard is
+    // edited or the card moves).
     if (this._costs.disposed) this._costs = this._newCostsController();
+    this.requestUpdate();
     window.addEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
   }
 
@@ -791,23 +794,26 @@ export class SaunaCard extends LitElement {
   // Drive the graph buffers BEFORE render (not in updated()), so a sample added
   // this beat is on screen the same beat — no one-frame lag and no extra render.
   protected override willUpdate(changed: PropertyValues): void {
+    if (!this.hass) return;
     // Also advance on a config change: re-pointing device_id / integration /
     // entity_map selects a different raw state, and without advancing here the
     // old device's armed latch would be applied to it (stale "ready"/on). The
     // latch's context key resets itself once advance() sees the new state.
-    if ((!changed.has("hass") && !changed.has("_config")) || !this.hass) return;
-    this._advanceLatchAndGraph();
+    if (changed.has("hass") || changed.has("_config")) {
+      this._advanceLatchAndGraph();
+    }
+    // The cost readouts follow every update, whatever triggered it: a hass
+    // change, a new config, a bare re-render (latch release), a reconnect or a
+    // clock-driven refresh. One place instead of an event-by-event call.
+    this._syncCosts(this._runningLatch.apply(this._rawState()));
   }
 
   // Advance the hold-phase latch once from the raw state, then drive the graph
-  // and the cost readouts with the latched state — before anything (graph,
-  // render) consumes _state().
+  // with the latched state.
   private _advanceLatchAndGraph(): void {
     const raw = this._rawState();
     this._runningLatch.advance(raw);
-    const s = this._runningLatch.apply(raw);
-    this._trackGraph(s);
-    this._syncCosts(s);
+    this._trackGraph(this._runningLatch.apply(raw));
   }
 
   // Feed the cost layer with the current sources and the figures this layout
@@ -876,13 +882,11 @@ export class SaunaCard extends LitElement {
   // still-running last sample instead of releasing.
   private _reflectLatchRelease(): void {
     if (!this.hass) return;
-    // One released state for everything that reads it: the graph and the cost
-    // readouts (their start figure only exists while the sauna is off). Do not
-    // advance() here: that could re-arm from a still-running last sample
-    // instead of releasing.
-    const s = this._runningLatch.apply(this._rawState());
-    this._trackGraph(s);
-    this._syncCosts(s);
+    // Re-run the graph with the released state (the held → off transition
+    // opens the cool-down anchor/history); the cost readouts are synced by
+    // willUpdate on the re-render this requests. Do not advance() here: that
+    // could re-arm from a still-running last sample instead of releasing.
+    this._trackGraph(this._runningLatch.apply(this._rawState()));
     this.requestUpdate();
   }
 

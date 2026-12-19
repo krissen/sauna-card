@@ -269,16 +269,16 @@ export class SaunaBadge extends LitElement {
     const cur = this._rawState();
     if (!cur || sessionKey(cur) !== key) return;
     this._runningLatch.notifyStopped();
-    // No hass update follows this event: refresh the cost readouts from the
-    // released state here, like the card does.
-    this._syncCosts();
+    // The re-render syncs the cost readouts from the released state.
     this.requestUpdate();
   };
 
   override connectedCallback(): void {
     super.connectedCallback();
-    // Revive the cost controller after a disconnect (see the field comment).
+    // Revive the cost controller after a disconnect and request an update, so
+    // the readouts are synced again even without a new hass or config.
     if (this._costs.disposed) this._costs = this._newCostsController();
+    this.requestUpdate();
     window.addEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
   }
 
@@ -295,8 +295,12 @@ export class SaunaBadge extends LitElement {
   // old device's armed latch must not be applied to it (the latch's context key
   // resets itself once advance() sees the new state).
   protected override willUpdate(changed: PropertyValues): void {
-    if ((!changed.has("hass") && !changed.has("_config")) || !this.hass) return;
-    this._runningLatch.advance(this._rawState());
+    if (!this.hass) return;
+    if (changed.has("hass") || changed.has("_config")) {
+      this._runningLatch.advance(this._rawState());
+    }
+    // Sync on every update, whatever triggered it (hass, config, a latch
+    // release, a reconnect): one place instead of an event-by-event call.
     this._syncCosts();
   }
 
