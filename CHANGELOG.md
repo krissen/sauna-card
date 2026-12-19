@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
-- **Statistics-only cards.** A new `show_main` option (on by default) hides the main area: the big temperature, target, progress bar or dial, graphs and every control. Only the header and the selected tiles remain, so one card can run the sauna while another shows statistics. It has no effect in the compact layout. Refs #54.
+- **Statistics-only cards.** A new `show_main` option (on by default) hides the main area: the big temperature, target, progress bar or dial, graphs and every control. Only the header and the selected tiles remain, so one card can run the sauna while another shows statistics. It has no effect in the compact layout. `show_status: false` also hides the status badge in the header. Refs #54.
 - **Fahrenheit support.** The card and badge now show temperatures in the unit set in Home Assistant, and the target steps by about 5 °F. Starting a session with Home Assistant set to °F could previously request a higher temperature than the one shown. Refs #41, thanks to @jcotney for the report.
 
 ### Fixed
