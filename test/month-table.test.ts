@@ -481,9 +481,16 @@ describe("the month table in the card", () => {
 describe("month cells match the tiles", () => {
   const tr = (key: string, vars?: Record<string, string | number>): string =>
     t(key, "en", vars);
-  const cost = { lang: "en", currency: "SEK", decimals: 0 };
+  const cost = {
+    lang: "en",
+    number: { locale: "en" },
+    currency: "SEK",
+    decimals: 0,
+  };
   const base = {
     integration: "",
+    // The card folds this in; English here so the comparisons are stable.
+    numberDisplay: { locale: "en" },
     deviceId: "",
     serviceDeviceId: "",
     available: true,
@@ -499,9 +506,14 @@ describe("month cells match the tiles", () => {
       { ...base, sessionStats: { month: v } },
       tr,
     )!;
-    expect(formatMonthValue("sessions", v, { lang: "en", tr, cost })).toBe(
-      withUnit(tile),
-    );
+    expect(
+      formatMonthValue("sessions", v, {
+        lang: "en",
+        tr,
+        number: { locale: "en" },
+        cost,
+      }),
+    ).toBe(withUnit(tile));
   });
 
   it.each(VALUES)("energy %s matches energy_month", (v) => {
@@ -509,9 +521,14 @@ describe("month cells match the tiles", () => {
       { ...base, energyStats: { month: v } },
       tr,
     )!;
-    expect(formatMonthValue("energy", v, { lang: "en", tr, cost })).toBe(
-      withUnit(tile),
-    );
+    expect(
+      formatMonthValue("energy", v, {
+        lang: "en",
+        tr,
+        number: { locale: "en" },
+        cost,
+      }),
+    ).toBe(withUnit(tile));
   });
 
   it.each(VALUES)("sauna time %s matches time_month", (v) => {
@@ -519,9 +536,14 @@ describe("month cells match the tiles", () => {
       { ...base, timeStats: { month: v } },
       tr,
     )!;
-    expect(formatMonthValue("sauna_time", v, { lang: "en", tr, cost })).toBe(
-      withUnit(tile),
-    );
+    expect(
+      formatMonthValue("sauna_time", v, {
+        lang: "en",
+        tr,
+        number: { locale: "en" },
+        cost,
+      }),
+    ).toBe(withUnit(tile));
   });
 
   it.each(VALUES)("cost %s matches cost_month", (v) => {
@@ -530,17 +552,39 @@ describe("month cells match the tiles", () => {
       { ...base, costs: { month: shown } },
       tr,
     )!;
-    expect(formatMonthValue("cost", v, { lang: "en", tr, cost })).toBe(
-      withUnit(tile),
-    );
     expect(
-      formatMonthValue("cost_per_session", v, { lang: "en", tr, cost }),
+      formatMonthValue("cost", v, {
+        lang: "en",
+        tr,
+        number: { locale: "en" },
+        cost,
+      }),
+    ).toBe(withUnit(tile));
+    expect(
+      formatMonthValue("cost_per_session", v, {
+        lang: "en",
+        tr,
+        number: { locale: "en" },
+        cost,
+      }),
     ).toBe(shown.text);
+  });
+
+  it("writes the cells in the number format it is given", () => {
+    // Not the runtime's: the display passed in decides mark and grouping.
+    const opts = { lang: "en", tr, number: { locale: "en" }, cost };
+    expect(formatMonthValue("sessions", 123456.789, opts)).toBe("123,457");
+    expect(formatMonthValue("energy", 12.34, opts)).toBe("12.3 kWh");
   });
 
   it("never renders 60 minutes inside an hour", () => {
     expect(
-      formatMonthValue("sauna_time", 1.999, { lang: "en", tr, cost }),
+      formatMonthValue("sauna_time", 1.999, {
+        lang: "en",
+        tr,
+        number: { locale: "en" },
+        cost,
+      }),
     ).toBe("2 h");
   });
 

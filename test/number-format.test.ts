@@ -78,7 +78,16 @@ const FORMATS = [
   "none",
   undefined,
 ] as const;
-const LANGS = ["sv", "fi", "de", "en"];
+/** The card's language and Home Assistant's, including the two that differ:
+ * "language" follows the card's. */
+const PAIRS: Array<[card: string, ha: string]> = [
+  ["sv", "sv"],
+  ["fi", "fi"],
+  ["de", "de"],
+  ["en", "en"],
+  ["fi", "en"],
+  ["en", "fi"],
+];
 
 /** The locale the user's choice resolves to, by hand. */
 function localeOf(format: string | undefined, lang: string): string {
@@ -180,8 +189,8 @@ afterEach(() => {
 
 describe("number format matrix", () => {
   for (const format of FORMATS) {
-    for (const lang of LANGS) {
-      it(`${format ?? "missing"} x ${lang}`, async () => {
+    for (const [lang, haLang] of PAIRS) {
+      it(`${format ?? "missing"} x card ${lang}, HA ${haLang}`, async () => {
         const card = new SaunaCard();
         card.setConfig({
           type: "custom:sauna-card",
@@ -195,10 +204,11 @@ describe("number format matrix", () => {
           cost_entities: { total: "sensor.cost" },
           cost_decimals: 1,
           show_cost_currency: false,
+          language: lang,
         } as Partial<SaunaCardConfig>);
         document.body.appendChild(card);
         mounted.push(card);
-        card.hass = makeHass(format, lang, "0.5");
+        card.hass = makeHass(format, haLang, "0.5");
         await card.updateComplete;
         const values = (): string[] =>
           [...card.shadowRoot!.querySelectorAll(".tile .v")].map((el) =>
@@ -224,7 +234,7 @@ describe("number format matrix", () => {
           ),
         ]);
         // The same tile with a larger value: grouping appears.
-        card.hass = makeHass(format, lang, "1234.5");
+        card.hass = makeHass(format, haLang, "1234.5");
         await card.updateComplete;
         expect(values()[0], "1234.5").toBe(
           `${expected(

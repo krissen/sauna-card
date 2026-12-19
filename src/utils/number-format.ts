@@ -34,7 +34,10 @@ export function numberDisplay(
   hass: Hass | undefined,
   lang: string,
 ): NumberDisplay {
-  const language = hass?.locale?.language ?? lang;
+  // "language" (and a missing format) means the card's language: it is Home
+  // Assistant's language unless the user chose another for the card. The other
+  // formats are explicit choices and apply whatever the language.
+  const language = lang;
   const format = hass?.locale?.number_format;
   const locale = numberFormatLocale({ language, number_format: format });
   return {

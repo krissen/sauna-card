@@ -5,6 +5,7 @@
 
 import type {
   CostDisplay,
+  NumberDisplay,
   CostEntities,
   CostKey,
   Hass,
@@ -91,10 +92,9 @@ export function numericEntityState(
 export interface CostFormatOptions {
   /** The card's language, for Intl.NumberFormat. */
   lang: string;
-  /** The Intl locale from the user's number format (defaults to the language). */
-  locale?: string;
-  /** The "none" number format: no grouping. */
-  plain?: boolean;
+  /** How to write the number: the user's number format. Mandatory, so no
+   * call site can forget it. */
+  number: NumberDisplay;
   /** Configured currency, or "auto"/undefined to follow the source. */
   currency?: string;
   /** Show the currency at all (default true). */
@@ -146,11 +146,13 @@ export function formatCost(
       : 0;
   // The "none" number format: plain digits, no grouping, written in en-US
   // (HA's rule), whatever the language.
-  const lang = opts.plain ? "en-US" : (opts.locale ?? opts.lang ?? "en");
+  const lang = opts.number.plain
+    ? "en-US"
+    : (opts.number.locale ?? opts.lang ?? "en");
   const plain = new Intl.NumberFormat(lang, {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
-    ...(opts.plain ? { useGrouping: false } : {}),
+    ...(opts.number.plain ? { useGrouping: false } : {}),
   }).format(value);
   if (opts.showCurrency === false) return { text: plain };
   const currency =
@@ -160,7 +162,7 @@ export function formatCost(
   if (!currency) return { text: plain };
   return {
     text:
-      formatWithCurrency(value, currency, lang, decimals, opts.plain) ??
+      formatWithCurrency(value, currency, lang, decimals, opts.number.plain) ??
       `${plain} ${currency}`,
   };
 }
@@ -293,8 +295,7 @@ export class CostsController {
         decimals: opts.decimals,
         sensorUnit: entityUnit(hass, source),
         hassCurrency: hass?.config?.currency,
-        locale: numberDisplay(hass, this._lang).locale,
-        plain: numberDisplay(hass, this._lang).plain,
+        number: numberDisplay(hass, this._lang),
       });
       if (source) entities[costEntityKey(key)] = source;
     }

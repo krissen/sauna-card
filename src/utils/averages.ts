@@ -264,8 +264,7 @@ export class AverageController {
         const num = numberDisplay(this._hass, this._opts.lang);
         out.cost = formatCost(avg, {
           lang: this._opts.lang,
-          locale: num.locale,
-          plain: num.plain,
+          number: num,
           currency: opts.currency,
           showCurrency: opts.showCurrency,
           decimals: opts.decimals,

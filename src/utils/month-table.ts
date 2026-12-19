@@ -12,6 +12,7 @@ import type {
   MonthTableColumn,
   SaunaCardConfig,
   SaunaState,
+  NumberDisplay,
 } from "../types";
 import { StatisticTracker, periodStart, type FetchOutcome } from "./statistics";
 import {
@@ -27,6 +28,7 @@ import {
   type TFn,
 } from "../status";
 import { zonedParts, zonedTimeToUtc } from "./time-zone";
+import { numberDisplay } from "./number-format";
 
 /** A column of the month table, in the natural order. */
 export type MonthColumnKey = MonthTableColumn;
@@ -419,6 +421,7 @@ export function monthCostOptions(
   const total = cost?.total || undefined;
   return {
     lang,
+    number: numberDisplay(hass, lang),
     currency: config.cost_currency,
     showCurrency: config.show_cost_currency,
     decimals: config.cost_decimals,
@@ -430,6 +433,8 @@ export function monthCostOptions(
 export interface MonthFormatOptions {
   lang: string;
   tr: TFn;
+  /** How to write the numbers (the card's number format). */
+  number: NumberDisplay;
   cost: CostFormatOptions;
 }
 
@@ -444,8 +449,8 @@ export function formatMonthValue(
   o: MonthFormatOptions,
 ): string | undefined {
   if (v === undefined) return undefined;
-  if (col === "sessions") return formatSessions(v);
-  if (col === "energy") return `${formatEnergy(v)} kWh`;
+  if (col === "sessions") return formatSessions(v, o.number);
+  if (col === "energy") return `${formatEnergy(v, o.number)} kWh`;
   if (col === "sauna_time") return formatDuration(v, o.tr);
   return formatCost(v, o.cost).text;
 }

@@ -2428,6 +2428,7 @@ export class SaunaCard extends LitElement {
     return formatMonthValue(col, v, {
       lang: this._lang,
       tr: this._t,
+      number: this._numberDisplay,
       cost: monthCostOptions(this.hass, this._config, this._lang, current),
     });
   }

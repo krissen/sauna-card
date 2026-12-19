@@ -66,8 +66,9 @@ export function resolveTimeZone(
 /** Resolve the display settings from hass and the card's language. */
 export function timeDisplay(hass: Hass | undefined, lang: string): TimeDisplay {
   const locale: TimeLocale = {
-    // The card's language stands in when Home Assistant gives none.
-    language: hass?.locale?.language ?? lang,
+    // "language" follows the card's language, which is Home Assistant's unless
+    // the user chose another for the card.
+    language: lang,
     time_format: hass?.locale?.time_format,
     time_zone: hass?.locale?.time_zone,
   };
