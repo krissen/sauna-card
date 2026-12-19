@@ -268,6 +268,66 @@ describe("cost items in the card", () => {
     expect(btn.textContent?.trim()).toBe("Starta session");
   });
 
+  it.each(["status-dashboard", "thermostat-hero", "compact"] as const)(
+    "shows the start cost in the %s layout's button",
+    async (layout) => {
+      const card = await mountCard(
+        {
+          layout,
+          cost_entities: { start: START },
+          dashboard_tiles: [],
+          hero_items: [],
+        },
+        makeHass({ sensors: { [START]: { state: "25", unit: "SEK" } } }),
+      );
+      const btn = card.shadowRoot!.querySelector(".cta button")!;
+      expect(norm(btn.querySelector(".cost")?.textContent)).toBe("(25 kr)");
+    },
+  );
+
+  it("hides the button cost when the start sensor is unavailable", async () => {
+    const card = await mountCard(
+      { cost_entities: { start: START }, dashboard_tiles: [] },
+      makeHass({ sensors: { [START]: { state: "unavailable" } } }),
+    );
+    const btn = card.shadowRoot!.querySelector(".cta button")!;
+    expect(btn.querySelector(".cost")).toBeNull();
+  });
+
+  it("formats the button cost with the cost options", async () => {
+    const hass = makeHass({
+      sensors: { [START]: { state: "25", unit: "SEK" } },
+    });
+    const card = await mountCard(
+      {
+        cost_entities: { start: START },
+        dashboard_tiles: [],
+        cost_decimals: 2,
+      },
+      hass,
+    );
+    let btn = card.shadowRoot!.querySelector(".cta button")!;
+    expect(norm(btn.querySelector(".cost")?.textContent)).toBe("(25,00 kr)");
+    card.setConfig({
+      type: "custom:sauna-card",
+      cost_entities: { start: START },
+      dashboard_tiles: [],
+      show_cost_currency: false,
+    });
+    await card.updateComplete;
+    btn = card.shadowRoot!.querySelector(".cta button")!;
+    expect(norm(btn.querySelector(".cost")?.textContent)).toBe("(25)");
+    card.setConfig({
+      type: "custom:sauna-card",
+      cost_entities: { start: START },
+      dashboard_tiles: [],
+      cost_currency: "mynt",
+    });
+    await card.updateComplete;
+    btn = card.shadowRoot!.querySelector(".cta button")!;
+    expect(norm(btn.querySelector(".cost")?.textContent)).toBe("(25 mynt)");
+  });
+
   it("reconnects: periods show and update again after disconnect/connect", async () => {
     const ws = deferredWS({ "history/history_during_period": {} });
     const hass = makeHass({
