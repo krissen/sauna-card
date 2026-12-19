@@ -1208,11 +1208,13 @@ export class SaunaCard extends LitElement {
    * 20 minutes get no forecast. Returns epoch ms.
    */
   private _forecastReadyAt(s: SaunaState, now: number): number | undefined {
+    const clock = s.readyAtIso === undefined ? NaN : Date.parse(s.readyAtIso);
     return forecastReadyAt({
       now,
       start: this._sessionStart.start,
       heatUpMin: s.heatUpMinutes,
       etaMin: this._eta(s),
+      readyAtMs: Number.isFinite(clock) ? clock : undefined,
     });
   }
 

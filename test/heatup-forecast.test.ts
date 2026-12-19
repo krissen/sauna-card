@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { SaunaCard } from "../src/sauna-card";
-import { SessionStartTracker } from "../src/utils/ready-time";
+import { forecastReadyAt, SessionStartTracker } from "../src/utils/ready-time";
 import { SaunaBadge } from "../src/sauna-badge";
-import type { Hass, HassEntityState } from "../src/types";
+import type { Hass, HassEntityState, SaunaState } from "../src/types";
 import rawFixture from "./fixtures/heatup-session.json";
 
 // One real warm-up, recorded as (minute, °C) and (minute, time_to_ready).
@@ -1636,4 +1636,103 @@ describe("ready label sits at its time on the axis", () => {
       }
     });
   }
+});
+
+describe("forecast fallbacks", () => {
+  const NOW = T0;
+  const START = NOW - 60 * MIN; // past the early window for heatUp 30
+  const clockMs = (kind: "exists" | "missing" | "passed" | "unreadable") =>
+    kind === "exists"
+      ? NOW + 40 * MIN
+      : kind === "missing"
+        ? undefined
+        : kind === "passed"
+          ? NOW - 10 * MIN
+          : NaN;
+
+  for (const minutes of [undefined, 25] as const) {
+    for (const clock of [
+      "exists",
+      "missing",
+      "passed",
+      "unreadable",
+    ] as const) {
+      for (const startKnown of [true, false]) {
+        it(`minutes ${minutes ?? "missing"} × clock ${clock} × start ${
+          startKnown ? "known" : "unknown"
+        }`, () => {
+          const c = clockMs(clock);
+          const readyAtMs =
+            c !== undefined && Number.isFinite(c) ? c : undefined;
+          const got = forecastReadyAt({
+            now: NOW,
+            start: startKnown ? START : undefined,
+            heatUpMin: 30,
+            etaMin: minutes,
+            readyAtMs,
+          });
+          // Reference: minutes first, else a valid future clock.
+          const eta =
+            minutes ??
+            (readyAtMs !== undefined && readyAtMs > NOW
+              ? (readyAtMs - NOW) / 60000
+              : undefined);
+          expect(got).toBe(eta === undefined ? undefined : NOW + eta * 60000);
+        });
+      }
+    }
+  }
+
+  it("keeps the warm-up window ahead of a passed clock", () => {
+    expect(
+      forecastReadyAt({
+        now: NOW,
+        start: NOW - 2 * MIN,
+        heatUpMin: 90,
+        readyAtMs: NOW - 10 * MIN,
+      }),
+    ).toBe(NOW - 2 * MIN + 90 * MIN);
+  });
+
+  it("puts a clock-only ready time into the display state (card and badge)", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW));
+    try {
+      const s = {
+        integration: "manual",
+        deviceId: "d1",
+        serviceDeviceId: "d1",
+        available: true,
+        status: "heating",
+        currentTemp: 40,
+        targetTemp: 72,
+        heatUpMinutes: 90,
+        readyAtIso: new Date(NOW + 40 * MIN).toISOString(),
+        entities: {},
+      } as unknown as SaunaState;
+      const hass = {
+        states: {},
+        config: { unit_system: { temperature: "°C" } },
+      } as unknown as Hass;
+      const card = new SaunaCard() as unknown as {
+        hass: Hass;
+        _sessionStart: { _start?: number };
+        _displayState(s: SaunaState): SaunaState;
+      };
+      card.hass = hass;
+      card._sessionStart._start = NOW - 60 * MIN;
+      expect(card._displayState(s).readyAtIso).toBe(s.readyAtIso);
+
+      const badge = new SaunaBadge() as unknown as {
+        hass: Hass;
+        _sessionStart: { _start?: number };
+        _displayState(s: SaunaState): SaunaState;
+      };
+      badge.hass = hass;
+      badge._sessionStart._start = NOW - 60 * MIN;
+      expect(badge._displayState(s).readyAtIso).toBe(s.readyAtIso);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

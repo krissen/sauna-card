@@ -302,11 +302,13 @@ export class SaunaBadge extends LitElement {
         ? undefined
         : now + s.readyEtaMinutes * 60000;
     }
+    const clock = s.readyAtIso === undefined ? NaN : Date.parse(s.readyAtIso);
     return forecastReadyAt({
       now,
       start,
       heatUpMin: s.heatUpMinutes,
       etaMin: s.readyEtaMinutes,
+      readyAtMs: Number.isFinite(clock) ? clock : undefined,
     });
   }
 

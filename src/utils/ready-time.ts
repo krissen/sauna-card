@@ -21,8 +21,16 @@ export function forecastReadyAt(opts: {
   start?: number;
   heatUpMin?: number;
   etaMin?: number;
+  /** The integration's clock time, used only when there is no minute estimate
+   * and it is a valid time in the future. */
+  readyAtMs?: number;
 }): number | undefined {
-  const { now, start, heatUpMin, etaMin } = opts;
+  const { now, start, heatUpMin } = opts;
+  const etaMin =
+    opts.etaMin ??
+    (opts.readyAtMs !== undefined && opts.readyAtMs > now
+      ? (opts.readyAtMs - now) / 60000
+      : undefined);
   const hasHeatUp = heatUpMin !== undefined && heatUpMin > 0;
   const earlyMs = hasHeatUp ? (heatUpMin / 4) * 60000 : 20 * 60000;
   if (start !== undefined && now - start < earlyMs) {
