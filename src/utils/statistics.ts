@@ -1,0 +1,269 @@
+// Recorder statistics, independent of what they are used for: a one-shot fetch
+// of one statistic's change over a period, plus a small tracker that keeps the
+// number of requests down while hass updates arrive several times a second.
+//
+// Uses the WebSocket command `recorder/statistic_during_period`. Verified
+// against Home Assistant core's recorder websocket_api (`statistic_id`,
+// `types`, and the period schema from PERIOD_SCHEMA / resolve_period in
+// homeassistant/components/recorder/util.py) and the frontend's own
+// `fetchStatistic` (src/data/recorder.ts), which types the response as
+// `{ change?: number | null, mean?, min?, max? }`.
+
+import type { Hass, HassWsMessage } from "../types";
+
+/** A period to aggregate over: a local calendar period or a rolling window. */
+export type StatisticPeriod =
+  | { calendar: "week" | "month" | "year" }
+  | { days: number };
+
+/**
+ * The WebSocket message for one statistic's change over one period. Exported
+ * so tests can pin the wire format.
+ */
+export function statisticRequest(
+  statisticId: string,
+  period: StatisticPeriod,
+): HassWsMessage {
+  return {
+    type: "recorder/statistic_during_period",
+    statistic_id: statisticId,
+    types: ["change"],
+    ...("calendar" in period
+      ? { calendar: { period: period.calendar } }
+      : { rolling_window: { duration: { days: period.days } } }),
+  };
+}
+
+/**
+ * Fetch the change of one statistic over one period, or null when it cannot be
+ * read (no websocket support, the statistic has no value, or the call fails).
+ * Callers treat null as "no value", never as zero.
+ */
+export async function fetchStatisticChange(
+  hass: Hass | undefined,
+  statisticId: string,
+  period: StatisticPeriod,
+): Promise<number | null> {
+  if (!hass?.callWS) return null;
+  let res: { change?: number | null } | undefined;
+  try {
+    res = await hass.callWS<{ change?: number | null } | undefined>(
+      statisticRequest(statisticId, period),
+    );
+  } catch {
+    return null;
+  }
+  const change = res?.change;
+  return typeof change === "number" && Number.isFinite(change) ? change : null;
+}
+
+/**
+ * Identity of the period containing `now`: stable inside one calendar week,
+ * month or year, so a shift can be told apart from a value refresh. Rolling
+ * windows have no boundary and keep one key (they move with the clock).
+ */
+export function periodKey(period: StatisticPeriod, now: Date): string {
+  if ("days" in period) return `rolling:${period.days}`;
+  const y = now.getFullYear();
+  if (period.calendar === "year") return `year:${y}`;
+  if (period.calendar === "month") return `month:${y}-${now.getMonth()}`;
+  // Week: Monday-based, matching Home Assistant's default first weekday.
+  const d = new Date(y, now.getMonth(), now.getDate());
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return `week:${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+/** What one tracker slot should show. */
+export interface StatisticQuery {
+  statisticId: string;
+  period: StatisticPeriod;
+  /**
+   * Extra identity, such as a total that moved. When it changes the query is
+   * fetched again; when it does not, a request already made is reused.
+   */
+  token?: string;
+}
+
+export interface StatisticTrackerOptions {
+  /** Minimum time between two requests for one slot (ms). Default 10 s. */
+  minInterval?: number;
+  /** Revalidate a settled slot this often, so lagging statistics catch up (ms).
+   * Default 5 minutes, Home Assistant's own statistics interval. */
+  refreshInterval?: number;
+}
+
+interface Slot {
+  periodKey: string;
+  query: StatisticQuery;
+  /** Key of the request the inputs currently call for. */
+  desired: string;
+  /** Key of the last request fired (cleared by the refresh timer). */
+  fired?: string;
+  /** Key of the request currently on the wire. */
+  inflight?: string;
+  value?: number;
+  failed: boolean;
+  lastFetchAt: number;
+  fetchTimer?: ReturnType<typeof setTimeout>;
+  refreshTimer?: ReturnType<typeof setTimeout>;
+}
+
+const DEFAULT_MIN_INTERVAL = 10_000;
+const DEFAULT_REFRESH_INTERVAL = 5 * 60_000;
+
+/**
+ * Keeps one statistic query per slot up to date with as few requests as
+ * possible:
+ *
+ * - a request is only made when its identity (statistic, period, token) changes;
+ * - at most one request per slot is on the wire, and they are spaced by
+ *   `minInterval`;
+ * - a late answer for an old identity is dropped, so it never overwrites a
+ *   newer one;
+ * - a failed request keeps the last known value for the same period, and a
+ *   period shift starts from nothing;
+ * - a settled slot is revalidated every `refreshInterval`, because recorder
+ *   statistics can lag the sensor by a few minutes.
+ */
+export class StatisticTracker {
+  private _slots = new Map<string, Slot>();
+  private _hass?: Hass;
+  private _minInterval: number;
+  private _refreshInterval: number;
+  private _disposed = false;
+
+  constructor(
+    private _onUpdate: () => void,
+    opts: StatisticTrackerOptions = {},
+  ) {
+    this._minInterval = opts.minInterval ?? DEFAULT_MIN_INTERVAL;
+    this._refreshInterval = opts.refreshInterval ?? DEFAULT_REFRESH_INTERVAL;
+  }
+
+  /**
+   * Point a slot at its current query (undefined hides the slot) and fetch if
+   * the inputs changed. Called on every hass update; cheap when nothing moved.
+   */
+  sync(
+    hass: Hass | undefined,
+    slotId: string,
+    query: StatisticQuery | undefined,
+    now = Date.now(),
+  ): void {
+    if (this._disposed) return;
+    this._hass = hass;
+    if (!query || !hass?.callWS) {
+      this._clear(slotId);
+      return;
+    }
+    const pk = periodKey(query.period, new Date(now));
+    let slot = this._slots.get(slotId);
+    if (slot && slot.periodKey !== pk) {
+      // A new period starts from nothing: the last period's value (or error)
+      // must never carry over.
+      this._clear(slotId);
+      slot = undefined;
+    }
+    if (!slot) {
+      slot = {
+        periodKey: pk,
+        query,
+        desired: "",
+        failed: false,
+        lastFetchAt: -Infinity,
+      };
+      this._slots.set(slotId, slot);
+    }
+    slot.query = query;
+    slot.desired = `${query.statisticId}|${pk}|${query.token ?? ""}`;
+    this._maybeFetch(slotId, slot, now);
+  }
+
+  /** The last successfully read value for a slot, if any. */
+  value(slotId: string): number | undefined {
+    return this._slots.get(slotId)?.value;
+  }
+
+  /** Whether the latest request for a slot failed. */
+  failed(slotId: string): boolean {
+    return this._slots.get(slotId)?.failed ?? false;
+  }
+
+  /** Cancel every pending request timer. The tracker is unusable afterwards. */
+  dispose(): void {
+    this._disposed = true;
+    for (const id of [...this._slots.keys()]) this._clear(id);
+  }
+
+  private _clear(slotId: string): void {
+    const slot = this._slots.get(slotId);
+    if (!slot) return;
+    if (slot.fetchTimer !== undefined) clearTimeout(slot.fetchTimer);
+    if (slot.refreshTimer !== undefined) clearTimeout(slot.refreshTimer);
+    this._slots.delete(slotId);
+  }
+
+  private _isCurrent(slotId: string, slot: Slot): boolean {
+    return this._slots.get(slotId) === slot;
+  }
+
+  private _maybeFetch(slotId: string, slot: Slot, now: number): void {
+    if (!this._isCurrent(slotId, slot)) return;
+    if (slot.desired === slot.fired || slot.inflight !== undefined) return;
+    const wait = this._minInterval - (now - slot.lastFetchAt);
+    if (wait > 0) {
+      if (slot.fetchTimer === undefined) {
+        slot.fetchTimer = setTimeout(() => {
+          slot.fetchTimer = undefined;
+          this._maybeFetch(slotId, slot, Date.now());
+        }, wait);
+      }
+      return;
+    }
+    this._fire(slotId, slot, now);
+  }
+
+  private _fire(slotId: string, slot: Slot, now: number): void {
+    const rk = slot.desired;
+    const hass = this._hass;
+    slot.fired = rk;
+    slot.inflight = rk;
+    slot.lastFetchAt = now;
+    void fetchStatisticChange(
+      hass,
+      slot.query.statisticId,
+      slot.query.period,
+    ).then((v) => {
+      if (slot.inflight !== rk) return;
+      slot.inflight = undefined;
+      if (!this._isCurrent(slotId, slot)) return;
+      if (slot.desired !== rk) {
+        // A newer identity arrived while this one was out; fetch that instead.
+        this._maybeFetch(slotId, slot, Date.now());
+        return;
+      }
+      if (v === null) {
+        // An error keeps the last known value for this period (never zero).
+        slot.failed = true;
+      } else {
+        slot.failed = false;
+        if (v !== slot.value) {
+          slot.value = v;
+          this._onUpdate();
+        }
+      }
+      this._scheduleRefresh(slotId, slot);
+    });
+  }
+
+  private _scheduleRefresh(slotId: string, slot: Slot): void {
+    if (slot.refreshTimer !== undefined) return;
+    slot.refreshTimer = setTimeout(() => {
+      slot.refreshTimer = undefined;
+      if (!this._isCurrent(slotId, slot)) return;
+      // Force the same query out again: the recorder may have caught up since.
+      slot.fired = undefined;
+      this._maybeFetch(slotId, slot, Date.now());
+    }, this._refreshInterval);
+  }
+}
