@@ -1,10 +1,10 @@
 # Sauna costs
 
-The card and the badge can show what the sauna costs: what a session would cost if it started now, and what it has cost over a week, a month, a year, a rolling window or in total. They never compute a cost from energy and a price themselves. Every amount comes from a sensor you choose, so the numbers follow your own electricity contract, corrections and invoicing.
+The card (and badge) can show costs for the sauna, both what a session would cost if it started now and what it has cost over a week, a month, a year, a rolling window or in total. The card must be provided with sensors that have the relevant data. This page gives an example of a complete set of cost sensors in Home Assistant, as a single package. The example values (electricity price 0.85 kr/kWh, energy tax 0.40 kr/kWh, 25 % VAT, power fee 60 kr/kW, a sauna that raises the month's peak by 4.5 kW and an average session of 14 kWh) would obviously be replaced by your own.
 
-This page builds one complete set of cost sensors in Home Assistant, as a single package. The example values (electricity price 0.85 kr/kWh, energy tax 0.40 kr/kWh, 25 % VAT, power fee 60 kr/kW, a sauna that raises the month's peak by 4.5 kW and an average session of 14 kWh) only make the package run. Replace them with your own.
+The sensors could well be constructed in other ways. If you have suggestions for improvements, I'd love to hear them. File an issue and show how you've set it up.
 
-The helpers that hold settings keep an `initial` value, and Home Assistant applies it at every restart. Change those values in the YAML, not in the UI: a UI change is lost when Home Assistant restarts. The meter and the running total have no `initial`, so they restore their last value instead.
+In the examples, the helpers that hold settings keep an `initial` value, and Home Assistant applies it at every restart. Change those values in the YAML, not in the UI, since a UI change is lost when Home Assistant restarts. The meter and the running total have no `initial`, so they restore their last value instead.
 
 | Sensor | What it is |
 | --- | --- |
@@ -16,13 +16,13 @@ The helpers that hold settings keep an `initial` value, and Home Assistant appli
 
 ## 1. The price per kWh
 
-A price is rarely one number. The package defines the parts as helpers, a spot price, an energy tax and a VAT percentage, and one template sensor that adds them up: (0.85 + 0.40) × 1.25 = 1.5625 kr/kWh. If your contract has transfer fees or other parts, add another helper and include it in the same sum.
+A price is rarely one single number. The package defines the parts as helpers, a spot price, an energy tax and a VAT percentage, and one template sensor that adds them up: (0.85 + 0.40) × 1.25 = 1.5625 kr/kWh. If your contract has transfer fees or other parts, add another helper and include it in the same sum.
 
 ## 2. What a session would cost if started now
 
 The estimate is the average session's energy times the price. With 14 kWh per session it is 14 × 1.5625 = 21.88 kr. A power fee is charged on the month's measured peak, and the sauna only raises that peak on the month's first session: adding 4.5 kW at 60 kr/kW makes that first session 270 kr more expensive, 291.88 kr in all. Later sessions in the same month show only 21.88 kr, because `sensor.sauna_cost_month` is no longer zero. The `sensor.sauna_cost_if_started_now` sensor has no `state_class`: it is a momentary estimate, not a meter, so it gets no statistics.
 
-## 3. A total cost that only grows
+## 3. A total cost
 
 The total is an accumulator. Every time the sauna's energy meter moves, the difference is priced and added to a helper, and a template sensor over that helper carries `state_class: total`. That state class is what makes Home Assistant keep long-term statistics for it, so the card can ask for a week, a month or a year of it.
 
