@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   thanks to @g33km4n for the report and the fix.
 
 ### Changed
+- **Language corrections.** The Finnish and German texts are more idiomatic: the idle state is Toimeton, the last session is Viimeisin saunominen, the ETA reads Lämpenee, and German says Kostenposten, Ein/Aus, Stunden gesamt and hyphenated relay labels. Three unused translation keys were removed. Refs #56.
 - **Label wording.** The session labels now use one word per language: pass in Swedish, Saunagang in German and saunominen in Finnish, the last session's peak label says what it measures, and the door text no longer promises that every heater refuses a start with the door open. Refs #56.
 - **Heads-up for Fahrenheit users:** `cooldown_target_temp` is now read in Home Assistant's unit. If you use °F and have set it in °C, convert it: 25 becomes 77. Nothing changes if you use °C.
 
