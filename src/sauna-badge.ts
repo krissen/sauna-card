@@ -15,6 +15,7 @@ import type {
   BadgeVisual,
   BadgeLabelPosition,
   CostKey,
+  CustomTile,
 } from "./types";
 import { pickIntegration } from "./adapter-registry";
 import {
@@ -28,6 +29,14 @@ import {
 import { detectLang, t } from "./i18n";
 import { fireMoreInfo } from "./utils/more-info";
 import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
+import {
+  entityDisplayName,
+  entityIcon,
+  formatEntityState,
+  iconTemplate,
+  isCustomTile,
+  visibleEntityState,
+} from "./utils/tile-entries";
 import {
   RunningLatch,
   SESSION_STOPPED_EVENT,
@@ -61,11 +70,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /** A single rendered value (icon + optional value + gauge progress). */
 interface Unit {
-  icon: string;
+  icon: string | TemplateResult;
   value: ItemValue | null;
   progress?: number;
   statusTinted: boolean;
-  labelKey: string;
+  /** Already translated label shown when the badge's labels are on. */
+  label: string;
+  /** Entity whose details a tap opens, for custom sensors. */
+  tapEntity?: string;
 }
 
 function unitFromItem(key: BadgeItemKey, s: SaunaState, tr: TFn): Unit {
@@ -75,7 +87,7 @@ function unitFromItem(key: BadgeItemKey, s: SaunaState, tr: TFn): Unit {
     value: def.value(s, tr),
     progress: def.progress?.(s),
     statusTinted: !!def.statusTinted,
-    labelKey: def.labelKey,
+    label: tr(def.labelKey),
   };
 }
 
@@ -137,7 +149,6 @@ export class SaunaBadge extends LitElement {
       "integration",
       "device_id",
       "language",
-      "single_item",
     ]) {
       if (config[key] !== undefined && typeof config[key] !== "string") {
         throw new Error(`sauna-badge: "${key}" must be a string`);
@@ -167,6 +178,14 @@ export class SaunaBadge extends LitElement {
     }
     if (config.items !== undefined && !Array.isArray(config.items)) {
       throw new Error(`sauna-badge: "items" must be an array`);
+    }
+    if (config.single_item !== undefined) {
+      this._validateTileEntry(config.single_item, "single_item");
+    }
+    if (Array.isArray(config.items)) {
+      config.items.forEach((entry, i) =>
+        this._validateTileEntry(entry, `items[${i}]`),
+      );
     }
     if (config.entity_map !== undefined && !isPlainObject(config.entity_map)) {
       throw new Error(`sauna-badge: "entity_map" must be an object`);
@@ -230,6 +249,28 @@ export class SaunaBadge extends LitElement {
 
   private get _lang(): string {
     return detectLang(this.hass, this._config.language);
+  }
+
+  /** A tile list entry: a string key, or an object with an entity (and optional
+   * name/icon). Anything else is a clear config error. */
+  private _validateTileEntry(entry: unknown, where: string): void {
+    if (typeof entry === "string") return;
+    if (
+      isPlainObject(entry) &&
+      typeof entry.entity === "string" &&
+      entry.entity
+    ) {
+      for (const key of ["name", "icon"]) {
+        const v = entry[key];
+        if (v !== undefined && typeof v !== "string") {
+          throw new Error(`sauna-badge: "${where}.${key}" must be a string`);
+        }
+      }
+      return;
+    }
+    throw new Error(
+      `sauna-badge: "${where}" must be a string or an object with an entity`,
+    );
   }
 
   private get _content(): BadgeContent {
@@ -323,11 +364,14 @@ export class SaunaBadge extends LitElement {
   private _visibleCostKeys(): Set<CostKey> {
     const keys = new Set<CostKey>();
     if (this._content === "single") {
-      const key = costKeyOfItem(this._config.single_item);
+      const key =
+        typeof this._config.single_item === "string"
+          ? costKeyOfItem(this._config.single_item)
+          : undefined;
       if (key) keys.add(key);
     } else if (this._content === "row") {
       for (const item of this._config.items ?? []) {
-        const key = costKeyOfItem(item);
+        const key = typeof item === "string" ? costKeyOfItem(item) : undefined;
         if (key) keys.add(key);
       }
     }
@@ -354,18 +398,46 @@ export class SaunaBadge extends LitElement {
     return s ? withCosts(s, this._costs.snapshot) : s;
   }
 
+  /** One unit for a configured entry (catalog key or custom sensor). */
+  private _entryUnit(entry: unknown, s: SaunaState): Unit | undefined {
+    if (typeof entry === "string") {
+      return isBadgeItemKey(entry)
+        ? unitFromItem(entry, s, this._t)
+        : undefined;
+    }
+    return isCustomTile(entry) ? this._customUnit(entry) : undefined;
+  }
+
+  /** A custom sensor as a badge unit: HA's formatted value, its own name and
+   * icon, hidden while the entity is not readable. */
+  private _customUnit(entry: CustomTile): Unit {
+    const st = visibleEntityState(this.hass, entry.entity);
+    return {
+      icon: entityIcon(this.hass, entry, st),
+      value: st ? { text: formatEntityState(this.hass, st) } : null,
+      statusTinted: false,
+      label: entityDisplayName(this.hass, entry),
+      tapEntity: entry.entity,
+    };
+  }
+
   private _units(s: SaunaState): Unit[] {
     if (this._content === "single") {
-      const raw = this._config.single_item;
-      const key: BadgeItemKey = isBadgeItemKey(raw) ? raw : "current_temp";
-      return [unitFromItem(key, s, this._t)];
+      const configured = this._entryUnit(this._config.single_item, s);
+      const key: BadgeItemKey = isBadgeItemKey(this._config.single_item)
+        ? this._config.single_item
+        : "current_temp";
+      return [configured ?? unitFromItem(key, s, this._t)];
     }
     if (this._content === "row") {
-      const configured = (this._config.items ?? []).filter(isBadgeItemKey);
-      const keys = configured.length ? configured : DEFAULT_ITEMS;
-      const units = keys
-        .map((k) => unitFromItem(k, s, this._t))
-        .filter((u) => u.value !== null);
+      const raw = this._config.items ?? [];
+      const valid = raw.some((e) =>
+        typeof e === "string" ? isBadgeItemKey(e) : isCustomTile(e),
+      );
+      const entries: unknown[] = valid ? raw : DEFAULT_ITEMS;
+      const units = entries
+        .map((e) => this._entryUnit(e, s))
+        .filter((u): u is Unit => u !== undefined && u.value !== null);
       // If nothing in the selection has a value, fall back to status so the
       // badge never renders as an empty pill.
       return units.length ? units : [unitFromItem("status", s, this._t)];
@@ -413,9 +485,7 @@ export class SaunaBadge extends LitElement {
   }
 
   private _icon(u: Unit, cls: string): TemplateResult {
-    return html`<span class="ic ${cls}"
-      ><ha-icon icon=${u.icon}></ha-icon
-    ></span>`;
+    return html`<span class="ic ${cls}">${iconTemplate(u.icon)}</span>`;
   }
 
   private _value(u: Unit, cls: string): TemplateResult {
@@ -457,7 +527,7 @@ export class SaunaBadge extends LitElement {
         core = html`${this._icon(u, cls)}${this._value(u, cls)}`;
     }
     const label = this._showLabel
-      ? html`<span class="lbl">${this._t(u.labelKey)}</span>`
+      ? html`<span class="lbl">${u.label}</span>`
       : nothing;
     // Keep icon+value together on one line; only the label moves below it.
     return html`<span class="seg"
@@ -481,7 +551,14 @@ export class SaunaBadge extends LitElement {
     return dev?.name_by_user ?? dev?.name ?? this._t("card.name");
   }
 
-  private _tap(s: SaunaState): void {
+  private _tap(s: SaunaState, units: Unit[] = []): void {
+    // A custom sensor opens its own details; anything else keeps the badge's
+    // device-level target.
+    const custom = units.find((u) => u.tapEntity)?.tapEntity;
+    if (custom) {
+      fireMoreInfo(this, custom);
+      return;
+    }
     const id =
       s.entities.thermostat ?? s.entities.power ?? Object.values(s.entities)[0];
     if (!id) return;
@@ -492,6 +569,7 @@ export class SaunaBadge extends LitElement {
     inner: TemplateResult,
     s: SaunaState,
     warn = false,
+    units: Unit[] = [],
   ): TemplateResult {
     const size = BASE_SIZE * this._scale;
     const cls = [
@@ -510,11 +588,11 @@ export class SaunaBadge extends LitElement {
       aria-haspopup="dialog"
       aria-label=${this._title(s)}
       title=${this._title(s)}
-      @click=${() => this._tap(s)}
+      @click=${() => this._tap(s, units)}
       @keydown=${(e: KeyboardEvent) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          this._tap(s);
+          this._tap(s, units);
         }
       }}
     >
@@ -535,6 +613,8 @@ export class SaunaBadge extends LitElement {
     return this._renderHost(
       html`${units.map((u) => this._renderUnit(u, s))}`,
       s,
+      false,
+      units,
     );
   }
 

@@ -1,0 +1,328 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { SaunaCard } from "../src/sauna-card";
+import { SaunaBadge } from "../src/sauna-badge";
+import type {
+  Hass,
+  HassEntityState,
+  HassRegistryEntry,
+  SaunaBadgeConfig,
+  SaunaCardConfig,
+} from "../src/types";
+
+const DEVICE = "d1";
+const ENTITY = "sensor.custom";
+
+const REG: Record<string, [string, string]> = {
+  "climate.thermostat": ["harvia_sauna", "thermostat"],
+  "switch.power": ["harvia_sauna", "power"],
+  "sensor.cur": ["harvia_sauna", "current_temperature"],
+  "sensor.tgt": ["harvia_sauna", "target_temperature"],
+};
+
+type StateKind =
+  | "number"
+  | "text"
+  | "missing"
+  | "unavailable"
+  | "unknown"
+  | "zero";
+
+const CUSTOM_STATES: Record<Exclude<StateKind, "missing">, HassEntityState> = {
+  number: {
+    entity_id: ENTITY,
+    state: "12.5",
+    attributes: {
+      unit_of_measurement: "kWh",
+      friendly_name: "Custom name",
+      icon: "mdi:thermometer",
+    },
+  },
+  text: {
+    entity_id: ENTITY,
+    state: "Måndag",
+    attributes: { friendly_name: "Custom name", icon: "mdi:thermometer" },
+  },
+  unavailable: {
+    entity_id: ENTITY,
+    state: "unavailable",
+    attributes: { friendly_name: "Custom name" },
+  },
+  unknown: {
+    entity_id: ENTITY,
+    state: "unknown",
+    attributes: { friendly_name: "Custom name" },
+  },
+  zero: {
+    entity_id: ENTITY,
+    state: "0",
+    attributes: {
+      unit_of_measurement: "kWh",
+      friendly_name: "Custom name",
+      icon: "mdi:thermometer",
+    },
+  },
+};
+
+function makeHass(stateKind: StateKind, withFormat: boolean): Hass {
+  const entities: Record<string, HassRegistryEntry> = {};
+  for (const [id, [platform, translation_key]] of Object.entries(REG)) {
+    entities[id] = {
+      entity_id: id,
+      platform,
+      translation_key,
+      device_id: DEVICE,
+    };
+  }
+  const states: Record<string, HassEntityState> = {
+    "climate.thermostat": {
+      entity_id: "climate.thermostat",
+      state: "off",
+      attributes: {},
+    },
+    "switch.power": { entity_id: "switch.power", state: "off", attributes: {} },
+    "sensor.cur": { entity_id: "sensor.cur", state: "20", attributes: {} },
+    "sensor.tgt": { entity_id: "sensor.tgt", state: "90", attributes: {} },
+  };
+  if (stateKind !== "missing") states[ENTITY] = CUSTOM_STATES[stateKind];
+  const hass = {
+    states,
+    entities,
+    devices: { [DEVICE]: { id: DEVICE, name: "Bastu" } },
+    locale: { language: "en" },
+  } as unknown as Hass;
+  if (withFormat) {
+    hass.formatEntityState = (st) => `F(${st.state})`;
+  }
+  return hass;
+}
+
+const norm = (s: string | null | undefined): string =>
+  (s ?? "")
+    .replace(/\u00a0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+type Surface = "dashboard" | "hero" | "compact" | "badge-row" | "badge-single";
+
+interface Rendered {
+  /** Text of the tile/slot/badge area only. */
+  text: string;
+  /** Accessible names in it (a compact slot shows its name only this way). */
+  aria: string[];
+  /** Icon attributes of the ha-icon elements in it. */
+  icons: string[];
+  /** Number of rendered tiles (card layouts). */
+  tiles: number;
+}
+
+async function renderSurface(
+  surface: Surface,
+  entry: unknown,
+  hass: Hass,
+): Promise<Rendered> {
+  let el: SaunaCard | SaunaBadge;
+  if (surface.startsWith("badge")) {
+    const badge = new SaunaBadge();
+    badge.setConfig({
+      type: "custom:sauna-badge",
+      ...(surface === "badge-single"
+        ? { content: "single", single_item: entry, show_label: true }
+        : { content: "row", items: [entry], show_label: true }),
+    } as unknown as SaunaBadgeConfig);
+    el = badge;
+  } else {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      ...(surface === "dashboard"
+        ? { dashboard_tiles: [entry] }
+        : surface === "hero"
+          ? { layout: "thermostat-hero", hero_items: [entry] }
+          : { layout: "compact", compact_slots: { mid: entry } }),
+    } as unknown as SaunaCardConfig);
+    el = card;
+  }
+  document.body.appendChild(el);
+  el.hass = hass;
+  await el.updateComplete;
+  const root = el.shadowRoot!;
+  const area =
+    root.querySelector(".tiles") ??
+    root.querySelector(".cslot.mid") ??
+    root.querySelector(".b");
+  const out: Rendered = {
+    text: norm(area?.textContent),
+    aria: [...(area?.querySelectorAll("[aria-label]") ?? [])].map(
+      (e) => e.getAttribute("aria-label") ?? "",
+    ),
+    icons: [...(area?.querySelectorAll("ha-icon") ?? [])].map(
+      (i) => i.getAttribute("icon") ?? "",
+    ),
+    tiles: root.querySelectorAll(".tile").length,
+  };
+  document.body.removeChild(el);
+  return out;
+}
+
+const ENTRIES: Array<[string, unknown]> = [
+  ["string", "status"],
+  [
+    "object with name and icon",
+    { entity: ENTITY, name: "My sensor", icon: "mdi:flash" },
+  ],
+  ["object without", { entity: ENTITY }],
+];
+const STATE_KINDS: StateKind[] = [
+  "number",
+  "text",
+  "missing",
+  "unavailable",
+  "unknown",
+  "zero",
+];
+const SURFACES: Surface[] = [
+  "dashboard",
+  "hero",
+  "compact",
+  "badge-row",
+  "badge-single",
+];
+const FORMATS = [true, false];
+
+const HIDDEN: StateKind[] = ["missing", "unavailable", "unknown"];
+
+const CASES: Array<[string, unknown, StateKind, Surface, boolean]> = [];
+for (const [label, entry] of ENTRIES) {
+  for (const kind of STATE_KINDS) {
+    for (const surface of SURFACES) {
+      for (const format of FORMATS) {
+        CASES.push([label, entry, kind, surface, format]);
+      }
+    }
+  }
+}
+
+const mounted: HTMLElement[] = [];
+afterEach(() => {
+  for (const el of mounted.splice(0)) el.remove();
+});
+
+describe("custom sensor entries", () => {
+  it.each(CASES)(
+    "%s / %s / %s / formatEntityState %s",
+    async (label, entry, kind, surface, withFormat) => {
+      const hass = makeHass(kind, withFormat);
+      const out = await renderSurface(surface, entry, hass);
+      const isCustom = label !== "string";
+      const visible = !isCustom || !HIDDEN.includes(kind);
+
+      if (!isCustom) {
+        // The catalog item is unaffected by the custom entity's state.
+        expect(out.text).toContain("Off");
+        return;
+      }
+
+      if (!visible) {
+        if (surface === "badge-single") {
+          // Single content has always shown a dash for a value without data.
+          expect(out.text).toContain("—");
+          expect(out.text).not.toContain("0");
+        } else if (surface === "badge-row") {
+          // Nothing in the row has a value: it falls back to status.
+          expect(out.text).toContain("Off");
+        } else {
+          expect(out.tiles).toBe(0);
+          expect(out.text).toBe("");
+        }
+        return;
+      }
+
+      const name =
+        label === "object with name and icon" ? "My sensor" : "Custom name";
+      const icon =
+        label === "object with name and icon" ? "mdi:flash" : "mdi:thermometer";
+      const raw = kind === "number" ? "12.5" : kind === "text" ? "Måndag" : "0";
+      const value = withFormat
+        ? `F(${raw})`
+        : kind === "number" || kind === "zero"
+          ? `${raw} kWh`
+          : raw;
+      if (surface === "compact") {
+        // The compact slot shows the name as its accessible name only.
+        expect(out.aria.join(" ")).toContain(name);
+      } else {
+        expect(out.text).toContain(name);
+      }
+      expect(out.text).toContain(value);
+      if (surface !== "dashboard" && surface !== "hero") {
+        // Card tiles show the icon too, but only slots and the badge use the
+        // shared icon renderer path asserted here.
+        expect(out.icons).toContain(icon);
+      }
+    },
+  );
+
+  it("shows a real zero and text states, hides only missing/unavailable/unknown", async () => {
+    for (const kind of ["zero", "text"] as StateKind[]) {
+      const out = await renderSurface(
+        "dashboard",
+        { entity: ENTITY },
+        makeHass(kind, false),
+      );
+      expect(out.tiles).toBe(1);
+    }
+    for (const kind of HIDDEN) {
+      const out = await renderSurface(
+        "dashboard",
+        { entity: ENTITY },
+        makeHass(kind, false),
+      );
+      expect(out.tiles).toBe(0);
+    }
+  });
+
+  it("falls back to a neutral icon when there is none to show", async () => {
+    const hass = makeHass("text", false);
+    hass.states[ENTITY] = {
+      entity_id: ENTITY,
+      state: "Måndag",
+      attributes: {},
+    };
+    const out = await renderSurface("badge-row", { entity: ENTITY }, hass);
+    expect(out.icons).toContain("mdi:eye");
+  });
+
+  it("allows the same entity twice under different names and keeps the order", async () => {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      dashboard_tiles: [
+        { entity: ENTITY, name: "First" },
+        "status",
+        { entity: ENTITY, name: "Second" },
+      ],
+    } as unknown as SaunaCardConfig);
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = makeHass("number", false);
+    await card.updateComplete;
+    const names = [
+      ...card.shadowRoot!.querySelectorAll(".tile.custom .k span"),
+    ].map((e) => e.textContent);
+    expect(names).toEqual(["First", "Second"]);
+  });
+
+  it("renders custom sensors on a statistics-only card", async () => {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      show_main: false,
+      dashboard_tiles: [{ entity: ENTITY }],
+    } as unknown as SaunaCardConfig);
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = makeHass("number", false);
+    await card.updateComplete;
+    expect(card.shadowRoot!.querySelectorAll(".tile").length).toBe(1);
+  });
+});

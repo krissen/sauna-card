@@ -20,6 +20,8 @@ import type {
   RemoteOffAction,
   TempUnit,
   CostKey,
+  CustomTile,
+  TileEntry,
 } from "./types";
 import {
   graphPhase,
@@ -35,6 +37,14 @@ import {
 import { fetchHistory, fetchLastSession } from "./utils/history";
 import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
 import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
+import {
+  entityDisplayName,
+  entityIcon,
+  formatEntityState,
+  iconTemplate,
+  isCustomTile,
+  visibleEntityState,
+} from "./utils/tile-entries";
 import { pickIntegration } from "./adapter-registry";
 import {
   STATUS_ICON,
@@ -270,15 +280,24 @@ export class SaunaCard extends LitElement {
       throw new Error(`sauna-card: invalid layout "${String(config.layout)}"`);
     }
     for (const key of ["dashboard_tiles", "hero_items"]) {
-      if (config[key] !== undefined && !Array.isArray(config[key])) {
+      const list = config[key];
+      if (list === undefined) continue;
+      if (!Array.isArray(list)) {
         throw new Error(`sauna-card: "${key}" must be an array`);
       }
+      list.forEach((entry, i) =>
+        this._validateTileEntry(entry, `${key}[${i}]`),
+      );
     }
-    if (
-      config.compact_slots !== undefined &&
-      !isPlainObject(config.compact_slots)
-    ) {
-      throw new Error(`sauna-card: "compact_slots" must be an object`);
+    if (config.compact_slots !== undefined) {
+      if (!isPlainObject(config.compact_slots)) {
+        throw new Error(`sauna-card: "compact_slots" must be an object`);
+      }
+      for (const [pos, entry] of Object.entries(config.compact_slots)) {
+        if (entry !== undefined) {
+          this._validateTileEntry(entry, `compact_slots.${pos}`);
+        }
+      }
     }
     if (config.entity_map !== undefined && !isPlainObject(config.entity_map)) {
       throw new Error(`sauna-card: "entity_map" must be an object`);
@@ -363,6 +382,28 @@ export class SaunaCard extends LitElement {
       logVersionBanner("Sauna Card");
       this._versionLogged = true;
     }
+  }
+
+  /** A tile list entry: a string key, or an object with an entity (and optional
+   * name/icon). Anything else is a clear config error. */
+  private _validateTileEntry(entry: unknown, where: string): void {
+    if (typeof entry === "string") return;
+    if (
+      isPlainObject(entry) &&
+      typeof entry.entity === "string" &&
+      entry.entity
+    ) {
+      for (const key of ["name", "icon"]) {
+        const v = entry[key];
+        if (v !== undefined && typeof v !== "string") {
+          throw new Error(`sauna-card: "${where}.${key}" must be a string`);
+        }
+      }
+      return;
+    }
+    throw new Error(
+      `sauna-card: "${where}" must be a string or an object with an entity`,
+    );
   }
 
   /** Layout for size hints — honours a compact remote-off override so the card
@@ -530,7 +571,7 @@ export class SaunaCard extends LitElement {
       MI_TAG.b,
       className,
       this._miId(s, "thermostat"),
-      "label.target_temperature",
+      this._t("label.target_temperature"),
       html`${this._temp(this._effectiveTarget(s))}`,
     );
   }
@@ -606,7 +647,7 @@ export class SaunaCard extends LitElement {
       MI_TAG.div,
       "cur",
       this._miId(s, "currentTemperature"),
-      "label.temperature",
+      this._t("label.temperature"),
       this._heroTemp(s.currentTemp),
     );
   }
@@ -644,13 +685,13 @@ export class SaunaCard extends LitElement {
     tag: (typeof MI_TAG)[keyof typeof MI_TAG],
     className: string,
     entityId: string | undefined,
-    labelKey: string,
+    label: string,
     inner: TemplateResult,
   ): TemplateResult {
     if (!entityId) {
       return staticHtml`<${tag} class=${className}>${inner}</${tag}>`;
     }
-    const name = this._t("a11y.more_info", { name: this._t(labelKey) });
+    const name = this._t("a11y.more_info", { name: label });
     return staticHtml`<${tag}
       class="${className} mi"
       role="button"
@@ -840,7 +881,7 @@ export class SaunaCard extends LitElement {
     if (layout === "compact") {
       const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
       for (const v of Object.values(slots)) {
-        const key = costKeyOfItem(v);
+        const key = typeof v === "string" ? costKeyOfItem(v) : undefined;
         if (key) keys.add(key);
       }
     } else {
@@ -849,7 +890,7 @@ export class SaunaCard extends LitElement {
           ? (this._config.hero_items ?? [])
           : (this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES);
       for (const item of list) {
-        const key = costKeyOfItem(item);
+        const key = typeof item === "string" ? costKeyOfItem(item) : undefined;
         if (key) keys.add(key);
       }
     }
@@ -1458,7 +1499,7 @@ export class SaunaCard extends LitElement {
       MI_TAG.span,
       `badge status-${s.status}`,
       this._miId(s, "thermostat"),
-      "label.status",
+      this._t("label.status"),
       inner,
     );
   }
@@ -1614,14 +1655,14 @@ export class SaunaCard extends LitElement {
   }
 
   private _tile(
-    labelKey: string,
+    label: string,
     value: string | typeof nothing,
     entityId?: string,
   ): TemplateResult | typeof nothing {
     if (value === nothing) return nothing;
-    const inner = html`<div class="k">${this._t(labelKey)}</div>
+    const inner = html`<div class="k">${label}</div>
       <div class="v">${value}</div>`;
-    return this._readout(MI_TAG.div, "tile", entityId, labelKey, inner);
+    return this._readout(MI_TAG.div, "tile", entityId, label, inner);
   }
 
   /** Render one catalog item as a tile; hides when its datum is absent. */
@@ -1632,23 +1673,53 @@ export class SaunaCard extends LitElement {
     const def = BADGE_ITEMS[key];
     const v = def.value(s, this._t);
     if (!v) return nothing;
+    const label = this._t(def.labelKey);
     return this._tile(
-      def.labelKey,
+      label,
       `${v.text}${v.unit ? ` ${v.unit}` : ""}`,
       this._miId(s, def.entityKey),
     );
   }
 
-  /** A tile grid for a configured, ordered list of item keys (per layout). */
+  /** A tile for a custom sensor: Home Assistant's formatted value, with the
+   * entry's name and icon. Hidden while the entity is missing/unavailable/
+   * unknown; text states and a real 0 are shown. */
+  private _customTile(entry: CustomTile): TemplateResult | typeof nothing {
+    const st = visibleEntityState(this.hass, entry.entity);
+    if (!st) return nothing;
+    const name = entityDisplayName(this.hass, entry);
+    return this._readout(
+      MI_TAG.div,
+      "tile custom",
+      entry.entity,
+      name,
+      html`<div class="k">
+          ${iconTemplate(entityIcon(this.hass, entry, st))}<span>${name}</span>
+        </div>
+        <div class="v">${formatEntityState(this.hass, st)}</div>`,
+    );
+  }
+
+  /** One configured entry: a catalog key or a custom sensor. */
+  private _entryTile(
+    s: SaunaState,
+    entry: unknown,
+  ): TemplateResult | typeof nothing {
+    if (typeof entry === "string") {
+      return isBadgeItemKey(entry) ? this._itemTile(s, entry) : nothing;
+    }
+    return isCustomTile(entry) ? this._customTile(entry) : nothing;
+  }
+
+  /** A tile grid for a configured, ordered list of entries (per layout). */
   private _tilesRow(
     s: SaunaState,
-    keys: readonly string[],
+    entries: readonly unknown[],
   ): TemplateResult | typeof nothing {
     // Build the tiles first and drop the container entirely when every
-    // configured item is absent, so we never render an empty grid.
-    const tiles = keys
-      .filter(isBadgeItemKey)
-      .map((k) => this._itemTile(s, k))
+    // configured entry is absent, so we never render an empty grid.
+    const tiles = entries
+      .map((e) => this._entryTile(s, e))
       .filter((tile) => tile !== nothing);
     if (!tiles.length) return nothing;
     return html`<div class="tiles">${tiles}</div>`;
@@ -1973,12 +2044,15 @@ export class SaunaCard extends LitElement {
 
   // ---- layout: compact ----
 
-  /** Render one compact slot: an item, the device name, or nothing. */
+  /** Render one compact slot: an item, a custom sensor, the device name, or
+   * nothing. */
   private _slot(
     s: SaunaState,
-    value: string | undefined,
+    value: TileEntry | undefined,
   ): TemplateResult | typeof nothing {
-    if (!value || value === "none") return nothing;
+    if (!value) return nothing;
+    if (typeof value === "object") return this._customSlot(value);
+    if (value === "none") return nothing;
     if (value === "name") {
       return html`<span class="cname">${this._configName(s)}</span>`;
     }
@@ -2000,8 +2074,23 @@ export class SaunaCard extends LitElement {
       MI_TAG.span,
       `citem ${cls}`,
       this._miId(s, def.entityKey),
-      def.labelKey,
+      this._t(def.labelKey),
       inner,
+    );
+  }
+
+  /** A compact slot for a custom sensor, hidden while its entity is not
+   * readable. */
+  private _customSlot(entry: CustomTile): TemplateResult | typeof nothing {
+    const st = visibleEntityState(this.hass, entry.entity);
+    if (!st) return nothing;
+    return this._readout(
+      MI_TAG.span,
+      "citem",
+      entry.entity,
+      entityDisplayName(this.hass, entry),
+      html`${iconTemplate(entityIcon(this.hass, entry, st))}
+        <span class="cval">${formatEntityState(this.hass, st)}</span>`,
     );
   }
 
@@ -2250,6 +2339,23 @@ export class SaunaCard extends LitElement {
       font-size: 1.05rem;
       font-weight: 600;
       margin-top: 2px;
+    }
+    /* Custom sensor tiles: icon + name on the key line, and long names or
+       values wrap instead of blowing the box open. */
+    .tile.custom .k {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+    }
+    .tile.custom .k span,
+    .tile.custom .v {
+      overflow-wrap: anywhere;
+    }
+    .tile.custom .k ha-icon,
+    .tile.custom .k ha-state-icon {
+      --mdc-icon-size: 16px;
+      flex: none;
     }
     /* Read-only displays that open HA's more-info dialog on tap/Enter. State is
        carried in aria-label/title, never colour alone (a11y); the affordance is
