@@ -47,6 +47,7 @@ export function renderEntityMapSection(
           html`<div class="maprow">
             <span class="maplabel">${t(row.labelKey, o.lang)}</span>
             <ha-entity-picker
+              aria-label=${t(row.labelKey, o.lang)}
               .hass=${o.hass}
               .value=${o.map[row.key] ?? ""}
               .allowCustomEntity=${true}
