@@ -11,6 +11,7 @@ import type {
   SaunaState,
 } from "../types";
 import { StatisticTracker, type StatisticPeriod } from "./statistics";
+import { toNumber } from "./numeric";
 
 /** Every cost figure, in catalog order. */
 export const COST_KEYS: readonly CostKey[] = [
@@ -74,7 +75,7 @@ const UNAVAILABLE = new Set(["unavailable", "unknown", "none", ""]);
 
 /**
  * An entity's numeric state, or undefined when it is absent, unavailable or
- * unreadable. A real zero stays zero.
+ * unreadable. A real zero stays zero, and the whole value must be a number.
  */
 export function numericEntityState(
   hass: Hass | undefined,
@@ -83,8 +84,7 @@ export function numericEntityState(
   if (!hass || !entityId) return undefined;
   const st = hass.states[entityId];
   if (!st || UNAVAILABLE.has(st.state)) return undefined;
-  const n = Number.parseFloat(st.state);
-  return Number.isFinite(n) ? n : undefined;
+  return toNumber(st.state);
 }
 
 /** An entity's unit_of_measurement, when it has one. */

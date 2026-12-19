@@ -12,6 +12,7 @@ import {
 } from "../../src/utils/costs";
 import type { CostPeriodKey } from "../../src/utils/costs";
 import type { Hass, SaunaState } from "../../src/types";
+import { NUMERIC_CASES } from "../numeric-cases";
 
 interface SensorSpec {
   state: string;
@@ -147,6 +148,18 @@ describe("numericEntityState / entityUnit", () => {
       "sensor.text": { state: "abc" },
     },
   });
+
+  it.each(NUMERIC_CASES)(
+    "reads entity state $input as $expected",
+    ({ input, expected }) => {
+      expect(
+        numericEntityState(
+          makeHass({ sensors: { "sensor.x": { state: input } } }),
+          "sensor.x",
+        ),
+      ).toBe(expected);
+    },
+  );
 
   it("reads a number and a real zero", () => {
     expect(numericEntityState(hass, "sensor.value")).toBe(12.5);
