@@ -497,7 +497,7 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   },
   records: {
     icon: () => "mdi:trophy-outline",
-    labelKey: "label.records",
+    labelKey: "label.sessions_total",
     // The old name for sessions_total, kept so existing configs keep working.
     // New configs pick sessions_total; the editor no longer offers this key.
     value: sessionsTotalValue,

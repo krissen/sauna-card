@@ -351,7 +351,7 @@ describe("session counts in the card", () => {
       { dashboard_tiles: ["records"] },
       makeHass({ model: "xenio", records: "42" }, ws.callWS),
     );
-    expect(tiles(card)["Records"]).toBe("150");
+    expect(tiles(card)["Sessions in total"]).toBe("150");
   });
 
   it("shows a real zero and hides a missing value", async () => {
@@ -557,7 +557,7 @@ describe("tapping the session total opens the sensor behind it", () => {
       makeHass(world, ws.callWS),
     );
     const tap = tileTap(card);
-    tap.click("Records");
+    tap.click("Sessions in total");
     expect(tap.events).toEqual(["sensor.lifetime"]);
   });
 
