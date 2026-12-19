@@ -337,17 +337,22 @@ export class SaunaBadge extends LitElement {
     this._sessions.sync(this.hass, s, this._visibleSessionStats());
   }
 
+  /** Item keys the badge shows: the single item, or the row's items (the
+   * primary content shows none of the catalog items). */
+  private _shownItemKeys(): string[] {
+    if (this._content === "single") {
+      return this._config.single_item ? [this._config.single_item] : [];
+    }
+    if (this._content === "row") return this._config.items ?? [];
+    return [];
+  }
+
   /** Cost figures the badge shows: the single item, or the row's items. */
   private _visibleCostKeys(): Set<CostKey> {
     const keys = new Set<CostKey>();
-    if (this._content === "single") {
-      const key = costKeyOfItem(this._config.single_item);
+    for (const item of this._shownItemKeys()) {
+      const key = costKeyOfItem(item);
       if (key) keys.add(key);
-    } else if (this._content === "row") {
-      for (const item of this._config.items ?? []) {
-        const key = costKeyOfItem(item);
-        if (key) keys.add(key);
-      }
     }
     return keys;
   }
@@ -356,13 +361,7 @@ export class SaunaBadge extends LitElement {
    * the row's items (the primary content shows no session count). */
   private _visibleSessionStats(): Set<SessionStatKey> {
     const figures = new Set<SessionStatKey>();
-    const items =
-      this._content === "single"
-        ? [this._config.single_item]
-        : this._content === "row"
-          ? (this._config.items ?? [])
-          : [];
-    for (const item of items) {
+    for (const item of this._shownItemKeys()) {
       const figure = sessionStatKeyOfItem(item);
       if (figure) figures.add(figure);
     }

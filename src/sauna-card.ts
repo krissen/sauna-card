@@ -857,25 +857,27 @@ export class SaunaCard extends LitElement {
     );
   }
 
+  /** Item keys a layout shows: its tile list, or the compact slots (which may
+   * hold "name" or "none"; callers filter by catalog). */
+  private _shownItemKeys(layout: SaunaLayout): string[] {
+    if (layout === "compact") {
+      const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
+      return Object.values(slots).filter(
+        (v): v is string => typeof v === "string",
+      );
+    }
+    return layout === "thermostat-hero"
+      ? (this._config.hero_items ?? [])
+      : (this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES);
+  }
+
   /** Cost figures on screen: the active layout's items plus the start button. */
   private _visibleCostKeys(s: SaunaState | null): Set<CostKey> {
     const keys = new Set<CostKey>();
     const layout = s ? this._effectiveLayout(s) : this._layout;
-    if (layout === "compact") {
-      const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
-      for (const v of Object.values(slots)) {
-        const key = costKeyOfItem(v);
-        if (key) keys.add(key);
-      }
-    } else {
-      const list =
-        layout === "thermostat-hero"
-          ? (this._config.hero_items ?? [])
-          : (this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES);
-      for (const item of list) {
-        const key = costKeyOfItem(item);
-        if (key) keys.add(key);
-      }
+    for (const item of this._shownItemKeys(layout)) {
+      const key = costKeyOfItem(item);
+      if (key) keys.add(key);
     }
     // The start cost is only looked up when something shows it: the start
     // button (in compact always, elsewhere only with the main area), and only
@@ -909,16 +911,7 @@ export class SaunaCard extends LitElement {
   private _visibleSessionStats(s: SaunaState | null): Set<SessionStatKey> {
     const figures = new Set<SessionStatKey>();
     const layout = s ? this._effectiveLayout(s) : this._layout;
-    const items =
-      layout === "compact"
-        ? Object.values({
-            ...DEFAULT_COMPACT_SLOTS,
-            ...this._config.compact_slots,
-          })
-        : layout === "thermostat-hero"
-          ? (this._config.hero_items ?? [])
-          : (this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES);
-    for (const item of items) {
+    for (const item of this._shownItemKeys(layout)) {
       const figure = sessionStatKeyOfItem(item);
       if (figure) figures.add(figure);
     }
