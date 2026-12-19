@@ -216,6 +216,9 @@ export class SaunaCard extends LitElement {
   // (it's disabled by default). Reset when heating stops or the target changes.
   private _tempSamples: Array<{ t: number; temp: number }> = [];
   private _trendCtx?: string;
+  // Last known target for the trend context: a temporarily missing target is
+  // no information, a changed one is a new context.
+  private _trendTarget?: number;
 
   // ---- temperature graph (heatup / cooldown) ----
   // Separate from _tempSamples above: that buffer is coupled to _localEta's
@@ -250,11 +253,11 @@ export class SaunaCard extends LitElement {
   });
   // Previous status, for edge detection in _trackGraph.
   private _prevStatus?: SaunaStatus;
-  // Device and running entity the graph state belongs to; a change (the card
-  // re-pointed) resets the recovered session start and buffers. Kept out of
+  // Identity of the shown device and pass source (see _deviceKey). A change
+  // (the card really re-pointed) resets the recovered session start and
+  // buffers; a temporarily missing entity never changes it. Kept out of
   // _resetDeviceState so a reset can never make every later update look new.
-  private _prevDeviceId?: string;
-  private _prevStartEntity?: string;
+  private _prevDeviceKey?: string;
   // A re-attachment must restart the pass state even when hass and the config
   // are the same objects (no property change would otherwise trigger it).
   private _reconnected = false;
@@ -856,6 +859,7 @@ export class SaunaCard extends LitElement {
     // A detached card keeps its fields; drop everything tied to the pass so a
     // re-attachment in a later pass cannot show the old start or curve.
     this._resetDeviceState();
+    this._prevDeviceKey = undefined;
     this._costs.dispose();
     this._sessions.dispose();
     super.disconnectedCallback();
@@ -1010,35 +1014,66 @@ export class SaunaCard extends LitElement {
     this.requestUpdate();
   }
 
+  /**
+   * The identity of the shown device and pass source: integration, device and
+   * the configured entity roles (the entity map, or for an auto-detected
+   * integration the registry-resolved ids). It never depends on which entities
+   * happen to exist or have a value right now, so a temporarily missing entity
+   * cannot look like a new device. A real config change does change it.
+   */
+  private _deviceKey(s: SaunaState | null): string {
+    const e = this._config.entity_map ?? {};
+    return [
+      this._config.integration ?? "",
+      this._config.device_id ?? s?.deviceId ?? "",
+      e.power ?? s?.entities?.power ?? "",
+      e.heating ?? s?.entities?.heating ?? "",
+      e.thermostat ?? s?.entities?.thermostat ?? "",
+      e.currentTemperature ?? s?.entities?.currentTemperature ?? "",
+    ].join("|");
+  }
+
+  /** The running entity to track the pass on: the configured role first, then
+   * whatever the adapter resolved. A missing state does not change it. */
+  private _startEntity(s: SaunaState): string | undefined {
+    const e = this._config.entity_map ?? {};
+    return (
+      e.heating ??
+      e.power ??
+      e.thermostat ??
+      s.entities.heating ??
+      s.entities.power ??
+      s.entities.thermostat
+    );
+  }
+
   // Drive the graph phase model and per-phase sample buffers. Kept independent of
   // _trackTemp/_tempSamples above (those serve _localEta and reset on a ~20-min
   // window); the graph needs longer, phase-specific buffers.
   private _trackGraph(s: SaunaState | null): void {
     const now = Date.now();
-    const startEntity = s
-      ? (s.entities.heating ?? s.entities.power ?? s.entities.thermostat)
-      : undefined;
     // A re-pointed card (another device or running entity) must not keep the
-    // previous one's session start, buffers or status edge. A momentary
-    // unavailability has nothing to compare, so it never counts as a re-point.
-    if (
-      s &&
-      this._prevDeviceId !== undefined &&
-      (s.deviceId !== this._prevDeviceId ||
-        startEntity !== this._prevStartEntity)
-    ) {
-      this._prevDeviceId = s.deviceId;
-      this._prevStartEntity = startEntity;
-      this._resetDeviceState();
-    } else if (s && this._prevDeviceId === undefined) {
-      // First sighting: adopt the identity (nothing to drop yet).
-      this._prevDeviceId = s.deviceId;
-      this._prevStartEntity = startEntity;
+    // previous one's session start, buffers or status edge. Only a real
+    // identity change counts: the key comes from the configuration, so a
+    // temporarily missing entity never looks like a re-point. Without a state
+    // there is nothing to compare, so the key is left as it was.
+    if (s) {
+      const key = this._deviceKey(s);
+      if (this._prevDeviceKey !== undefined && key !== this._prevDeviceKey) {
+        this._resetDeviceState();
+      }
+      this._prevDeviceKey = key;
+      // The tracker owns the session boundaries (start, short pauses, end).
+      // A moment without state is no information at all: feeding it would
+      // look like a device change and end the pass. Only a real state is
+      // tracked, on the configured running entity.
+      this._sessionStart.track(
+        s.deviceId,
+        this._startEntity(s),
+        s.powerOn,
+        now,
+      );
     }
-    // The tracker owns the session boundaries (start, short pauses, end).
-    // A moment without state is no information at all: feeding it would look
-    // like a device change and end the pass. Only a real state is tracked.
-    if (s) this._sessionStart.track(s.deviceId, startEntity, s.powerOn, now);
     // The heat-up curve belongs to one pass. Its identity is everything that
     // decides which points belong there: device, temperature sensor, running
     // entity and the tracker's generation. A changed point starts a new
@@ -1046,7 +1081,7 @@ export class SaunaCard extends LitElement {
     // are still collected, and the backfill waits until it is known.
     if (s) {
       this._heatup.open(
-        `${s.deviceId}|${s.entities.currentTemperature ?? ""}|${startEntity ?? ""}|${this._sessionStart.generation}`,
+        `${this._deviceKey(s)}|${this._sessionStart.generation}`,
         this._sessionStart.start,
       );
     }
@@ -1159,7 +1194,7 @@ export class SaunaCard extends LitElement {
         // drop the heat-up points, and a later from alone would keep them.
         const include = this._config.cooldown_include_heatup !== false;
         this._cooldown.open(
-          `${s.deviceId}|${s.entities.currentTemperature ?? ""}|${anchor.startedAt}|${include ? "h" : "c"}`,
+          `${this._deviceKey(s)}|${anchor.startedAt}|${include ? "h" : "c"}`,
           include && anchor.heatupStart !== undefined
             ? anchor.heatupStart
             : anchor.startedAt,
@@ -1398,7 +1433,10 @@ export class SaunaCard extends LitElement {
       this._trendCtx = undefined;
       return;
     }
-    const ctx = `${s.deviceId}|${s.targetTemp ?? ""}`;
+    // The device identity plus the last known target: a temporarily missing
+    // target must not throw the trend away, a changed one still resets it.
+    if (s.targetTemp !== undefined) this._trendTarget = s.targetTemp;
+    const ctx = `${this._deviceKey(s)}|${this._trendTarget ?? ""}`;
     if (ctx !== this._trendCtx) {
       this._trendCtx = ctx;
       this._tempSamples = [];

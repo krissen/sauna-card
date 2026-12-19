@@ -2,7 +2,12 @@ import { describe, it, expect, vi } from "vitest";
 import { SaunaCard } from "../src/sauna-card";
 import { forecastReadyAt, SessionStartTracker } from "../src/utils/ready-time";
 import { SaunaBadge } from "../src/sauna-badge";
-import type { Hass, HassEntityState, SaunaState } from "../src/types";
+import type {
+  Hass,
+  HassEntityState,
+  HassRegistryEntry,
+  SaunaState,
+} from "../src/types";
 import rawFixture from "./fixtures/heatup-session.json";
 
 // One real warm-up, recorded as (minute, °C) and (minute, time_to_ready).
@@ -3402,4 +3407,252 @@ describe("a moment without state is not a new pass", () => {
             }
           });
         }
+});
+
+describe("a temporarily missing entity is not a new device", () => {
+  const IDS = {
+    power: "switch.power",
+    heat: "binary_sensor.heat",
+    climate: "climate.thermostat",
+    cur: "sensor.cur",
+    tgt: "sensor.tgt",
+  };
+  type Missing = "heating" | "power" | "climate" | "cur" | "tgt";
+  const ID_OF: Record<Missing, string> = {
+    heating: IDS.heat,
+    power: IDS.power,
+    climate: IDS.climate,
+    cur: IDS.cur,
+    tgt: IDS.tgt,
+  };
+
+  function world(w: {
+    power: "on" | "off";
+    cur: number;
+    missing?: Missing;
+  }): Hass {
+    const states: Record<string, HassEntityState> = {
+      [IDS.power]: { entity_id: IDS.power, state: w.power, attributes: {} },
+      [IDS.heat]: {
+        entity_id: IDS.heat,
+        state: w.power === "off" ? "off" : "on",
+        attributes: {},
+      },
+      [IDS.climate]: {
+        entity_id: IDS.climate,
+        state: w.power === "off" ? "off" : "heat",
+        attributes: {},
+      },
+      [IDS.cur]: {
+        entity_id: IDS.cur,
+        state: String(w.cur),
+        attributes: { unit_of_measurement: "°C" },
+      },
+      [IDS.tgt]: {
+        entity_id: IDS.tgt,
+        state: "72",
+        attributes: { unit_of_measurement: "°C" },
+      },
+    };
+    if (w.missing) delete states[ID_OF[w.missing]];
+    const entities: Record<string, HassRegistryEntry> = {};
+    const reg: Array<[string, string]> = [
+      [IDS.power, "power"],
+      [IDS.heat, "heat_on"],
+      [IDS.climate, "thermostat"],
+      [IDS.cur, "current_temperature"],
+      [IDS.tgt, "target_temperature"],
+    ];
+    for (const [id, tk] of reg) {
+      entities[id] = {
+        entity_id: id,
+        platform: "harvia_sauna",
+        translation_key: tk,
+        device_id: "d1",
+      };
+    }
+    return {
+      states,
+      entities,
+      devices: { d1: { id: "d1", name: "Bastu" } },
+      config: { unit_system: { temperature: "°C" } },
+      callWS: vi.fn().mockResolvedValue({}),
+    } as unknown as Hass;
+  }
+
+  const cardCfg = (source: "manual" | "harvia"): Record<string, unknown> => ({
+    type: "custom:sauna-card",
+    cooldown_target_temp: 25,
+    ...(source === "manual"
+      ? {
+          integration: "manual",
+          entity_map: {
+            power: IDS.power,
+            heating: IDS.heat,
+            thermostat: IDS.climate,
+            currentTemperature: IDS.cur,
+            targetTemperature: IDS.tgt,
+          },
+        }
+      : {}),
+  });
+
+  interface Snap {
+    start?: number;
+    points: number;
+    anchor?: number;
+  }
+
+  async function run(
+    source: "manual" | "harvia",
+    el: "card" | "badge",
+    kind: "heating" | "ready" | "cooling",
+    missing: Missing,
+    back: "same" | "off",
+  ): Promise<{ before: Snap; during: Snap; after: Snap }> {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const cfg = cardCfg(source);
+      const card = el === "card" ? mountCard(cfg) : undefined;
+      const badge =
+        el === "badge"
+          ? (() => {
+              const b = new SaunaBadge();
+              b.setConfig({ type: "custom:sauna-badge", ...cfg } as never);
+              document.body.appendChild(b);
+              return b;
+            })()
+          : undefined;
+      const all: Array<SaunaCard | SaunaBadge> = [card ?? badge!];
+      const set = async (h: Hass): Promise<void> => {
+        for (const x of all) {
+          (x as unknown as { hass: Hass }).hass = h;
+          await x.updateComplete;
+          await flush();
+          await x.updateComplete;
+        }
+      };
+      const snap = (): Snap => {
+        const x = all[0] as unknown as {
+          _sessionStart: { start?: number };
+          _heatup?: { points: ReadonlyArray<unknown> };
+          _cooldownAnchor?: { startedAt: number };
+        };
+        return {
+          start: x._sessionStart.start,
+          points: x._heatup?.points.length ?? 0,
+          anchor: x._cooldownAnchor?.startedAt,
+        };
+      };
+      await set(world({ power: "off", cur: 25 }));
+      await set(world({ power: "on", cur: 40 }));
+      vi.advanceTimersByTime(MIN);
+      await set(world({ power: "on", cur: kind === "ready" ? 75 : 45 }));
+      if (kind === "cooling") {
+        vi.advanceTimersByTime(MIN);
+        await set(world({ power: "off", cur: 70 }));
+      }
+      const before = snap();
+      // The gap: three updates with one entity gone.
+      for (let i = 0; i < 3; i++) {
+        await set(
+          world({
+            power: kind === "cooling" ? "off" : "on",
+            cur: kind === "ready" ? 75 : kind === "cooling" ? 68 : 46,
+            missing,
+          }),
+        );
+      }
+      const during = snap();
+      await set(
+        back === "same"
+          ? world({ power: kind === "cooling" ? "off" : "on", cur: 47 })
+          : world({ power: "off", cur: 70 }),
+      );
+      const after = snap();
+      for (const x of all) (x as HTMLElement).remove();
+      return { before, during, after };
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  for (const source of ["manual", "harvia"] as const)
+    for (const el of ["card", "badge"] as const)
+      for (const kind of ["heating", "ready", "cooling"] as const)
+        for (const missing of [
+          "heating",
+          "power",
+          "climate",
+          "cur",
+          "tgt",
+        ] as const)
+          for (const back of ["same", "off"] as const) {
+            it(`${source} × ${el} × ${kind} × ${missing} gone × back ${back}`, async () => {
+              const { before, during, after } = await run(
+                source,
+                el,
+                kind,
+                missing,
+                back,
+              );
+              expect(before.start).toBe(T0);
+              // The gap is no information: nothing is dropped or restarted.
+              expect(during.start).toBe(before.start);
+              expect(during.points).toBeGreaterThanOrEqual(before.points);
+              expect(during.anchor).toBe(before.anchor);
+              expect(after.start).toBe(before.start);
+              expect(after.points).toBeGreaterThanOrEqual(before.points);
+              if (back === "same") {
+                expect(after.anchor).toBe(before.anchor);
+              } else if (kind !== "cooling" && el === "card") {
+                // Switched off: the pass is shown as ended, not ongoing.
+                expect(after.anchor).toBeDefined();
+              }
+            });
+          }
+
+  it("a real entity_map change during a gap still resets", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard(cardCfg("manual"));
+      await (async () => {
+        card.hass = world({ power: "off", cur: 25 });
+        await card.updateComplete;
+        card.hass = world({ power: "on", cur: 40 });
+        await card.updateComplete;
+        await flush();
+      })();
+      const startOf = (): number | undefined =>
+        (card as unknown as { _sessionStart: { start?: number } })._sessionStart
+          .start;
+      expect(startOf()).toBe(T0);
+      // The heating entity is gone, and the map really changes.
+      card.hass = world({ power: "on", cur: 46, missing: "heating" });
+      await card.updateComplete;
+      card.setConfig({
+        ...cardCfg("manual"),
+        entity_map: {
+          ...(cardCfg("manual").entity_map as Record<string, string>),
+          heating: "binary_sensor.heat2",
+        },
+      } as never);
+      const h = world({ power: "on", cur: 47 });
+      h.states["binary_sensor.heat2"] = {
+        entity_id: "binary_sensor.heat2",
+        state: "on",
+        attributes: {},
+      };
+      card.hass = h;
+      await card.updateComplete;
+      await flush();
+      await card.updateComplete;
+      expect(startOf()).not.toBe(T0);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

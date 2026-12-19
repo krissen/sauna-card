@@ -81,6 +81,11 @@ export class RunningLatch {
    * latch. The controlled entity is included so swapping a manual card's
    * entity_map (same "manual" device + target) still resets it. */
   private ctx?: string;
+  /** Last known values for the context: a temporarily missing entity or
+   * target is no information, not a new identity. A real re-point (a new,
+   * present entity) still changes it. */
+  private ctxEntity?: string;
+  private ctxTarget?: number;
   /** Epoch ms before which arming is blocked, after an explicit user stop. */
   private armBlockedUntil?: number;
   /** switchPower from the previous sample, to detect an external switch-off
@@ -108,7 +113,10 @@ export class RunningLatch {
     // the latch (and its context) rather than disarming it.
     if (!s) return;
     const now = Date.now();
-    const ctx = `${s.deviceId}|${controlledEntity(s)}|${s.targetTemp ?? ""}`;
+    const ent = controlledEntity(s);
+    if (ent) this.ctxEntity = ent;
+    if (s.targetTemp !== undefined) this.ctxTarget = s.targetTemp;
+    const ctx = `${s.deviceId}|${this.ctxEntity ?? ""}|${this.ctxTarget ?? ""}`;
     if (ctx !== this.ctx) {
       this.ctx = ctx;
       this.until = undefined;

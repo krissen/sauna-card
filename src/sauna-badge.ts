@@ -376,9 +376,17 @@ export class SaunaBadge extends LitElement {
     const s = this._state();
     if (!s) return;
     const now = Date.now();
+    // The configured role first: a temporarily missing entity is not a new
+    // device or pass.
+    const e = this._config.entity_map ?? {};
     this._sessionStart.track(
       s.deviceId,
-      s.entities.heating ?? s.entities.power ?? s.entities.thermostat,
+      e.heating ??
+        e.power ??
+        e.thermostat ??
+        s.entities.heating ??
+        s.entities.power ??
+        s.entities.thermostat,
       s.powerOn,
       now,
     );
