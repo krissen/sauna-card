@@ -2326,6 +2326,8 @@ export class SaunaCard extends LitElement {
       display: flex;
       gap: 8px;
       margin-top: 4px;
+      /* The start button's cost layout adapts to the button width below. */
+      container-type: inline-size;
     }
     .btn {
       flex: 1;
@@ -2378,6 +2380,23 @@ export class SaunaCard extends LitElement {
     .btn .cost {
       font-variant-numeric: tabular-nums;
       font-weight: 500;
+    }
+    /* Narrow button: the amount no longer fits beside the label, so put it on
+       its own full-width line and centre every line. The 5:2:5 split above is
+       untouched wherever the button is wide enough for one line. */
+    @container (max-width: 200px) {
+      .btn.with-cost {
+        justify-content: center;
+      }
+      .btn.with-cost::before,
+      .btn.with-cost::after,
+      .btn.with-cost .cta-gap {
+        display: none;
+      }
+      .btn.with-cost .cost {
+        flex-basis: 100%;
+        text-align: center;
+      }
     }
     .chip ha-icon {
       --mdc-icon-size: 18px;
