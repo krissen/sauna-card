@@ -1031,10 +1031,17 @@ export class SaunaCard extends LitElement {
       .then((remote) => {
         if (!remote.length) return;
         // The window may have changed while the fetch was in flight; only merge
-        // if the same window is still open.
+        // if the same window is still open. Otherwise release the key, so the
+        // next time this window is shown again (show_main or a graph flag
+        // turned back on in the same session) fetches instead of leaving the
+        // curve incomplete. An empty answer or an error keeps the key: those
+        // must not retry on every hass update.
         const cur = this._state();
         const curPhase = cur ? this._graphPhaseFor(cur) : null;
-        if (!cur || !curPhase || this._phaseKey(cur, curPhase) !== key) return;
+        if (!cur || !curPhase || this._phaseKey(cur, curPhase) !== key) {
+          this._historyFetched.delete(key);
+          return;
+        }
         if (curPhase === "heatup") {
           this._heatupSamples = mergeHistory(this._heatupSamples, remote);
         } else {

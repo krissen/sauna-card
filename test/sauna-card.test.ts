@@ -2820,4 +2820,162 @@ describe("show_main", () => {
       card.setConfig({ type: "custom:sauna-card", show_status: "no" }),
     ).toThrow();
   });
+
+  // ---- history fetch race: a graph hidden mid-fetch must fetch again ----
+
+  function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
+    let resolve!: (v: T) => void;
+    const promise = new Promise<T>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  const RECORDER_MAP = { ...ENTITY_MAP, currentTemperature: "sensor.cur" };
+
+  /** A hass with the thermostat in `climate`, recorder access, and the current
+   * temperature in the sensor the history fetch reads. */
+  function recorderHass(
+    cur: number,
+    callWS: ReturnType<typeof vi.fn>,
+    climate: "heat" | "off" = "heat",
+  ): Hass {
+    const h = fullHass({ climate, cur }) as Hass;
+    h.states["sensor.cur"] = {
+      entity_id: "sensor.cur",
+      state: String(cur),
+      attributes: {},
+    };
+    h.callWS = callWS as unknown as Hass["callWS"];
+    return h;
+  }
+
+  const historyCalls = (callWS: ReturnType<typeof vi.fn>): number =>
+    callWS.mock.calls.filter(
+      (c) =>
+        (c[0] as { type?: string }).type === "history/history_during_period",
+    ).length;
+
+  /** Change one config key on the mounted card, keeping the rest. */
+  async function reconfigure(
+    card: SaunaCard,
+    patch: Record<string, unknown>,
+  ): Promise<void> {
+    const cfg = (card as unknown as { _config: Record<string, unknown> })
+      ._config;
+    card.setConfig({ ...cfg, ...patch } as never);
+    await card.updateComplete;
+  }
+
+  /** Number of points in the drawn temperature curve (both tones count). */
+  const curvePoints = (card: SaunaCard): number =>
+    [...card.shadowRoot!.querySelectorAll(".graph polyline")].reduce(
+      (n, el) =>
+        n + (el.getAttribute("points") ?? "").split(" ").filter(Boolean).length,
+      0,
+    );
+
+  const flushFetch = async (): Promise<void> => {
+    await new Promise((r) => setTimeout(r, 0));
+    await Promise.resolve();
+  };
+
+  for (const flag of ["show_main", "show_heatup_graph"] as const) {
+    it(`refetches history when ${flag} comes back on mid-fetch`, async () => {
+      const first =
+        deferred<Record<string, Array<{ s: string; lu: number }>>>();
+      const second =
+        deferred<Record<string, Array<{ s: string; lu: number }>>>();
+      const callWS = vi.fn().mockReturnValueOnce(first.promise);
+      const card = await mount(
+        "status-dashboard",
+        true,
+        recorderHass(60, callWS),
+        { entity_map: RECORDER_MAP },
+      );
+      expect(historyCalls(callWS)).toBe(1);
+
+      // The graph is turned off while the recorder answer is in flight.
+      await reconfigure(card, { [flag]: false });
+      first.resolve({ "sensor.cur": [{ s: "40", lu: 1_699_999_600 }] });
+      await flushFetch();
+      await card.updateComplete;
+
+      // Turning it back on fetches again, exactly once.
+      callWS.mockReturnValueOnce(second.promise);
+      await reconfigure(card, { [flag]: true });
+      expect(historyCalls(callWS)).toBe(2);
+      card.hass = recorderHass(62, callWS);
+      await card.updateComplete;
+      expect(historyCalls(callWS)).toBe(2);
+
+      // The second answer lands in the drawn curve.
+      const before = curvePoints(card);
+      second.resolve({ "sensor.cur": [{ s: "50", lu: 1_699_999_700 }] });
+      await flushFetch();
+      await card.updateComplete;
+      expect(curvePoints(card)).toBeGreaterThan(before);
+      card.remove();
+    });
+  }
+
+  it("refetches history when show_cooldown_graph comes back on mid-fetch", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_700_000_000_000));
+    try {
+      const first =
+        deferred<Record<string, Array<{ s: string; lu: number }>>>();
+      const second =
+        deferred<Record<string, Array<{ s: string; lu: number }>>>();
+      const callWS = vi
+        .fn()
+        .mockResolvedValue({ "sensor.cur": [{ s: "50", lu: 1_699_999_700 }] });
+      const card = new SaunaCard();
+      card.setConfig({
+        type: "custom:sauna-card",
+        integration: "manual",
+        entity_map: RECORDER_MAP,
+      } as never);
+      document.body.appendChild(card);
+      card.hass = recorderHass(25, callWS, "off");
+      await card.updateComplete;
+      card.hass = recorderHass(25, callWS, "heat");
+      await card.updateComplete;
+      card.hass = recorderHass(40, callWS, "heat");
+      await card.updateComplete;
+      // The cooldown fetch is the deferred one; the earlier heatup fetch resolved.
+      vi.advanceTimersByTime(10 * 60_000);
+      callWS.mockReturnValueOnce(first.promise);
+      card.hass = recorderHass(70, callWS, "off");
+      await card.updateComplete;
+      expect(historyCalls(callWS)).toBe(2);
+
+      // A second sparse sample, then the graph is turned off mid-fetch.
+      vi.advanceTimersByTime(5 * 60_000 + 1);
+      card.hass = recorderHass(65, callWS, "off");
+      await card.updateComplete;
+      await reconfigure(card, { show_cooldown_graph: false });
+      first.resolve({ "sensor.cur": [{ s: "60", lu: 1_700_000_300 }] });
+      await vi.advanceTimersByTimeAsync(0);
+      await card.updateComplete;
+
+      // Turning it back on fetches again, exactly once.
+      callWS.mockReturnValueOnce(second.promise);
+      await reconfigure(card, { show_cooldown_graph: true });
+      expect(historyCalls(callWS)).toBe(3);
+      card.hass = recorderHass(63, callWS, "off");
+      await card.updateComplete;
+      expect(historyCalls(callWS)).toBe(3);
+
+      // The second answer lands in the drawn curve.
+      const before = curvePoints(card);
+      second.resolve({ "sensor.cur": [{ s: "55", lu: 1_700_000_500 }] });
+      await vi.advanceTimersByTimeAsync(0);
+      await card.updateComplete;
+      expect(curvePoints(card)).toBeGreaterThan(before);
+      card.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
