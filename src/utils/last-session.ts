@@ -10,7 +10,7 @@ import type {
   LastSessionSnapshot,
   SaunaState,
 } from "../types";
-import { fetchLastSession } from "./history";
+import { fetchLastSessionAnswer } from "./history";
 import { formatCost, type CostOptions } from "./costs";
 import { StatisticTracker, lastIncreaseTime } from "./statistics";
 import { entityUnit } from "./units";
@@ -42,6 +42,9 @@ export function lastSessionFieldOfItem(
 /** How far back the history is searched: Home Assistant's default purge. */
 const HISTORY_DAYS = 10;
 
+/** A failed request is retried at the tracker's revalidation pace. */
+const RETRY_MS = 5 * 60_000;
+
 /**
  * A fixed-period change ending at `end` is complete once the 5 minute
  * short-term statistics covering it are compiled. The recorder writes them
@@ -51,9 +54,15 @@ const HISTORY_DAYS = 10;
  */
 const COST_MARGIN_MS = 6 * 60_000;
 
+const HOUR_MS = 3600_000;
+
 interface SessionWindow {
+  /** The times shown to the user. */
   start: number;
   end: number;
+  /** The window the cost is read over: it always covers the whole session. */
+  costStart: number;
+  costEnd: number;
   /** True when the times are derived from the counter, not the history. */
   approximate: boolean;
 }
@@ -77,12 +86,19 @@ export class LastSessionController {
   private _exact?: SessionWindow;
   /** The window from the counter's last increase, when the history is gone. */
   private _fallback?: SessionWindow;
-  private _fetchKey?: string;
+  /** The history request key already answered, and whether it has answered. */
+  private _historyKey?: string;
+  private _historyAnswered = false;
+  private _historyAttemptKey?: string;
+  private _historyRetryAt = 0;
+  /** The counter key already answered, and the hour it last moved in. */
+  private _increaseKey?: string;
+  private _increaseAttemptKey?: string;
+  private _increaseRetryAt = 0;
+  private _lastIncreaseHour?: number;
+  private _fetchingIncrease = false;
   /** Bumped per history request, so an older answer never overwrites a newer. */
   private _seq = 0;
-  private _historyDone = false;
-  private _increaseKey?: string;
-  private _fetchingIncrease = false;
   private _now = 0;
   private _costReady = false;
   private _snapshot: LastSessionSnapshot = {};
@@ -131,7 +147,7 @@ export class LastSessionController {
     this._maybeFetchFallback();
     const w = this._window();
     // Only once the statistics can cover the session's end (see COST_MARGIN_MS).
-    this._costReady = w !== undefined && now >= w.end + COST_MARGIN_MS;
+    this._costReady = w !== undefined && now >= w.costEnd + COST_MARGIN_MS;
     const costId = opts.cost?.entities?.total;
     this._tracker.sync(
       hass,
@@ -139,7 +155,7 @@ export class LastSessionController {
       w && this._costReady && visible.has("cost") && costId
         ? {
             statisticId: costId,
-            period: { fixed: { start: w.start, end: w.end } },
+            period: { fixed: { start: w.costStart, end: w.costEnd } },
           }
         : undefined,
       now,
@@ -147,8 +163,7 @@ export class LastSessionController {
     this._recompute();
   }
 
-  /** The session window: the history's when it has the session, else the
-   * counter-based fallback. */
+  /** The window: the history's when it has the session, else the counter's. */
   private _window(): SessionWindow | undefined {
     return this._exact ?? this._fallback;
   }
@@ -167,45 +182,79 @@ export class LastSessionController {
     // The duration alone does not change between two sessions of the same
     // length, but the running entity's last change does.
     const key = `${entityId}|${hass.states[entityId]?.last_changed ?? ""}|${durId ? (hass.states[durId]?.last_updated ?? "") : ""}`;
-    if (key === this._fetchKey) return;
-    this._fetchKey = key;
-    this._historyDone = false;
+    if (key === this._historyKey) return;
+    if (key === this._historyAttemptKey && this._now < this._historyRetryAt) {
+      return;
+    }
+    this._historyAttemptKey = key;
     const seq = ++this._seq;
-    const end = new Date();
+    const end = new Date(this._now);
     const start = new Date(end.getTime() - HISTORY_DAYS * 86_400_000);
-    void fetchLastSession(hass, entityId, start, end).then((s) => {
+    void fetchLastSessionAnswer(hass, entityId, start, end).then((answer) => {
       if (seq !== this._seq) return; // a newer request is out
-      this._historyDone = true;
-      this._exact = s
-        ? { start: s.onTime, end: s.offTime, approximate: false }
-        : undefined;
+      if (answer.status === "error") {
+        // Not "no session": retry at the tracker's pace.
+        this._historyRetryAt = this._now + RETRY_MS;
+      } else {
+        this._historyKey = key;
+        this._historyAnswered = true;
+        this._exact =
+          answer.status === "value"
+            ? {
+                start: answer.value.onTime,
+                end: answer.value.offTime,
+                costStart: answer.value.onTime,
+                costEnd: answer.value.offTime,
+                approximate: false,
+              }
+            : undefined;
+      }
       this._resync?.();
       this._onUpdate();
     });
   }
 
   /**
-   * When the history is purged, take the hour in which the session counter
-   * last increased: the session ended within it. One request, kept per
-   * counter value.
+   * When the history is purged, take the hour in which the session counter last
+   * increased: the session ended within it, so the cost is read over a window
+   * that covers the whole session and the shown times sit in the hour's middle.
    */
   private _maybeFetchFallback(): void {
     const hass = this._hass;
     const state = this._state;
-    if (!hass?.callWS || !this._historyDone || this._exact) return;
+    if (!hass?.callWS || !this._historyAnswered || this._exact) return;
     const duration = state?.lastSessionDuration;
     const countId = state?.entities.records;
     if (duration === undefined || !countId) return;
     const key = `${countId}|${hass.states[countId]?.state ?? ""}`;
     if (key === this._increaseKey || this._fetchingIncrease) return;
-    this._increaseKey = key;
+    if (key === this._increaseAttemptKey && this._now < this._increaseRetryAt) {
+      return;
+    }
+    this._increaseAttemptKey = key;
     this._fetchingIncrease = true;
-    void lastIncreaseTime(hass, countId, this._now).then((end) => {
+    void lastIncreaseTime(hass, countId, this._now).then((answer) => {
       this._fetchingIncrease = false;
-      this._fallback =
-        end === undefined
-          ? undefined
-          : { start: end - duration * 60_000, end, approximate: true };
+      if (answer.failed) {
+        this._increaseRetryAt = this._now + RETRY_MS;
+      } else {
+        this._increaseKey = key;
+        this._lastIncreaseHour =
+          answer.at === undefined ? undefined : answer.at - HOUR_MS;
+        const hour = this._lastIncreaseHour;
+        if (hour !== undefined) {
+          // The session ended somewhere in the hour: show its middle, and read
+          // the cost from before the earliest possible start to the hour's end.
+          const end = hour + HOUR_MS / 2;
+          this._fallback = {
+            start: end - duration * 60_000,
+            end,
+            costStart: hour - duration * 60_000,
+            costEnd: hour + HOUR_MS,
+            approximate: true,
+          };
+        }
+      }
       this._resync?.();
       this._onUpdate();
     });

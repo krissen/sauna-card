@@ -183,9 +183,10 @@ describe("LastSessionController", () => {
       ["start", "end"],
     );
     await flush();
-    expect(c.snapshot.end).toBe(hour + 3600_000);
+    // The session ended somewhere in the hour, so its middle is shown.
+    expect(c.snapshot.end).toBe(hour + 30 * 60_000);
     // End minus the 30 minute duration.
-    expect(c.snapshot.start).toBe(hour + 3600_000 - min(30));
+    expect(c.snapshot.start).toBe(hour);
     expect(c.snapshot.approximate).toBe(true);
     c.dispose();
   });
@@ -255,6 +256,155 @@ describe("LastSessionController", () => {
     await flush();
     expect(c.snapshot.cost).toBeUndefined();
     c.dispose();
+  });
+
+  // ---- the fallback's cost window and failed requests ----
+
+  /** A cost total that grows by one per minute of the session. */
+  function windowWS(sessionStart: number, sessionEnd: number, hour: number) {
+    const marks: number[] = [];
+    for (let t = sessionStart; t < sessionEnd; t += 60_000) marks.push(t);
+    const mock = vi.fn((msg: HassWsMessage) => {
+      if (msg.type === "history/history_during_period") {
+        return Promise.resolve({});
+      }
+      if (msg.type === "recorder/statistics_during_period") {
+        const id = (msg.statistic_ids as string[])[0];
+        return Promise.resolve({ [id]: [{ start: hour, change: 1 }] });
+      }
+      if (msg.type === "recorder/statistic_during_period") {
+        const fp = msg.fixed_period as
+          | { start_time?: string; end_time?: string }
+          | undefined;
+        if (!fp?.start_time || !fp?.end_time) {
+          return Promise.resolve({ change: null });
+        }
+        const a = Date.parse(fp.start_time);
+        const b = Date.parse(fp.end_time);
+        return Promise.resolve({
+          change: marks.filter((t) => t >= a && t < b).length,
+        });
+      }
+      return Promise.resolve({});
+    });
+    return mock as unknown as Hass["callWS"];
+  }
+
+  for (const [where, offset] of [
+    ["start", 1],
+    ["middle", 30],
+    ["end", 59],
+  ] as const) {
+    for (const length of [30, 150]) {
+      it(`cost window covers a ${length} minute session ending at the ${where} of an hour`, async () => {
+        const hour = Date.UTC(2026, 5, 17, 19, 0, 0);
+        const end = hour + offset * 60_000;
+        const start = end - length * 60_000;
+        const clock = hour + 2 * 3600_000; // past the cost margin
+        vi.spyOn(Date, "now").mockReturnValue(clock);
+        const callWS = windowWS(start, end, hour);
+        const c = new LastSessionController(() => {});
+        const run = (): void =>
+          c.sync(
+            makeHass(callWS, clock),
+            stateWith({
+              lastSessionDuration: length,
+              entities: { records: COUNT, heating: HEAT },
+            }),
+            new Set(["cost"]),
+            {
+              lang: "en",
+              cost: { entities: { total: COST } },
+            },
+          );
+        run();
+        for (let i = 0; i < 5; i++) await flush();
+        // Every minute of the session lies in the requested window: the amount
+        // is the whole session's, not a part of it.
+        expect(c.snapshot.cost).toEqual({ text: String(length) });
+        c.dispose();
+        vi.restoreAllMocks();
+      });
+    }
+  }
+
+  it("retries a failed increase lookup instead of showing nothing forever", async () => {
+    let fail = true;
+    let clock = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      if (msg.type === "history/history_during_period") {
+        return Promise.resolve({});
+      }
+      if (msg.type === "recorder/statistics_during_period") {
+        return fail
+          ? Promise.reject(new Error("boom"))
+          : Promise.resolve({
+              [COUNT]: [{ start: clock - 3 * 3600_000, change: 1 }],
+            });
+      }
+      return Promise.resolve({});
+    });
+    const hass = makeHass(callWS as unknown as Hass["callWS"], clock);
+    const state = stateWith({
+      entities: {
+        heating: HEAT,
+        lastSessionDuration: DURATION,
+        records: COUNT,
+      },
+    });
+    const c = new LastSessionController(() => {});
+    const run = (): void =>
+      c.sync(hass, state, new Set(["start"]), { lang: "en" });
+    run();
+    await flush();
+    await flush();
+    // A failed lookup is not "no session": nothing is guessed.
+    expect(c.snapshot.start).toBeUndefined();
+    fail = false;
+    clock += 5 * 60_000;
+    run();
+    for (let i = 0; i < 3; i++) await flush();
+    expect(c.snapshot.start).toBeDefined();
+    expect(c.snapshot.approximate).toBe(true);
+    c.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("retries a failed history lookup instead of treating it as no session", async () => {
+    let fail = true;
+    let clock = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      if (msg.type === "history/history_during_period") {
+        return fail
+          ? Promise.reject(new Error("boom"))
+          : Promise.resolve({
+              [HEAT]: [
+                { s: "on", lu: (clock - 3600_000) / 1000 },
+                { s: "off", lu: (clock - 1800_000) / 1000 },
+              ],
+            });
+      }
+      return Promise.resolve({});
+    });
+    const hass = makeHass(callWS as unknown as Hass["callWS"], clock);
+    const c = new LastSessionController(() => {});
+    const run = (): void =>
+      c.sync(hass, stateWith(), new Set(["start"]), { lang: "en" });
+    run();
+    await flush();
+    await flush();
+    // Not shown as "~": a temporary error is not a session without history.
+    expect(c.snapshot.start).toBeUndefined();
+    fail = false;
+    clock += 5 * 60_000;
+    run();
+    for (let i = 0; i < 3; i++) await flush();
+    expect(c.snapshot.start).toBe(clock - 3600_000);
+    expect(c.snapshot.approximate).toBe(false);
+    c.dispose();
+    vi.restoreAllMocks();
   });
 
   it("asks for nothing when no field is shown", () => {

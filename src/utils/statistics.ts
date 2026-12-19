@@ -624,19 +624,32 @@ export async function firstStatisticTime(
   };
 }
 
+/** One last-increase answer: the hour's end, or whether the request failed. */
+export interface IncreaseAnswer {
+  at?: number;
+  failed: boolean;
+}
+
 /**
  * The end of the last hour in which a statistic increased, within `searchMs`
- * back from now, or undefined. One request, used when the recorder history of
- * the session is already purged.
+ * back from now. Two requests: the day rows (at most one per day) find the last
+ * day that moved, then its hour rows find the hour. A failed request is told
+ * apart from no increase, so the caller can retry it.
  */
 export async function lastIncreaseTime(
   hass: Hass | undefined,
   statisticId: string,
   now: number,
   searchMs = 365 * 86_400_000,
-): Promise<number | undefined> {
+): Promise<IncreaseAnswer> {
   const callWS = hass?.callWS;
-  if (!callWS) return undefined;
+  if (!callWS) return { failed: false };
+  const rowStart = (row: { start?: number | string }): number | undefined => {
+    const start = row.start;
+    if (typeof start === "number") return start;
+    return typeof start === "string" ? Date.parse(start) : undefined;
+  };
+  let day: number | undefined;
   try {
     const res = await callWS<
       | Record<
@@ -648,24 +661,46 @@ export async function lastIncreaseTime(
       type: "recorder/statistics_during_period",
       start_time: new Date(now - searchMs).toISOString(),
       statistic_ids: [statisticId],
+      period: "day",
+      types: ["change"],
+    });
+    const rows = res?.[statisticId] ?? [];
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (typeof rows[i].change === "number" && rows[i].change! > 0) {
+        day = rowStart(rows[i]);
+        break;
+      }
+    }
+  } catch {
+    return { failed: true };
+  }
+  if (day === undefined) return { failed: false };
+  try {
+    const res = await callWS<
+      | Record<
+          string,
+          Array<{ start?: number | string; change?: number | null }>
+        >
+      | undefined
+    >({
+      type: "recorder/statistics_during_period",
+      start_time: new Date(day).toISOString(),
+      end_time: new Date(day + 86_400_000).toISOString(),
+      statistic_ids: [statisticId],
       period: "hour",
       types: ["change"],
     });
     const rows = res?.[statisticId] ?? [];
     for (let i = rows.length - 1; i >= 0; i--) {
-      const change = rows[i].change;
-      if (typeof change !== "number" || change <= 0) continue;
-      const start = rows[i].start;
-      const at =
-        typeof start === "number"
-          ? start
-          : typeof start === "string"
-            ? Date.parse(start)
-            : NaN;
-      return Number.isFinite(at) ? at + HOUR_MS : undefined;
+      if (typeof rows[i].change === "number" && rows[i].change! > 0) {
+        const at = rowStart(rows[i]);
+        return at === undefined
+          ? { failed: false }
+          : { at: at + HOUR_MS, failed: false };
+      }
     }
-    return undefined;
+    return { failed: false };
   } catch {
-    return undefined;
+    return { failed: true };
   }
 }

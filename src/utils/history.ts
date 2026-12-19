@@ -101,7 +101,28 @@ export async function fetchLastSession(
   start: Date,
   end: Date,
 ): Promise<SwitchSession | null> {
-  if (!hass.callWS) return null;
+  const answer = await fetchLastSessionAnswer(hass, entityId, start, end);
+  return answer.status === "value" ? answer.value : null;
+}
+
+/** A history answer: a value, nothing there, or a failed request. */
+export type HistoryAnswer<T> =
+  | { status: "value"; value: T }
+  | { status: "empty" }
+  | { status: "error" };
+
+/**
+ * fetchLastSession with a failed request told apart from an empty history, so
+ * a caller that shows the result can retry an error instead of treating it as
+ * "nothing happened".
+ */
+export async function fetchLastSessionAnswer(
+  hass: Hass,
+  entityId: string,
+  start: Date,
+  end: Date,
+): Promise<HistoryAnswer<SwitchSession>> {
+  if (!hass.callWS) return { status: "empty" };
   let res: Record<string, HistoryRow[]>;
   try {
     res = await hass.callWS<Record<string, HistoryRow[]>>({
@@ -115,7 +136,7 @@ export async function fetchLastSession(
       no_attributes: true,
     });
   } catch {
-    return null;
+    return { status: "error" };
   }
 
   const rows = res?.[entityId] ?? [];
@@ -144,5 +165,6 @@ export async function fetchLastSession(
     // Any other state (unavailable/unknown) leaves prevOn unchanged.
   }
   // Still on at the end of the window → no completed session to report.
-  return prevOn ? null : last;
+  if (prevOn || last === null) return { status: "empty" };
+  return { status: "value", value: last };
 }
