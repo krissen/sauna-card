@@ -161,18 +161,10 @@ export class StatisticTracker {
       this._clear(slotId);
       return;
     }
-    const pk = periodKey(query.period, new Date(now));
-    const identity = `${query.statisticId}|${pk}`;
     let slot = this._slots.get(slotId);
-    if (slot && slot.identity !== identity) {
-      // A new period or another statistic starts from nothing: the old value
-      // (or error) must never carry over.
-      this._clear(slotId);
-      slot = undefined;
-    }
     if (!slot) {
       slot = {
-        identity,
+        identity: "",
         query,
         desired: "",
         failed: false,
@@ -181,7 +173,6 @@ export class StatisticTracker {
       this._slots.set(slotId, slot);
     }
     slot.query = query;
-    slot.desired = `${identity}|${query.token ?? ""}`;
     this._maybeFetch(slotId, slot, now);
   }
 
@@ -220,6 +211,24 @@ export class StatisticTracker {
 
   private _maybeFetch(slotId: string, slot: Slot, now: number): void {
     if (!this._isCurrent(slotId, slot)) return;
+    // The one place that decides which period the slot's value may belong to.
+    // When it moves on (a week/month/year boundary, or another statistic), the
+    // kept value is dropped and the surfaces re-render before any fetch, so a
+    // failed fetch can never leave the old amount as the new period's.
+    const identity = `${slot.query.statisticId}|${periodKey(
+      slot.query.period,
+      new Date(now),
+    )}`;
+    if (slot.identity !== identity) {
+      slot.identity = identity;
+      const had = slot.value !== undefined;
+      slot.value = undefined;
+      slot.failed = false;
+      slot.fired = undefined;
+      slot.lastFetchAt = -Infinity;
+      if (had) this._onUpdate();
+    }
+    slot.desired = `${identity}|${slot.query.token ?? ""}`;
     if (slot.desired === slot.fired || slot.inflight !== undefined) return;
     const wait = this._minInterval - (now - slot.lastFetchAt);
     if (wait > 0) {
@@ -236,6 +245,7 @@ export class StatisticTracker {
 
   private _fire(slotId: string, slot: Slot, now: number): void {
     const rk = slot.desired;
+    const identity = slot.identity;
     const hass = this._hass;
     slot.fired = rk;
     slot.inflight = rk;
@@ -248,6 +258,17 @@ export class StatisticTracker {
       if (slot.inflight !== rk) return;
       slot.inflight = undefined;
       if (!this._isCurrent(slotId, slot)) return;
+      // The answer may have been resolved on the other side of a period
+      // boundary: it is then not trusted for the old period. Drop it and ask
+      // again for the current one.
+      const current = `${slot.query.statisticId}|${periodKey(
+        slot.query.period,
+        new Date(),
+      )}`;
+      if (current !== identity) {
+        this._maybeFetch(slotId, slot, Date.now());
+        return;
+      }
       if (slot.desired !== rk) {
         // A newer identity arrived while this one was out; fetch that instead.
         this._maybeFetch(slotId, slot, Date.now());

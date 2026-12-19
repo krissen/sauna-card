@@ -79,19 +79,24 @@ function makeHass(
 function deferredWS(auto: Record<string, unknown> = {}): {
   callWS: Hass["callWS"];
   resolve: (i: number, value: unknown) => void;
+  reject: (i: number, err: unknown) => void;
   calls: () => number;
 } {
-  const pending: Array<(v: unknown) => void> = [];
+  const pending: Array<{
+    resolve: (v: unknown) => void;
+    reject: (e: unknown) => void;
+  }> = [];
   const mock = vi.fn((msg: { type: string }) =>
     msg.type in auto
       ? Promise.resolve(auto[msg.type])
-      : new Promise((resolve) => {
-          pending.push(resolve);
+      : new Promise((resolve, reject) => {
+          pending.push({ resolve, reject });
         }),
   );
   return {
     callWS: mock as unknown as Hass["callWS"],
-    resolve: (i, value) => pending[i](value),
+    resolve: (i, value) => pending[i].resolve(value),
+    reject: (i, err) => pending[i].reject(err),
     calls: () => pending.length,
   };
 }
@@ -105,6 +110,7 @@ async function settle(el: { updateComplete: Promise<unknown> }): Promise<void> {
 const mounted: HTMLElement[] = [];
 afterEach(() => {
   for (const el of mounted.splice(0)) el.remove();
+  vi.useRealTimers();
 });
 
 async function mountCard(
@@ -422,6 +428,41 @@ describe("cost items in the card", () => {
     await settle(card);
     expect(tileValues(card)).toEqual(["9 kr"]);
   });
+
+  it("hides a period when the month shifts, even if the refetch fails", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 5, 30, 23, 59, 30));
+    const ws = deferredWS({ "history/history_during_period": {} });
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      cost_entities: { total: TOTAL },
+      dashboard_tiles: ["cost_month"],
+    });
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = makeHass({
+      callWS: ws.callWS,
+      sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+    });
+    await card.updateComplete;
+    ws.resolve(0, { change: 5 });
+    await vi.advanceTimersByTimeAsync(0);
+    await card.updateComplete;
+    expect(tileValues(card)).toEqual(["5 kr"]);
+
+    // Cross the month boundary with no hass update: the periodic revalidation
+    // notices it, drops the amount and redraws.
+    vi.setSystemTime(new Date(2026, 6, 1, 0, 4, 30));
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await card.updateComplete;
+    expect(tileValues(card)).toEqual([]);
+
+    ws.reject(1, new Error("boom"));
+    await vi.advanceTimersByTimeAsync(0);
+    await card.updateComplete;
+    expect(tileValues(card)).toEqual([]); // never the old month's 5 kr
+  });
 });
 
 describe("cost items in the badge", () => {
@@ -532,5 +573,40 @@ describe("cost items in the badge", () => {
     ws.resolve(1, { change: 9 });
     await settle(badge);
     expect(badgeText(badge)).toContain("9 kr");
+  });
+
+  it("hides a period when the week shifts, even if the refetch fails", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 5, 21, 23, 59, 30)); // Sunday
+    const ws = deferredWS();
+    const badge = new SaunaBadge();
+    badge.setConfig({
+      type: "custom:sauna-badge",
+      content: "single",
+      single_item: "cost_week",
+      cost_entities: { total: TOTAL },
+    });
+    document.body.appendChild(badge);
+    mounted.push(badge);
+    badge.hass = makeHass({
+      callWS: ws.callWS,
+      sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+    });
+    await badge.updateComplete;
+    ws.resolve(0, { change: 5 });
+    await vi.advanceTimersByTimeAsync(0);
+    await badge.updateComplete;
+    expect(badgeText(badge)).toContain("5 kr");
+
+    vi.setSystemTime(new Date(2026, 5, 22, 0, 4, 30)); // Monday
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await badge.updateComplete;
+    expect(badgeText(badge)).not.toContain("5 kr");
+    expect(badgeText(badge)).not.toContain("0");
+
+    ws.reject(1, new Error("boom"));
+    await vi.advanceTimersByTimeAsync(0);
+    await badge.updateComplete;
+    expect(badgeText(badge)).not.toContain("5 kr");
   });
 });

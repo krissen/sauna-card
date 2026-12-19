@@ -4,14 +4,12 @@ import {
   fetchStatisticChange,
   periodKey,
   statisticRequest,
+  type StatisticPeriod,
 } from "../../src/utils/statistics";
 import type { Hass } from "../../src/types";
 
 const hassWith = (callWS?: Hass["callWS"]): Hass =>
   ({ states: {}, callWS }) as unknown as Hass;
-
-/** Let the promise chain of a fetch settle (real timers only). */
-const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
 afterEach(() => {
   vi.useRealTimers();
@@ -129,7 +127,7 @@ describe("periodKey", () => {
 
 /** A callWS whose answers are resolved by the test, in any order. */
 function deferredWS(): {
-  callWS: ReturnType<typeof vi.fn>;
+  callWS: Hass["callWS"];
   resolve: (i: number, value: unknown) => void;
   reject: (i: number, err: unknown) => void;
   calls: () => number;
@@ -145,11 +143,23 @@ function deferredWS(): {
       }),
   );
   return {
-    callWS: callWS as unknown as ReturnType<typeof vi.fn>,
+    callWS: callWS as unknown as Hass["callWS"],
     resolve: (i, value) => pending[i].resolve(value),
     reject: (i, err) => pending[i].reject(err),
     calls: () => pending.length,
   };
+}
+
+/** Answer the pending call `i` according to a matrix outcome. */
+function answer(
+  ws: ReturnType<typeof deferredWS>,
+  i: number,
+  outcome: "value" | "none" | "error",
+  value = 9,
+): void {
+  if (outcome === "error") ws.reject(i, new Error("boom"));
+  else
+    ws.resolve(i, outcome === "value" ? { change: value } : { change: null });
 }
 
 describe("StatisticTracker", () => {
@@ -157,26 +167,17 @@ describe("StatisticTracker", () => {
     statisticId: "sensor.total",
     period: { calendar: "week" } as const,
   };
-  const now = new Date(2026, 5, 17, 12).getTime();
 
   it("requests once for an unchanged query", async () => {
+    vi.useFakeTimers();
     const ws = deferredWS();
     const tr = new StatisticTracker(() => {});
-    tr.sync(
-      hassWith(ws.callWS as unknown as Hass["callWS"]),
-      "week",
-      week,
-      now,
-    );
-    tr.sync(
-      hassWith(ws.callWS as unknown as Hass["callWS"]),
-      "week",
-      week,
-      now + 1,
-    );
+    const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+    tr.sync(hass, "week", week);
+    tr.sync(hass, "week", week);
     expect(ws.calls()).toBe(1);
     ws.resolve(0, { change: 5 });
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
     expect(tr.value("week")).toBe(5);
     tr.dispose();
   });
@@ -186,12 +187,12 @@ describe("StatisticTracker", () => {
     const ws = deferredWS();
     const tr = new StatisticTracker(() => {}, { minInterval: 10_000 });
     const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
-    tr.sync(hass, "week", { ...week, token: "1" }, now);
+    tr.sync(hass, "week", { ...week, token: "1" });
     ws.resolve(0, { change: 5 });
     await vi.advanceTimersByTimeAsync(0);
-    tr.sync(hass, "week", { ...week, token: "2" }, now + 1_000);
+    tr.sync(hass, "week", { ...week, token: "2" });
     expect(ws.calls()).toBe(1); // throttled
-    await vi.advanceTimersByTimeAsync(9_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(ws.calls()).toBe(2); // fired when the throttle expired
     tr.dispose();
   });
@@ -201,8 +202,8 @@ describe("StatisticTracker", () => {
     const ws = deferredWS();
     const tr = new StatisticTracker(() => {}, { minInterval: 0 });
     const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
-    tr.sync(hass, "week", { ...week, token: "old" }, now);
-    tr.sync(hass, "week", { ...week, token: "new" }, now + 1);
+    tr.sync(hass, "week", { ...week, token: "old" });
+    tr.sync(hass, "week", { ...week, token: "new" });
     expect(ws.calls()).toBe(1); // second waits while the first is in flight
     ws.resolve(0, { change: 5 });
     await vi.advanceTimersByTimeAsync(0);
@@ -214,137 +215,56 @@ describe("StatisticTracker", () => {
   });
 
   it("keeps the last value on error within a period", async () => {
+    vi.useFakeTimers();
     const ws = deferredWS();
     const tr = new StatisticTracker(() => {}, { minInterval: 0 });
     const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
-    tr.sync(hass, "week", { ...week, token: "1" }, now);
+    tr.sync(hass, "week", { ...week, token: "1" });
     ws.resolve(0, { change: 5 });
-    await flush();
-    tr.sync(hass, "week", { ...week, token: "2" }, now + 1);
+    await vi.advanceTimersByTimeAsync(0);
+    tr.sync(hass, "week", { ...week, token: "2" });
     ws.reject(1, new Error("boom"));
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
     expect(tr.failed("week")).toBe(true);
     expect(tr.value("week")).toBe(5);
     tr.dispose();
   });
 
   it("drops the value at a period shift, so an error cannot keep it", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 5, 30, 23, 59, 50));
     const ws = deferredWS();
     const tr = new StatisticTracker(() => {}, { minInterval: 0 });
     const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
-    tr.sync(hass, "month", week, now);
+    tr.sync(hass, "month", {
+      statisticId: "sensor.total",
+      period: { calendar: "month" },
+    });
     ws.resolve(0, { change: 5 });
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
     expect(tr.value("month")).toBe(5);
     // Next month: the old 5 must not survive, even before the new answer.
-    const nextMonth = new Date(2026, 6, 1).getTime();
-    tr.sync(hass, "month", week, nextMonth);
+    vi.setSystemTime(new Date(2026, 6, 1, 0, 0, 10));
+    tr.sync(hass, "month", {
+      statisticId: "sensor.total",
+      period: { calendar: "month" },
+    });
     expect(tr.value("month")).toBeUndefined();
     ws.reject(1, new Error("boom"));
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
     expect(tr.value("month")).toBeUndefined();
     tr.dispose();
   });
 
-  describe("when the statistic changes", () => {
-    const a = {
-      statisticId: "sensor.a",
-      period: { calendar: "month" } as const,
-    };
-    const b = {
-      statisticId: "sensor.b",
-      period: { calendar: "month" } as const,
-    };
-
-    it("starts empty and shows the new statistic's answer", async () => {
-      const ws = deferredWS();
-      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
-      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
-      tr.sync(hass, "month", a, now);
-      ws.resolve(0, { change: 5 });
-      await flush();
-      tr.sync(hass, "month", b, now + 1);
-      expect(tr.value("month")).toBeUndefined();
-      ws.resolve(1, { change: 7 });
-      await flush();
-      expect(tr.value("month")).toBe(7);
-      tr.dispose();
-    });
-
-    it("stays empty when the new statistic has no change", async () => {
-      const ws = deferredWS();
-      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
-      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
-      tr.sync(hass, "month", a, now);
-      ws.resolve(0, { change: 5 });
-      await flush();
-      tr.sync(hass, "month", b, now + 1);
-      ws.resolve(1, { change: null });
-      await flush();
-      expect(tr.value("month")).toBeUndefined();
-      tr.dispose();
-    });
-
-    it("stays empty when the new statistic call fails", async () => {
-      const ws = deferredWS();
-      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
-      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
-      tr.sync(hass, "month", a, now);
-      ws.resolve(0, { change: 5 });
-      await flush();
-      tr.sync(hass, "month", b, now + 1);
-      ws.reject(1, new Error("boom"));
-      await flush();
-      expect(tr.failed("month")).toBe(true);
-      expect(tr.value("month")).toBeUndefined();
-      tr.dispose();
-    });
-
-    it("ignores a late answer from the old statistic", async () => {
-      const ws = deferredWS();
-      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
-      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
-      tr.sync(hass, "month", a, now);
-      tr.sync(hass, "month", b, now + 1); // waits while a is in flight
-      ws.resolve(0, { change: 5 }); // the old statistic answers late
-      await flush();
-      expect(tr.value("month")).toBeUndefined();
-      ws.resolve(1, { change: 7 });
-      await flush();
-      expect(tr.value("month")).toBe(7);
-      tr.dispose();
-    });
-
-    it("keeps the value when only the token changes", async () => {
-      const ws = deferredWS();
-      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
-      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
-      tr.sync(hass, "month", { ...a, token: "1" }, now);
-      ws.resolve(0, { change: 5 });
-      await flush();
-      tr.sync(hass, "month", { ...a, token: "2" }, now + 1);
-      expect(tr.value("month")).toBe(5);
-      tr.dispose();
-    });
-  });
-
   it("clears when the query disappears", async () => {
+    vi.useFakeTimers();
     const ws = deferredWS();
     const tr = new StatisticTracker(() => {});
-    tr.sync(
-      hassWith(ws.callWS as unknown as Hass["callWS"]),
-      "week",
-      week,
-      now,
-    );
+    const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+    tr.sync(hass, "week", week);
     ws.resolve(0, { change: 5 });
-    await flush();
-    tr.sync(
-      hassWith(ws.callWS as unknown as Hass["callWS"]),
-      "week",
-      undefined,
-      now,
-    );
+    await vi.advanceTimersByTimeAsync(0);
+    tr.sync(hass, "week", undefined);
     expect(tr.value("week")).toBeUndefined();
     tr.dispose();
   });
@@ -352,15 +272,9 @@ describe("StatisticTracker", () => {
   it("revalidates a settled query so lagging statistics catch up", async () => {
     vi.useFakeTimers();
     const ws = deferredWS();
-    const tr = new StatisticTracker(() => {}, {
-      refreshInterval: 5 * 60_000,
-    });
-    tr.sync(
-      hassWith(ws.callWS as unknown as Hass["callWS"]),
-      "week",
-      week,
-      now,
-    );
+    const tr = new StatisticTracker(() => {}, { refreshInterval: 5 * 60_000 });
+    const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+    tr.sync(hass, "week", week);
     ws.resolve(0, { change: 5 });
     await vi.advanceTimersByTimeAsync(0);
     expect(ws.calls()).toBe(1);
@@ -376,16 +290,215 @@ describe("StatisticTracker", () => {
     vi.useFakeTimers();
     const ws = deferredWS();
     const tr = new StatisticTracker(() => {});
-    tr.sync(
-      hassWith(ws.callWS as unknown as Hass["callWS"]),
-      "week",
-      week,
-      now,
-    );
+    const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+    tr.sync(hass, "week", week);
     ws.resolve(0, { change: 5 });
     await vi.advanceTimersByTimeAsync(0);
     tr.dispose();
     await vi.advanceTimersByTimeAsync(20 * 60_000);
     expect(ws.calls()).toBe(1);
+  });
+
+  describe("when the statistic changes", () => {
+    const a = {
+      statisticId: "sensor.a",
+      period: { calendar: "month" } as const,
+    };
+    const b = {
+      statisticId: "sensor.b",
+      period: { calendar: "month" } as const,
+    };
+
+    it("starts empty and shows the new statistic's answer", async () => {
+      vi.useFakeTimers();
+      const ws = deferredWS();
+      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
+      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+      tr.sync(hass, "month", a);
+      ws.resolve(0, { change: 5 });
+      await vi.advanceTimersByTimeAsync(0);
+      tr.sync(hass, "month", b);
+      expect(tr.value("month")).toBeUndefined();
+      ws.resolve(1, { change: 7 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tr.value("month")).toBe(7);
+      tr.dispose();
+    });
+
+    it("stays empty when the new statistic has no change", async () => {
+      vi.useFakeTimers();
+      const ws = deferredWS();
+      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
+      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+      tr.sync(hass, "month", a);
+      ws.resolve(0, { change: 5 });
+      await vi.advanceTimersByTimeAsync(0);
+      tr.sync(hass, "month", b);
+      ws.resolve(1, { change: null });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tr.value("month")).toBeUndefined();
+      tr.dispose();
+    });
+
+    it("stays empty when the new statistic call fails", async () => {
+      vi.useFakeTimers();
+      const ws = deferredWS();
+      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
+      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+      tr.sync(hass, "month", a);
+      ws.resolve(0, { change: 5 });
+      await vi.advanceTimersByTimeAsync(0);
+      tr.sync(hass, "month", b);
+      ws.reject(1, new Error("boom"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tr.failed("month")).toBe(true);
+      expect(tr.value("month")).toBeUndefined();
+      tr.dispose();
+    });
+
+    it("ignores a late answer from the old statistic", async () => {
+      vi.useFakeTimers();
+      const ws = deferredWS();
+      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
+      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+      tr.sync(hass, "month", a);
+      tr.sync(hass, "month", b); // waits while a is in flight
+      ws.resolve(0, { change: 5 }); // the old statistic answers late
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tr.value("month")).toBeUndefined();
+      ws.resolve(1, { change: 7 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tr.value("month")).toBe(7);
+      tr.dispose();
+    });
+
+    it("keeps the value when only the token changes", async () => {
+      vi.useFakeTimers();
+      const ws = deferredWS();
+      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
+      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+      tr.sync(hass, "month", { ...a, token: "1" });
+      ws.resolve(0, { change: 5 });
+      await vi.advanceTimersByTimeAsync(0);
+      tr.sync(hass, "month", { ...a, token: "2" });
+      expect(tr.value("month")).toBe(5);
+      tr.dispose();
+    });
+  });
+});
+
+// ---- period shift matrix ----
+//
+// {week, month, year, rolling 7 days} x {sync, fetchTimer, refreshTimer, late
+// answer} x {answer with a value, no value, error}.
+//
+// For a calendar period the kept amount must be gone as soon as the shift is
+// noticed, whatever the next answer is; for a rolling window there is no shift
+// and an error keeps the last value.
+
+type PeriodName = "week" | "month" | "year" | "7d";
+type Path = "sync" | "fetchTimer" | "refreshTimer" | "late";
+type Outcome = "value" | "none" | "error";
+
+const PERIOD_SPEC: Record<PeriodName, StatisticPeriod> = {
+  week: { calendar: "week" },
+  month: { calendar: "month" },
+  year: { calendar: "year" },
+  "7d": { days: 7 },
+};
+
+// Ten seconds before the boundary, so the timers below land after it.
+const SHIFT_START: Record<Exclude<PeriodName, "7d">, Date> = {
+  week: new Date(2026, 5, 21, 23, 59, 50),
+  month: new Date(2026, 5, 30, 23, 59, 50),
+  year: new Date(2026, 11, 31, 23, 59, 50),
+};
+const ROLL_START = new Date(2026, 5, 17, 12, 0, 0);
+
+const matrix: Array<[PeriodName, Path, Outcome]> = [];
+for (const period of ["week", "month", "year", "7d"] as const) {
+  for (const path of ["sync", "fetchTimer", "refreshTimer", "late"] as const) {
+    for (const outcome of ["value", "none", "error"] as const) {
+      matrix.push([period, path, outcome]);
+    }
+  }
+}
+
+describe("StatisticTracker period shift matrix", () => {
+  it.each(matrix)("%s / %s / %s", async (period, path, outcome) => {
+    vi.useFakeTimers();
+    const shifting = period !== "7d";
+    const start = shifting ? SHIFT_START[period as "week"] : ROLL_START;
+    vi.setSystemTime(start);
+    const ws = deferredWS();
+    const tr = new StatisticTracker(() => {}, {
+      minInterval: path === "fetchTimer" ? 15_000 : 0,
+      refreshInterval: 60_000,
+    });
+    const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+    const q = { statisticId: "sensor.total", period: PERIOD_SPEC[period] };
+
+    // A first value, as if shown before the boundary.
+    tr.sync(hass, "s", q);
+    ws.resolve(0, { change: 5 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tr.value("s")).toBe(5);
+
+    if (path === "late") {
+      // A second request goes out before the boundary and answers after it.
+      tr.sync(hass, "s", { ...q, token: "2" });
+      expect(ws.calls()).toBe(2);
+      vi.setSystemTime(start.getTime() + 11_000);
+      answer(ws, 1, outcome);
+      await vi.advanceTimersByTimeAsync(0);
+      if (shifting) {
+        // The answer is not trusted for the old period; the current one is
+        // asked again and its answer is shown.
+        expect(tr.value("s")).toBeUndefined();
+        expect(ws.calls()).toBe(3);
+        ws.resolve(2, { change: 9 });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(tr.value("s")).toBe(9);
+      } else {
+        // No shift: the answer applies, and an error keeps the last value.
+        expect(tr.value("s")).toBe(outcome === "value" ? 9 : 5);
+        expect(ws.calls()).toBe(2);
+      }
+      tr.dispose();
+      return;
+    }
+
+    if (path === "sync") {
+      vi.setSystemTime(start.getTime() + 16_000);
+      tr.sync(hass, "s", { ...q, token: "2" });
+    } else if (path === "fetchTimer") {
+      vi.setSystemTime(start.getTime() + 5_000);
+      tr.sync(hass, "s", { ...q, token: "2" }); // throttled into a timer
+      expect(ws.calls()).toBe(1);
+      vi.setSystemTime(start.getTime() + 16_000);
+      await vi.advanceTimersByTimeAsync(11_000); // the fetch timer fires
+    } else {
+      // No input at all: the periodic revalidation notices the shift.
+      vi.setSystemTime(start.getTime() + 61_000);
+      await vi.advanceTimersByTimeAsync(61_000);
+    }
+    expect(ws.calls()).toBe(2);
+
+    if (shifting) {
+      // The old amount is gone even before the new answer, and stays gone
+      // when the answer has no value or fails.
+      expect(tr.value("s")).toBeUndefined();
+      answer(ws, 1, outcome);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tr.value("s")).toBe(outcome === "value" ? 9 : undefined);
+    } else {
+      // A rolling window has no shift: the value stays while refetching and
+      // survives an error.
+      expect(tr.value("s")).toBe(5);
+      answer(ws, 1, outcome);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tr.value("s")).toBe(outcome === "value" ? 9 : 5);
+    }
+    tr.dispose();
   });
 });
