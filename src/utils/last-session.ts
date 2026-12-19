@@ -188,7 +188,9 @@ export class LastSessionController {
   private _increaseKey?: string;
   /** The increase request in flight or waiting to be retried, per key. */
   private _increaseAttempt?: { key: string; retryAt: number; tries: number };
-  private _lastIncreaseHour?: number;
+  /** The hour the counter's last increase was found in, with the counter key
+   * it answers for. Only used while that key is the current one. */
+  private _increaseAnswer?: { key: string; hour: number };
   /** The counter's last seen value, and when the card saw it increase. Used to
    * refuse an answer that belongs to the previous session while the current
    * one is still being compiled. */
@@ -283,7 +285,6 @@ export class LastSessionController {
       this._increaseAt = this._now;
       // Everything held was for the session that just ended.
       this._exact = undefined;
-      this._lastIncreaseHour = undefined;
     }
     this._countSeen = count;
   }
@@ -296,12 +297,12 @@ export class LastSessionController {
     const duration = this._state?.lastSessionDuration;
     const exact = this._exactFor === duration ? this._exact : undefined;
     if (exact) return exact;
-    if (this._lastIncreaseHour === undefined || duration === undefined) {
+    const hour = this._currentIncreaseHour();
+    if (hour === undefined || duration === undefined) {
       return undefined;
     }
     // The session ended somewhere in the hour: show its middle, and read the
     // cost from before the earliest possible start to the hour's end.
-    const hour = this._lastIncreaseHour;
     const end = hour + HOUR_MS / 2;
     return {
       start: end - duration * 60_000,
@@ -310,6 +311,19 @@ export class LastSessionController {
       costEnd: hour + HOUR_MS,
       approximate: true,
     };
+  }
+
+  /** The cached hour, only while it answers for the current counter key: the
+   * same counter when it has no value right now (still the same session), and
+   * nothing after another counter or value took over. */
+  private _currentIncreaseHour(): number | undefined {
+    const ans = this._increaseAnswer;
+    const countId = this._state?.entities.records;
+    if (!ans || !countId) return undefined;
+    if (ans.key.split("|")[0] !== countId) return undefined;
+    const state = this._hass?.states[countId]?.state;
+    if (toNumber(state) === undefined) return ans.hour;
+    return ans.key === `${countId}|${state}` ? ans.hour : undefined;
   }
 
   /**
@@ -516,7 +530,7 @@ export class LastSessionController {
         this._increaseAttempt = { key, retryAt: this._now + RETRY_MS, tries };
       } else if (answer.at === undefined) {
         // Never keep a previous session's window under a new counter value.
-        this._lastIncreaseHour = undefined;
+        this._increaseAnswer = undefined;
         const count = toNumber(hass.states[countId]?.state);
         const more =
           count !== undefined && count > 0 && tries < MAX_INCREASE_TRIES;
@@ -533,7 +547,7 @@ export class LastSessionController {
       ) {
         // The answer belongs to the previous session: show nothing and ask
         // again at the same pace.
-        this._lastIncreaseHour = undefined;
+        this._increaseAnswer = undefined;
         const more = tries < MAX_INCREASE_TRIES;
         this._increaseAttempt = more
           ? { key, retryAt: this._now + RETRY_MS, tries }
@@ -541,7 +555,7 @@ export class LastSessionController {
         if (!more) this._increaseKey = key;
       } else {
         this._increaseKey = key;
-        this._lastIncreaseHour = answer.at - HOUR_MS;
+        this._increaseAnswer = { key, hour: answer.at - HOUR_MS };
       }
       this._resync?.();
       this._onUpdate();

@@ -922,3 +922,105 @@ describe("LastSessionController follows a changed length", () => {
     c.dispose();
   });
 });
+
+describe("LastSessionController ties the counter hour to its key", () => {
+  it("never shows the previous session's hour under a new counter value", async () => {
+    const H = 3600_000;
+    const hour1 = Date.now() - 3 * H;
+    const hour2 = Date.now() - 2 * H;
+    const COUNT2 = "sensor.records2";
+    let phase: "value1" | "pending" | "value2" = "value1";
+    let pendingReject: ((e: unknown) => void) | undefined;
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      if (msg.type === "history/history_during_period")
+        return Promise.resolve({});
+      if (msg.type === "recorder/statistics_during_period") {
+        const id = (msg.statistic_ids as string[])[0];
+        if (phase === "value1")
+          return Promise.resolve({ [id]: [{ start: hour1, change: 1 }] });
+        if (phase === "value2")
+          return Promise.resolve({ [id]: [{ start: hour2, change: 1 }] });
+        return new Promise((_, reject) => {
+          pendingReject = reject;
+        });
+      }
+      return Promise.resolve({ change: 1 });
+    });
+    const hass = {
+      states: {
+        [HEAT]: { entity_id: HEAT, state: "off", attributes: {} },
+        [DURATION]: {
+          entity_id: DURATION,
+          state: "30",
+          attributes: {},
+          last_updated: new Date(min(100)).toISOString(),
+        },
+        [COUNT]: { entity_id: COUNT, state: "5", attributes: {} },
+        [COUNT2]: { entity_id: COUNT2, state: "6", attributes: {} },
+      },
+      callWS,
+    } as unknown as Hass;
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const c = new LastSessionController(() => {});
+    const state = stateWith({
+      entities: {
+        heating: HEAT,
+        lastSessionDuration: DURATION,
+        records: COUNT,
+      },
+    });
+    const run = (duration: number | undefined): void =>
+      c.sync(
+        hass,
+        { ...state, lastSessionDuration: duration },
+        new Set(["start", "end"]),
+        { lang: "en" },
+        now,
+      );
+
+    run(30);
+    await flush();
+    expect(c.snapshot.end).toBe(hour1 + 30 * 60_000);
+
+    // The counter is unavailable: still the same session, same window.
+    hass.states[COUNT].state = "unavailable";
+    run(30);
+    await flush();
+    expect(c.snapshot.end).toBe(hour1 + 30 * 60_000);
+
+    // A new counter value and length; the lookup is out.
+    hass.states[COUNT].state = "6";
+    phase = "pending";
+    now += min(6);
+    run(60);
+    await flush();
+    // (a) while out: the previous session's hour must not pair with the new length.
+    expect(c.snapshot.start).toBeUndefined();
+    expect(c.snapshot.end).toBeUndefined();
+
+    // (b) it fails: still nothing.
+    pendingReject!(new Error("boom"));
+    await flush();
+    run(60);
+    expect(c.snapshot.start).toBeUndefined();
+    expect(c.snapshot.end).toBeUndefined();
+
+    // (c) it answers: the right window.
+    phase = "value2";
+    now += min(6);
+    run(60);
+    await flush();
+    expect(c.snapshot.end).toBe(hour2 + 30 * 60_000);
+    expect(c.snapshot.start).toBe(hour2 + 30 * 60_000 - 60 * 60_000);
+
+    // Another counter entity with the same value: its hour is not the old one.
+    state.entities.records = COUNT2;
+    phase = "pending";
+    now += min(6);
+    run(60);
+    expect(c.snapshot.end).toBeUndefined();
+    c.dispose();
+    vi.restoreAllMocks();
+  });
+});
