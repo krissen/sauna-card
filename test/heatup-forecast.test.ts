@@ -1577,3 +1577,63 @@ describe("ready_at follows the same forecast", () => {
     }
   });
 });
+describe("ready label sits at its time on the axis", () => {
+  for (const left of [1, 3, 5, 12, 60]) {
+    it(`${left} min left`, async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(T0));
+      try {
+        const card = mountCard();
+        card.hass = hassAt(0, { power: "off" });
+        await card.updateComplete;
+        card.hass = hassAt(0);
+        await card.updateComplete;
+        for (let m = 1; m <= 40; m++) {
+          vi.advanceTimersByTime(MIN);
+          card.hass = hassAt(m);
+          await card.updateComplete;
+        }
+        const now = T0 + 40 * MIN;
+        const h = hassAt(40);
+        h.states["sensor.eta"] = {
+          entity_id: "sensor.eta",
+          state: String(left),
+          attributes: {},
+        };
+        card.hass = h;
+        await card.updateComplete;
+
+        const ready = now + left * MIN;
+        const tMax = Math.max(
+          now + 5 * MIN,
+          Math.ceil(ready / (5 * MIN)) * 5 * MIN,
+        );
+        const w = clock(ready).length * 6.5;
+        const expectedPx = Math.min(
+          300 - w / 2,
+          Math.max(w / 2, ((ready - T0) / (tMax - T0)) * 300),
+        );
+        const spans = [
+          ...card.shadowRoot!.querySelectorAll<HTMLElement>(".graph-axis span"),
+        ];
+        const endSpan = spans.find((el) => el.textContent === clock(ready));
+        expect(endSpan, "ready label").toBeTruthy();
+        // The position is rendered with one decimal.
+        expect(parseFloat(endSpan!.style.left)).toBeCloseTo(
+          (expectedPx / 300) * 100,
+          1,
+        );
+        // Inside the graph and clear of the start label.
+        expect(expectedPx - w / 2).toBeGreaterThanOrEqual(0);
+        expect(expectedPx + w / 2).toBeLessThanOrEqual(300);
+        const startSpan = spans.find((el) => el.classList.contains("start"))!;
+        expect(expectedPx - w / 2).toBeGreaterThanOrEqual(
+          (startSpan.textContent ?? "").length * 6.5,
+        );
+        document.body.removeChild(card);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
+});

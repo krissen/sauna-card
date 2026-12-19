@@ -1901,9 +1901,19 @@ export class SaunaCard extends LitElement {
       const startText = fmtTime(tMin);
       const nowText = fmtTime(now);
       const nowPx = ((now - tMin) / (tMax - tMin)) * AXIS_W;
+      // The ready label sits where its time lies on the axis (the axis end is
+      // rounded up, so it is not at the right edge), kept inside the graph.
+      const endHalf = labelPx(endText) / 2;
+      const endPx =
+        readyAt !== undefined
+          ? Math.min(
+              AXIS_W - endHalf,
+              Math.max(endHalf, ((readyAt - tMin) / (tMax - tMin)) * AXIS_W),
+            )
+          : AXIS_W - labelPx(endText);
       const collides =
         nowPx - labelPx(nowText) / 2 < labelPx(startText) + GAP ||
-        nowPx + labelPx(nowText) / 2 > AXIS_W - labelPx(endText) - GAP;
+        nowPx + labelPx(nowText) / 2 > endPx - endHalf - GAP;
       labels.push({ text: startText, pos: 0, anchor: "start" });
       if (nowText !== startText && nowText !== endText && !collides) {
         labels.push({
@@ -1912,7 +1922,13 @@ export class SaunaCard extends LitElement {
           anchor: "mid",
         });
       }
-      if (endText !== startText) {
+      if (readyAt !== undefined) {
+        labels.push({
+          text: endText,
+          pos: (endPx / AXIS_W) * 100,
+          anchor: "mid",
+        });
+      } else if (endText !== startText) {
         labels.push({ text: endText, pos: 100, anchor: "end" });
       }
     } else {
