@@ -23,7 +23,7 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `integration` | `string` | *(auto)* | Source: auto-detected `harvia_sauna`, or `manual` for [manual mapping](#manual-mapping). |
 | `device_id` | `string` | *(auto)* | Device within the integration; auto-selected when omitted. Not used by `manual`. |
 | `entity_map` | `object` | *(none)* | `manual` source only: logical key → entity ID. See [Manual mapping](#manual-mapping). |
-| `layout` | `string` | `status-dashboard` | `status-dashboard`, `thermostat-hero`, or `compact`. |
+| `layout` | `string` | `status-dashboard` | `status-dashboard`, `compact`, or `thermostat-hero`. |
 | `controls` | `string` | `power+temp` | Interactive controls: `none`, `power`, or `power+temp`. See [Controls](#controls). |
 | `show_main` | `boolean` | `true` | Show the main area (temperature, target, progress bar or dial, graphs and every control). When `false` only the header and the selected tiles remain. No effect in `compact`. See [Statistics only](#statistics-only). |
 | `show_status` | `boolean` | `true` | Show the status badge in the header. No effect in `compact` (its status comes from `compact_slots`). Only the header badge: the `status` tile and the remote-off behaviour are unaffected. |
@@ -272,8 +272,8 @@ when either:
 
 - the mapped **"remote control allowed"** entity is **off** (Harvia's Fenix
   exposes one; for manual mapping, map your "remote start allowed" binary sensor), or
-- the **door is open** — the heater physically refuses to start with the door
-  open, so the card gives it the same treatment.
+- the **door is open** - the card blocks the start, and a heater may refuse it
+  too, depending on model and settings.
 
 In every non-`none` mode the status pill swaps its icon for a **lock** — a visual
 cue that reads without hover (no tooltip or banner); the start button also shows

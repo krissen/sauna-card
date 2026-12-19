@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   thanks to @g33km4n for the report and the fix.
 
 ### Changed
+- **Label wording.** The session labels now use one word per language: pass in Swedish, Saunagang in German and saunominen in Finnish, the last session's peak label says what it measures, and the door text no longer promises that every heater refuses a start with the door open. Refs #56.
 - **Heads-up for Fahrenheit users:** `cooldown_target_temp` is now read in Home Assistant's unit. If you use °F and have set it in °C, convert it: 25 becomes 77. Nothing changes if you use °C.
 
 ## [0.4.1] - 2026-11-05

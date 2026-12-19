@@ -209,7 +209,8 @@ export type ControlsMode = "none" | "power" | "power+temp";
 /**
  * What the card does when remote start is disallowed and the sauna is off (so a
  * start is what's blocked) — i.e. the mapped "remote control allowed" entity is
- * off, or the door is open (the heater refuses to start with the door open). The
+ * off, or the door is open (the card blocks the start; whether the heater also
+ * refuses depends on the model and its settings). The
  * status pill shows a lock in every case; the difference is how the controls react.
  */
 export type RemoteOffAction =

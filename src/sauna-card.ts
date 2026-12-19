@@ -204,8 +204,9 @@ const CONTROLS: Array<{ key: string; icon: string; labelKey: string }> = [
 ];
 
 // After a start, the integration optimistically flips power on, then the device
-// reverts to off if it refuses (e.g. the door is open). We wait this long before
-// concluding a start was blocked, so the optimistic on→off "blink" has settled.
+// reverts to off if the device refuses (some models do with the door open). We
+// wait this long before concluding a start was blocked, so the optimistic
+// on→off "blink" has settled.
 // Observed door/state latency is ~3 s; 5 s leaves margin against a slow but
 // genuine start being misreported as failed.
 const START_GRACE_MS = 5000;
@@ -554,7 +555,7 @@ export class SaunaCard extends LitElement {
    * what's blocked (the sauna is off — stopping a running sauna is never
    * blocked), and remote start is actually disallowed. The latter is true when
    * the mapped "remote control allowed" entity reads off OR the door is open —
-   * the heater physically refuses to start with the door open, so it gets the
+   * many heaters refuse to start with the door open, so it gets the
    * same treatment (lock pill, dimmed/locked/hidden controls) as a remote block.
    */
   private _remoteBlocked(s: SaunaState): boolean {

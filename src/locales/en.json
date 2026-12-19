@@ -61,7 +61,7 @@
   "graph.aria_ready": "Estimated ready at {time}.",
   "graph.aria_cooldown": "Temperature graph: {cur}° cooling toward {base}°",
   "label.heating": "Heating",
-  "label.last_session_max_temp": "Last session max",
+  "label.last_session_max_temp": "Last session max temp",
   "label.heater_power": "Heater power",
   "label.main_sensor_temp": "Main sensor",
   "label.ext_sensor_temp": "External sensor",
