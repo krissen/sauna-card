@@ -57,6 +57,9 @@ export interface Hass {
   ) => Promise<unknown>;
   /** One-shot websocket command (e.g. recorder history). Present on real hass. */
   callWS?: <T>(msg: HassWsMessage) => Promise<T>;
+  /** Home Assistant's own formatting of an entity's state (unit, number format,
+   * localized state words). Present on real hass; older stubs may lack it. */
+  formatEntityState?: (stateObj: HassEntityState, state?: string) => string;
 }
 
 /** Logical, model-agnostic sauna status. */
@@ -90,6 +93,23 @@ export interface CostDisplay {
   text: string;
   unit?: string;
 }
+
+/**
+ * A custom sensor shown as a tile or badge value: any entity, optionally
+ * renamed and re-iconed. The same entity may appear several times under
+ * different names.
+ */
+export interface CustomTile {
+  entity: string;
+  name?: string;
+  icon?: string;
+}
+
+/**
+ * An entry in an ordered tile list (or a single slot): a catalog item key or a
+ * custom sensor. Plain strings keep every old configuration working.
+ */
+export type TileEntry = string | CustomTile;
 
 /** A statistics-derived session count: this month, this year, a rolling
  * window, or the lifetime total. Today and this week come straight from the
@@ -128,13 +148,13 @@ export interface SaunaCardConfig {
   /** Locale override; falls back to the Home Assistant locale. */
   language?: string;
   /** Ordered item keys shown as tiles in the status-dashboard layout. */
-  dashboard_tiles?: string[];
+  dashboard_tiles?: TileEntry[];
   /** Ordered item keys shown as tiles in the thermostat-hero layout. */
-  hero_items?: string[];
-  /** Compact layout's three slots; each value is an item key, "name" (the
-   * device name), or "none"/empty (nothing). Missing slots fall back to the
-   * defaults. */
-  compact_slots?: { left?: string; mid?: string; right?: string };
+  hero_items?: TileEntry[];
+  /** Compact layout's three slots; each value is an item key, a custom sensor,
+   * "name" (the device name), or "none"/empty (nothing). Missing slots fall
+   * back to the defaults. */
+  compact_slots?: { left?: TileEntry; mid?: TileEntry; right?: TileEntry };
   /** Interactive controls shown across layouts (default "power+temp"). */
   controls?: ControlsMode;
   /** Show the main area: the big temperature, target and progress/dial, plus
@@ -190,6 +210,9 @@ export interface SaunaCardConfig {
   cost_entities?: CostEntities;
   /** Show the cost of a session on the start button (default true). */
   show_start_cost?: boolean;
+  /** Show an icon on every tile in `dashboard_tiles` and `hero_items`
+   * (default false). Compact and the badge always show icons. */
+  show_tile_icons?: boolean;
   /** Currency code or free text; unset or "auto" follows the source sensor's
    * unit, then Home Assistant's currency. */
   cost_currency?: string;
@@ -229,9 +252,9 @@ export interface SaunaBadgeConfig {
   /** How each value is drawn (default "chip": icon + value). */
   visual?: BadgeVisual;
   /** The value shown when content = "single". */
-  single_item?: string;
+  single_item?: TileEntry;
   /** The values shown when content = "row". */
-  items?: string[];
+  items?: TileEntry[];
   /** Show each value's text label. */
   show_label?: boolean;
   /** Label placement when show_label is set. */

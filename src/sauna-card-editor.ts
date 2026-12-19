@@ -1,25 +1,20 @@
 import { LitElement, html, css, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import { repeat } from "lit/directives/repeat.js";
 import type {
   CostEntities,
   Hass,
   SaunaCardConfig,
   SaunaLayout,
-  SaunaState,
+  TileEntry,
 } from "./types";
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
-import {
-  BADGE_ITEMS,
-  BADGE_ITEM_KEYS,
-  offeredItemKeys,
-  isBadgeItemKey,
-  type BadgeItemKey,
-} from "./status";
+import { isBadgeItemKey, type BadgeItemKey } from "./status";
 import { DEFAULT_DASHBOARD_TILES, DEFAULT_COMPACT_SLOTS } from "./sauna-card";
 import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
 import { renderCostEntities } from "./editor/cost-entities";
+import { renderTileList, tileListStyles } from "./editor/tile-list";
+import { isCustomTile } from "./utils/tile-entries";
 import { hassTempUnit } from "./utils/temperature";
 
 interface SchemaItem {
@@ -101,15 +96,6 @@ const COMPACT_SLOTS = [
   { pos: "mid", labelKey: "editor.slot_mid" },
   { pos: "right", labelKey: "editor.slot_right" },
 ] as const;
-
-// Minimal state to evaluate item icons in the editor (no live hass needed).
-const ICON_STATE = {
-  integration: "",
-  deviceId: "",
-  available: false,
-  status: "idle",
-  entities: {},
-} as unknown as SaunaState;
 
 /**
  * Visual config editor for sauna-card. Standard fields run through `ha-form`;
@@ -436,12 +422,14 @@ export class SaunaCardEditor extends LitElement {
     return LAYOUT_TILES[layout];
   }
 
-  private _list(spec: TileSpec): BadgeItemKey[] {
+  private _list(spec: TileSpec): TileEntry[] {
     const raw = this._config[spec.configKey] ?? spec.defaults;
-    return raw.filter(isBadgeItemKey);
+    return raw.filter((e) =>
+      typeof e === "string" ? isBadgeItemKey(e) : isCustomTile(e),
+    );
   }
 
-  private _setList(spec: TileSpec, list: BadgeItemKey[]): void {
+  private _setList(spec: TileSpec, list: TileEntry[]): void {
     this._emit({ [spec.configKey]: list } as Partial<SaunaCardConfig>);
   }
 
@@ -464,11 +452,7 @@ export class SaunaCardEditor extends LitElement {
     this._setList(spec, [...this._list(spec), key]);
   }
 
-  private _itemMoved(spec: TileSpec, ev: CustomEvent): void {
-    const { oldIndex, newIndex } = ev.detail as {
-      oldIndex: number;
-      newIndex: number;
-    };
+  private _itemMoved(spec: TileSpec, oldIndex: number, newIndex: number): void {
     const list = [...this._list(spec)];
     const [moved] = list.splice(oldIndex, 1);
     list.splice(newIndex, 0, moved);
@@ -487,7 +471,7 @@ export class SaunaCardEditor extends LitElement {
 
   // ---- compact slots section ----
 
-  private _setSlot(pos: "left" | "mid" | "right", value: string): void {
+  private _setSlot(pos: "left" | "mid" | "right", value: TileEntry): void {
     const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
     slots[pos] = value;
     this._emit({ compact_slots: slots });
@@ -518,24 +502,18 @@ export class SaunaCardEditor extends LitElement {
         const cur = slots[slot.pos] || "none";
         return html`<div class="slotrow">
           <span class="slotlabel">${t(slot.labelKey, lang)}</span>
-          <select
-            aria-label=${t(slot.labelKey, lang)}
-            @change=${(e: Event) =>
-              this._setSlot(slot.pos, (e.target as HTMLSelectElement).value)}
-          >
-            <option value="none" ?selected=${cur === "none"}>
-              ${t("editor.slot_none", lang)}
-            </option>
-            <option value="name" ?selected=${cur === "name"}>
-              ${t("editor.slot_name", lang)}
-            </option>
-            ${offeredItemKeys([slots.left, slots.mid, slots.right]).map(
-              (k) =>
-                html`<option value=${k} ?selected=${cur === k}>
-                  ${t(BADGE_ITEMS[k].labelKey, lang)}
-                </option>`,
-            )}
-          </select>
+          ${renderTileList({
+            hass: this.hass,
+            lang,
+            max: 1,
+            keepSelect: true,
+            entries: cur === "none" ? [] : [cur],
+            specials: [
+              { value: "none", label: t("editor.slot_none", lang) },
+              { value: "name", label: t("editor.slot_name", lang) },
+            ],
+            onChange: (next) => this._setSlot(slot.pos, next[0] ?? "none"),
+          })}
         </div>`;
       })}
     </div>`;
@@ -562,8 +540,6 @@ export class SaunaCardEditor extends LitElement {
     const spec = this._activeSpec;
     if (!spec) return nothing;
     const lang = this._lang;
-    const list = this._list(spec);
-    const available = BADGE_ITEM_KEYS.filter((k) => !list.includes(k));
     return html`<div class="section">
       <div class="sec-head">
         <span class="title">${t(spec.titleKey, lang)}</span>
@@ -575,72 +551,29 @@ export class SaunaCardEditor extends LitElement {
           <ha-icon icon="mdi:restore"></ha-icon>${t("editor.reset", lang)}
         </button>
       </div>
-      <ha-sortable
-        handle-selector=".handle"
-        @item-moved=${(e: CustomEvent) => this._itemMoved(spec, e)}
-      >
-        <div class="rows">
-          ${repeat(
-            list,
-            (k) => k,
-            (k, i) =>
-              html`<div class="row">
-                <ha-icon class="handle" icon="mdi:drag"></ha-icon>
-                <ha-icon
-                  class="ic"
-                  icon=${BADGE_ITEMS[k].icon(ICON_STATE)}
-                ></ha-icon>
-                <span class="name">${t(BADGE_ITEMS[k].labelKey, lang)}</span>
-                <button
-                  type="button"
-                  class="iconbtn"
-                  ?disabled=${i === 0}
-                  aria-label=${t("editor.move_up", lang)}
-                  @click=${() => this._move(spec, i, -1)}
-                >
-                  <ha-icon icon="mdi:chevron-up"></ha-icon>
-                </button>
-                <button
-                  type="button"
-                  class="iconbtn"
-                  ?disabled=${i === list.length - 1}
-                  aria-label=${t("editor.move_down", lang)}
-                  @click=${() => this._move(spec, i, 1)}
-                >
-                  <ha-icon icon="mdi:chevron-down"></ha-icon>
-                </button>
-                <button
-                  type="button"
-                  class="iconbtn del"
-                  aria-label=${t("editor.remove", lang)}
-                  @click=${() => this._remove(spec, i)}
-                >
-                  <ha-icon icon="mdi:close"></ha-icon>
-                </button>
-              </div>`,
-          )}
-        </div>
-      </ha-sortable>
-      ${list.length === 0
-        ? html`<div class="empty">${t("editor.tiles_empty", lang)}</div>`
-        : nothing}
-      <select
-        class="add"
-        aria-label=${t("editor.tiles_add", lang)}
-        @change=${(e: Event) => {
-          const el = e.target as HTMLSelectElement;
-          this._add(spec, el.value);
-          el.value = "";
-        }}
-      >
-        <option value="">${t("editor.tiles_add", lang)}</option>
-        ${available.map(
-          (k) =>
-            html`<option value=${k}>
-              ${t(BADGE_ITEMS[k].labelKey, lang)}
-            </option>`,
-        )}
-      </select>
+      <label class="tile-icons">
+        <input
+          type="checkbox"
+          .checked=${this._config.show_tile_icons === true}
+          @change=${(e: Event) =>
+            this._emit({
+              show_tile_icons:
+                (e.target as HTMLInputElement).checked || undefined,
+            })}
+        />
+        ${t("editor.show_tile_icons", lang)}
+      </label>
+      ${renderTileList({
+        hass: this.hass,
+        lang,
+        entries: this._list(spec),
+        onChange: (next) => this._setList(spec, next),
+        onAdd: (key) => this._add(spec, key),
+        onMove: (i, dir) => this._move(spec, i, dir),
+        onRemove: (i) => this._remove(spec, i),
+        onMoved: (oldIndex, newIndex) =>
+          this._itemMoved(spec, oldIndex, newIndex),
+      })}
       <div class="hint">${t("editor.tiles_hint", lang)}</div>
     </div>`;
   }
@@ -714,201 +647,211 @@ export class SaunaCardEditor extends LitElement {
       </div>`;
   }
 
-  static override styles = css`
-    .section {
-      margin-top: 16px;
-    }
-    .sec-head {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 8px;
-    }
-    .sec-head .title {
-      flex: 1;
-      font-weight: 600;
-    }
-    .reset {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      font: inherit;
-      font-size: 0.72rem;
-      padding: 4px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--divider-color);
-      background: transparent;
-      color: var(--secondary-text-color);
-      cursor: pointer;
-    }
-    .reset:hover {
-      color: var(--primary-text-color);
-      border-color: var(--primary-color);
-    }
-    .reset ha-icon {
-      --mdc-icon-size: 16px;
-    }
-    .rows {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 8px;
-      border-radius: 8px;
-      border: 1px solid var(--divider-color);
-      background: var(--secondary-background-color);
-    }
-    .row .handle {
-      cursor: grab;
-      color: var(--secondary-text-color);
-      --mdc-icon-size: 20px;
-    }
-    .row .ic {
-      color: var(--secondary-text-color);
-      --mdc-icon-size: 20px;
-    }
-    .row .name {
-      flex: 1;
-      font-size: 0.9rem;
-    }
-    .iconbtn {
-      width: 30px;
-      height: 30px;
-      border-radius: 6px;
-      border: none;
-      background: transparent;
-      color: var(--secondary-text-color);
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .iconbtn ha-icon {
-      --mdc-icon-size: 20px;
-    }
-    .iconbtn:hover {
-      background: var(--card-background-color, #fff);
-      color: var(--primary-text-color);
-    }
-    .iconbtn.del:hover {
-      color: var(--error-color);
-    }
-    .iconbtn:disabled {
-      opacity: 0.3;
-      cursor: default;
-    }
-    .empty {
-      font-size: 0.8rem;
-      color: var(--secondary-text-color);
-      padding: 6px 2px;
-    }
-    .add {
-      margin-top: 8px;
-      width: 100%;
-      box-sizing: border-box;
-      background: var(--secondary-background-color);
-      border: 1px dashed var(--divider-color);
-      border-radius: 8px;
-      padding: 9px 11px;
-      color: var(--secondary-text-color);
-      font: inherit;
-    }
-    .mapfold {
-      /* Space before the next form half, kept whether expanded or folded. */
-      margin-bottom: 16px;
-    }
-    .mapfold > summary,
-    .advfold > summary {
-      font-weight: 600;
-      cursor: pointer;
-      list-style-position: inside;
-      user-select: none;
-      padding: 2px 0;
-    }
-    .advfold ha-form {
-      display: block;
-      margin-top: 6px;
-    }
-    .version-info {
-      font-size: 0.72rem;
-      color: var(--secondary-text-color);
-      margin-top: 10px;
-    }
-    .maprows {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      margin-top: 8px;
-    }
-    .maprow {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .mapcheck {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      width: 11em;
-      flex-shrink: 0;
-      cursor: pointer;
-    }
-    .mapcheck input {
-      cursor: pointer;
-    }
-    .maplabel {
-      font-size: 0.9rem;
-    }
-    .maprow ha-entity-picker {
-      flex: 1;
-      min-width: 14em;
-    }
-    .slotrow {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin: 6px 0;
-    }
-    .slotrow .slotlabel {
-      width: 5.5em;
-      font-size: 0.85rem;
-      color: var(--secondary-text-color);
-    }
-    .slotrow select {
-      flex: 1;
-      background: var(--secondary-background-color);
-      border: 1px solid var(--divider-color);
-      border-radius: 8px;
-      padding: 8px 10px;
-      color: var(--primary-text-color);
-      font: inherit;
-    }
-    .hint {
-      font-size: 0.72rem;
-      color: var(--secondary-text-color);
-      margin-top: 6px;
-    }
-    .foot {
-      display: flex;
-      justify-content: flex-end;
-      margin-top: 16px;
-    }
-    .reset-all {
-      font: inherit;
-      font-weight: 600;
-      padding: 8px 14px;
-      border-radius: 8px;
-      border: 1px solid var(--error-color);
-      background: transparent;
-      color: var(--error-color);
-      cursor: pointer;
-    }
-  `;
+  static override styles = [
+    tileListStyles,
+    css`
+      .section {
+        margin-top: 16px;
+      }
+      .sec-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 8px;
+      }
+      .sec-head .title {
+        flex: 1;
+        font-weight: 600;
+      }
+      .reset {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font: inherit;
+        font-size: 0.72rem;
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--divider-color);
+        background: transparent;
+        color: var(--secondary-text-color);
+        cursor: pointer;
+      }
+      .reset:hover {
+        color: var(--primary-text-color);
+        border-color: var(--primary-color);
+      }
+      .reset ha-icon {
+        --mdc-icon-size: 16px;
+      }
+      .rows {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color);
+        background: var(--secondary-background-color);
+      }
+      .row .handle {
+        cursor: grab;
+        color: var(--secondary-text-color);
+        --mdc-icon-size: 20px;
+      }
+      .row .ic {
+        color: var(--secondary-text-color);
+        --mdc-icon-size: 20px;
+      }
+      .row .name {
+        flex: 1;
+        font-size: 0.9rem;
+      }
+      .iconbtn {
+        width: 30px;
+        height: 30px;
+        border-radius: 6px;
+        border: none;
+        background: transparent;
+        color: var(--secondary-text-color);
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .iconbtn ha-icon {
+        --mdc-icon-size: 20px;
+      }
+      .iconbtn:hover {
+        background: var(--card-background-color, #fff);
+        color: var(--primary-text-color);
+      }
+      .iconbtn.del:hover {
+        color: var(--error-color);
+      }
+      .iconbtn:disabled {
+        opacity: 0.3;
+        cursor: default;
+      }
+      .empty {
+        font-size: 0.8rem;
+        color: var(--secondary-text-color);
+        padding: 6px 2px;
+      }
+      .add {
+        margin-top: 8px;
+        width: 100%;
+        box-sizing: border-box;
+        background: var(--secondary-background-color);
+        border: 1px dashed var(--divider-color);
+        border-radius: 8px;
+        padding: 9px 11px;
+        color: var(--secondary-text-color);
+        font: inherit;
+      }
+      .mapfold {
+        /* Space before the next form half, kept whether expanded or folded. */
+        margin-bottom: 16px;
+      }
+      .mapfold > summary,
+      .advfold > summary {
+        font-weight: 600;
+        cursor: pointer;
+        list-style-position: inside;
+        user-select: none;
+        padding: 2px 0;
+      }
+      .advfold ha-form {
+        display: block;
+        margin-top: 6px;
+      }
+      .version-info {
+        font-size: 0.72rem;
+        color: var(--secondary-text-color);
+        margin-top: 10px;
+      }
+      .maprows {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .maprow {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .mapcheck {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        width: 11em;
+        flex-shrink: 0;
+        cursor: pointer;
+      }
+      .mapcheck input {
+        cursor: pointer;
+      }
+      .maplabel {
+        font-size: 0.9rem;
+      }
+      .maprow ha-entity-picker {
+        flex: 1;
+        min-width: 14em;
+      }
+      .slotrow {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 6px 0;
+      }
+      .slotrow .slotlabel {
+        width: 5.5em;
+        font-size: 0.85rem;
+        color: var(--secondary-text-color);
+      }
+      .slotrow select {
+        flex: 1;
+        background: var(--secondary-background-color);
+        border: 1px solid var(--divider-color);
+        border-radius: 8px;
+        padding: 8px 10px;
+        color: var(--primary-text-color);
+        font: inherit;
+      }
+      .hint {
+        font-size: 0.72rem;
+        color: var(--secondary-text-color);
+        margin-top: 6px;
+      }
+      .tile-icons {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.85rem;
+        margin-bottom: 8px;
+      }
+      .foot {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 16px;
+      }
+      .reset-all {
+        font: inherit;
+        font-weight: 600;
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--error-color);
+        background: transparent;
+        color: var(--error-color);
+        cursor: pointer;
+      }
+    `,
+  ];
 }
 
 if (!customElements.get("sauna-card-editor")) {
