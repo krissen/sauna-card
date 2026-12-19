@@ -1,0 +1,128 @@
+# packages/sauna_costs.yaml
+# Example values only: replace them with your own, and replace
+# sensor.YOUR_SAUNA_ENERGY with your sauna's energy sensor.
+
+input_number:
+  electricity_spot_price:
+    name: Electricity spot price
+    min: 0
+    max: 10
+    step: 0.01
+    initial: 0.85
+    unit_of_measurement: "kr/kWh"
+  electricity_energy_tax:
+    name: Energy tax
+    min: 0
+    max: 10
+    step: 0.01
+    initial: 0.4
+    unit_of_measurement: "kr/kWh"
+  electricity_vat:
+    name: VAT
+    min: 0
+    max: 100
+    step: 1
+    initial: 25
+    unit_of_measurement: "%"
+  sauna_average_session_energy:
+    name: Average session energy
+    min: 0
+    max: 100
+    step: 0.1
+    initial: 14
+    unit_of_measurement: "kWh"
+  sauna_power_fee:
+    name: Power fee
+    min: 0
+    max: 1000
+    step: 1
+    initial: 60
+    unit_of_measurement: "kr/kW"
+  sauna_power_increase:
+    name: Sauna peak power
+    min: 0
+    max: 30
+    step: 0.1
+    initial: 4.5
+    unit_of_measurement: "kW"
+  sauna_max_power:
+    name: Sauna maximum power
+    min: 0
+    max: 30
+    step: 0.1
+    initial: 9
+    unit_of_measurement: "kW"
+  sauna_cost_accumulator:
+    name: Sauna cost accumulator
+    min: 0
+    max: 10000000
+    step: 0.0001
+    mode: box
+    unit_of_measurement: "SEK"
+
+template:
+  - sensor:
+      - name: "Electricity price per kWh"
+        unique_id: electricity_price_per_kwh
+        unit_of_measurement: "SEK/kWh"
+        state: >-
+          {% set spot = states('input_number.electricity_spot_price') | float(0) %}
+          {% set tax = states('input_number.electricity_energy_tax') | float(0) %}
+          {% set vat = states('input_number.electricity_vat') | float(0) %}
+          {{ ((spot + tax) * (1 + vat / 100)) | round(4) }}
+      - name: "Sauna cost total"
+        unique_id: sauna_cost_total
+        unit_of_measurement: "SEK"
+        device_class: monetary
+        state_class: total
+        state: "{{ states('input_number.sauna_cost_accumulator') | float(0) | round(2) }}"
+      - name: "Sauna cost if started now"
+        unique_id: sauna_cost_if_started_now
+        unit_of_measurement: "SEK"
+        device_class: monetary
+        state: >-
+          {% set price = states('sensor.electricity_price_per_kwh') | float(0) %}
+          {% set energy = states('input_number.sauna_average_session_energy') | float(0) %}
+          {% set power_fee = states('input_number.sauna_power_fee') | float(0) %}
+          {% set power = states('input_number.sauna_power_increase') | float(0) %}
+          {% set first_session = states('sensor.sauna_cost_month') | float(0) <= 0 %}
+          {{ (energy * price + (power * power_fee if first_session else 0)) | round(2) }}
+
+utility_meter:
+  sauna_cost_month:
+    source: sensor.sauna_cost_total
+    cycle: monthly
+
+automation:
+  - id: sauna_cost_accumulate
+    alias: "Sauna: accumulate cost from the energy meter"
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: sensor.YOUR_SAUNA_ENERGY # replace with your sauna's energy sensor
+        not_from: ["unavailable", "unknown"]
+        not_to: ["unavailable", "unknown"]
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state.state | is_number
+             and trigger.to_state.state | is_number }}
+    actions:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.sauna_cost_accumulator
+        data:
+          value: >-
+            {% set unit = trigger.to_state.attributes.unit_of_measurement %}
+            {% set factor = 0.001 if unit == 'Wh' else 1000 if unit == 'MWh' else 1 %}
+            {% set old = trigger.from_state.state | float(0) * factor %}
+            {% set new = trigger.to_state.state | float(0) * factor %}
+            {% set elapsed = [ (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() / 3600, 5 / 3600 ] | max %}
+            {% set plausible = states('input_number.sauna_max_power') | float(9) * elapsed %}
+            {% set d = new - old %}
+            {% set delta = d if d > 0 and d <= plausible else 0 %}
+            {% set price = states('sensor.electricity_price_per_kwh') | float(0) %}
+            {% set month = states('sensor.sauna_cost_month') %}
+            {% set first_session = month != 'unavailable' and month | float(0) <= 0 and delta > 0 %}
+            {% set surcharge = states('input_number.sauna_power_increase') | float(0) * states('input_number.sauna_power_fee') | float(0) if first_session else 0 %}
+            {{ (states('input_number.sauna_cost_accumulator') | float(0) + delta * price + surcharge) | round(4) }}

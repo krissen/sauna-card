@@ -153,7 +153,7 @@ The card never computes a cost from energy and price: every amount comes from a 
 - The amount is formatted in the card's language: an ISO currency code uses that locale's notation, free text is appended after the number.
 - Statistics lag a few minutes behind the sensor; the card refreshes them by itself.
 
-A ready-made package that builds the sensors in Home Assistant is in [Sauna costs](sauna-costs.md).
+A ready-made example that builds the sensors in Home Assistant is in [Sauna costs](sauna-costs.md).
 
 ## Controls
 

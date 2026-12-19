@@ -1,22 +1,21 @@
 # Sauna costs
 
-The card (and badge) can show costs for the sauna, both what a session would cost if it started now and what it has cost over a week, a month, a year, a rolling window or in total. The card must be provided with sensors that have the relevant data. This page gives an example of a complete set of cost sensors in Home Assistant, as a single package. The example values (electricity price 0.85 kr/kWh, energy tax 0.40 kr/kWh, 25 % VAT, power fee 60 kr/kW, a sauna that raises the month's peak by 4.5 kW and an average session of 14 kWh) would obviously be replaced by your own.
+The card (and badge) can show costs for the sauna, both what a session would cost if it started now and what it has cost over a week, a month, a year, a rolling window or in total. The card must be provided with sensors that have the relevant data. This page gives an example of a complete set of cost sensors in Home Assistant. The example values (electricity price 0.85 kr/kWh, energy tax 0.40 kr/kWh, 25 % VAT, power fee 60 kr/kW, a sauna that raises the month's peak by 4.5 kW and an average session of 14 kWh) would obviously be replaced by your own.
 
 The sensors could well be constructed in other ways. If you have suggestions for improvements, I'd love to hear them. File an issue and show how you've set it up.
 
-In the examples, the helpers that hold settings keep an `initial` value, and Home Assistant applies it at every restart. Change those values in the YAML, not in the UI, since a UI change is lost when Home Assistant restarts. The meter and the running total have no `initial`, so they restore their last value instead.
+In the examples, the helpers that hold settings keep an `initial` value, and Home Assistant applies it at every restart. Change those values in the YAML, not in the UI, since a UI change is lost when Home Assistant restarts. The running total has no `initial`, so it restores its last value instead.
 
 | Sensor | What it is |
 | --- | --- |
 | `sensor.electricity_price_per_kwh` | Your price per kWh, as the sum of its parts. |
-| `sensor.sauna_energy_total` | The sauna's energy meter (here a helper, so the package runs anywhere). |
 | `sensor.sauna_cost_total` | The running total cost, built from the energy meter and the price. |
 | `sensor.sauna_cost_if_started_now` | What a session would cost if it started now. |
 | `sensor.sauna_cost_month` | This month's cost, as your own sensor for the period. |
 
 ## 1. The price per kWh
 
-A price is rarely one single number. The package defines the parts as helpers, a spot price, an energy tax and a VAT percentage, and one template sensor that adds them up: (0.85 + 0.40) × 1.25 = 1.5625 kr/kWh. If your contract has transfer fees or other parts, add another helper and include it in the same sum.
+A price is rarely one single number. The example defines the parts as helpers, a spot price, an energy tax and a VAT percentage, and one template sensor that adds them up: (0.85 + 0.40) × 1.25 = 1.5625 kr/kWh. If your contract has transfer fees or other parts, add another helper and include it in the same sum.
 
 ## 2. What a session would cost if started now
 
@@ -35,11 +34,11 @@ The automation is triggered by the meter's own state change, which carries the o
 
 The accumulator keeps four decimals and the visible sensor rounds to two, so small increments are not lost to rounding. The power fee from section 2 is added to the total once, together with the month's first priced consumption: `sensor.sauna_cost_month` is still zero at that moment and no longer zero afterwards, so a restart in the middle of the month cannot add it a second time (the utility meter restores its value). The month sensor is `unknown` until the utility meter has seen its first change: an unknown counts as a month without cost, while an unavailable one does not. Set the power fee to 0 to leave the surcharge out entirely.
 
-In a real installation `sensor.sauna_energy_total` is your sauna's own energy sensor. The package defines it over a helper so it runs on any test system: move `input_number.sauna_energy_meter` to simulate consumption.
+The trigger points at `sensor.YOUR_SAUNA_ENERGY`, a placeholder for your sauna's own energy sensor. It must be a cumulative energy sensor that counts up in kWh: a Wh or MWh sensor is converted from its `unit_of_measurement`, and nothing else in the example reads it.
 
 ## 4. Your own sensor for a period
 
-The card can aggregate any period from the total's statistics, so a month sensor is optional. Give one anyway when costs are corrected afterwards: a correction to the total shows up as a negative change in the period where it was made, and the card leaves a negative amount out. Your own sensor for the period can be corrected directly (or recalibrated), so it keeps showing a sensible number. The package makes `sensor.sauna_cost_month` with a `utility_meter` over the total; add one meter per period you want to own (weekly, monthly, yearly) and point the card at them in `cost_entities`.
+The card can aggregate any period from the total's statistics, so a month sensor is optional. Give one anyway when costs are corrected afterwards: a correction to the total shows up as a negative change in the period where it was made, and the card leaves a negative amount out. Your own sensor for the period can be corrected directly (or recalibrated), so it keeps showing a sensible number. The example makes `sensor.sauna_cost_month` with a `utility_meter` over the total; add one meter per period you want to own (weekly, monthly, yearly) and point the card at them in `cost_entities`.
 
 ## 5. In the card and the badge
 
@@ -73,11 +72,22 @@ Nothing is shown for a figure until its sensor is chosen. `cost_week`, `cost_yea
 
 ## 6. The complete package
 
-Copy this into `packages/sauna_costs.yaml` (with `packages: !include_dir_named packages` in `configuration.yaml`) and restart. It needs nothing else: every helper it uses is defined here.
+The example is also a file you can download: [sauna_costs.yaml](examples/sauna_costs.yaml).
+
+A package gathers configuration for several integrations in one file, and Home Assistant's [package documentation](https://www.home-assistant.io/docs/configuration/packages/) explains how to include it. To install the example:
+
+1. Enable packages in `configuration.yaml` with `packages: !include_dir_named packages`.
+2. Save the example as `packages/sauna_costs.yaml`.
+3. Replace `sensor.YOUR_SAUNA_ENERGY` with your sauna's energy sensor, and the example values with your own.
+4. Restart Home Assistant.
+5. Choose the sensors in the card (section 5).
+
+It needs nothing else: every helper it uses is defined here.
 
 ```yaml
 # packages/sauna_costs.yaml
-# Example values only: replace them with your own.
+# Example values only: replace them with your own, and replace
+# sensor.YOUR_SAUNA_ENERGY with your sauna's energy sensor.
 
 input_number:
   electricity_spot_price:
@@ -129,12 +139,6 @@ input_number:
     step: 0.1
     initial: 9
     unit_of_measurement: "kW"
-  sauna_energy_meter:
-    name: Sauna energy meter
-    min: 0
-    max: 1000000
-    step: 0.001
-    unit_of_measurement: "kWh"
   sauna_cost_accumulator:
     name: Sauna cost accumulator
     min: 0
@@ -153,12 +157,6 @@ template:
           {% set tax = states('input_number.electricity_energy_tax') | float(0) %}
           {% set vat = states('input_number.electricity_vat') | float(0) %}
           {{ ((spot + tax) * (1 + vat / 100)) | round(4) }}
-      - name: "Sauna energy total"
-        unique_id: sauna_energy_total
-        unit_of_measurement: "kWh"
-        device_class: energy
-        state_class: total_increasing
-        state: "{{ states('input_number.sauna_energy_meter') | float(0) }}"
       - name: "Sauna cost total"
         unique_id: sauna_cost_total
         unit_of_measurement: "SEK"
@@ -188,7 +186,7 @@ automation:
     mode: queued
     triggers:
       - trigger: state
-        entity_id: sensor.sauna_energy_total
+        entity_id: sensor.YOUR_SAUNA_ENERGY # replace with your sauna's energy sensor
         not_from: ["unavailable", "unknown"]
         not_to: ["unavailable", "unknown"]
     conditions:
@@ -202,8 +200,10 @@ automation:
           entity_id: input_number.sauna_cost_accumulator
         data:
           value: >-
-            {% set old = trigger.from_state.state | float(0) %}
-            {% set new = trigger.to_state.state | float(0) %}
+            {% set unit = trigger.to_state.attributes.unit_of_measurement %}
+            {% set factor = 0.001 if unit == 'Wh' else 1000 if unit == 'MWh' else 1 %}
+            {% set old = trigger.from_state.state | float(0) * factor %}
+            {% set new = trigger.to_state.state | float(0) * factor %}
             {% set elapsed = [ (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() / 3600, 5 / 3600 ] | max %}
             {% set plausible = states('input_number.sauna_max_power') | float(9) * elapsed %}
             {% set d = new - old %}
