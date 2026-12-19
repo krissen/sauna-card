@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **Fahrenheit support.** The card and badge now show temperatures in the unit set in Home Assistant, and the target steps by about 5 °F. Starting a session with Home Assistant set to °F could previously request a higher temperature than the one shown. Refs #41, thanks to @jcotney for the report.
 
 ### Fixed
-- **Energy and power units.** An energy sensor in Wh or MWh now shows in kWh, and a power sensor in kW in W, everywhere the card reads them. Refs #56.
+- **Energy and power units.** An energy sensor in Wh or MWh (or any other energy unit, such as GJ or cal) now shows in kWh, and a power sensor in kW in W, everywhere the card reads them. Every factor follows the unit's definition (the GJ one was a million times too small), and a sensor whose unit the card cannot read is left out instead of being shown as if it were kWh, W or hours. Refs #56.
 - **Section view sizing.** The card now reports an automatic grid height, so in Home Assistant's section view it is as tall as its content and no longer overlaps the card below. Refs #54.
 - **Heat-up graph axis.** After a reload, or for a session started from the app or the device panel, the graph's axis could start up to two hours before the session because the session start was unknown. The start is now read from the running entity's history, and the axis never starts before the last continuous warm-up. Refs #50.
 - **Smart preheat confirmation.** Choosing a date or time could start

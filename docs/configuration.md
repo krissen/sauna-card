@@ -189,7 +189,7 @@ Today and this week come from the integration's own counters. This month, this y
 
 ## Energy per period
 
-The energy periods read the recorder statistics of the same energy sensor as `energy`, so nothing extra needs to be set up. Every figure is requested in kWh, so a sensor that reports Wh or MWh still reads correctly. A figure without a value is left out, never shown as 0, and `energy_total` falls back to the sensor's own value while statistics are unavailable. None of them are in a default tile list; pick them in the editor. `energy_entities` points a figure at your own sensor instead, with the same rules as `cost_entities`.
+The energy periods read the recorder statistics of the same energy sensor as `energy`, so nothing extra needs to be set up. Every figure is requested in kWh, so a sensor that reports Wh or MWh still reads correctly; a sensor whose unit the card cannot read (for example a month or an unknown unit) is left out rather than shown as if it were kWh. A figure without a value is left out, never shown as 0, and `energy_total` falls back to the sensor's own value while statistics are unavailable. None of them are in a default tile list; pick them in the editor. `energy_entities` points a figure at your own sensor instead, with the same rules as `cost_entities`.
 
 ## Sauna time
 
