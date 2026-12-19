@@ -216,6 +216,7 @@ export class SaunaCardEditor extends LitElement {
                 },
               },
             },
+            { name: "show_start_cost", selector: { boolean: {} } },
             { name: "show_presets", selector: { boolean: {} } },
             { name: "show_preheat", selector: { boolean: {} } },
           ]),
@@ -265,7 +266,6 @@ export class SaunaCardEditor extends LitElement {
             { name: "cooldown_include_heatup", selector: { boolean: {} } },
           ]),
       { name: "tap_more_info", selector: { boolean: {} } },
-      { name: "show_start_cost", selector: { boolean: {} } },
       { name: "cost_currency", selector: { text: {} } },
       { name: "show_cost_currency", selector: { boolean: {} } },
       {

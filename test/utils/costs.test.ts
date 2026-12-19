@@ -211,13 +211,31 @@ describe("CostsController", () => {
     c.sync(
       hass,
       { entities: { total, start: "sensor.start" } },
-      new Set(),
+      new Set(["start", "total"]),
       "sv",
     );
     expect(norm(c.snapshot.costs.total?.text ?? "")).toBe("100 kr");
     expect(norm(c.snapshot.costs.start?.text ?? "")).toBe("25 kr");
     expect(c.snapshot.entities[costEntityKey("start")]).toBe("sensor.start");
     expect(c.snapshot.entities[costEntityKey("total")]).toBe(total);
+    c.dispose();
+  });
+
+  it("does not look up a figure that is not visible", () => {
+    const c = new CostsController(() => {});
+    const hass = makeHass({
+      sensors: {
+        [total]: { state: "100", unit: "SEK" },
+        "sensor.start": { state: "25", unit: "SEK" },
+      },
+    });
+    c.sync(
+      hass,
+      { entities: { total, start: "sensor.start" } },
+      new Set(),
+      "sv",
+    );
+    expect(c.snapshot).toEqual({ costs: {}, entities: {} });
     c.dispose();
   });
 

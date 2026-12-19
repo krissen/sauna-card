@@ -254,6 +254,64 @@ describe("cost items in the card", () => {
     expect(btn2.querySelector(".cost")).toBeNull();
   });
 
+  // The start cost is only looked up when something shows it: the button in
+  // the main area, or a cost_start tile. Matrix {show_main off, on} x {tile
+  // selected, not selected}.
+  const startValue = (card: SaunaCard) =>
+    (
+      card as unknown as {
+        _costs: { snapshot: { costs: Record<string, { text: string }> } };
+      }
+    )._costs.snapshot.costs.start;
+
+  it("show_main off, cost_start not selected: no start cost is looked up", async () => {
+    const card = await mountCard(
+      {
+        cost_entities: { start: START },
+        dashboard_tiles: [],
+        show_main: false,
+      },
+      makeHass({ sensors: { [START]: { state: "25", unit: "SEK" } } }),
+    );
+    expect(startValue(card)).toBeUndefined();
+    expect(card.shadowRoot!.querySelector(".cost")).toBeNull();
+  });
+
+  it("show_main off, cost_start selected: the tile shows it", async () => {
+    const card = await mountCard(
+      {
+        cost_entities: { start: START },
+        dashboard_tiles: ["cost_start"],
+        show_main: false,
+      },
+      makeHass({ sensors: { [START]: { state: "25", unit: "SEK" } } }),
+    );
+    expect(tileValues(card)).toEqual(["25 kr"]);
+    expect(card.shadowRoot!.querySelector(".cta")).toBeNull();
+  });
+
+  it("show_main on, cost_start not selected: the button shows it", async () => {
+    const card = await mountCard(
+      { cost_entities: { start: START }, dashboard_tiles: [] },
+      makeHass({ sensors: { [START]: { state: "25", unit: "SEK" } } }),
+    );
+    expect(norm(startValue(card)?.text)).toBe("25 kr");
+    expect(norm(card.shadowRoot!.querySelector(".cost")?.textContent)).toBe(
+      "(25 kr)",
+    );
+  });
+
+  it("show_main on, cost_start selected: both show it", async () => {
+    const card = await mountCard(
+      { cost_entities: { start: START }, dashboard_tiles: ["cost_start"] },
+      makeHass({ sensors: { [START]: { state: "25", unit: "SEK" } } }),
+    );
+    expect(tileValues(card)).toEqual(["25 kr"]);
+    expect(norm(card.shadowRoot!.querySelector(".cost")?.textContent)).toBe(
+      "(25 kr)",
+    );
+  });
+
   it("honours show_start_cost: false", async () => {
     const card = await mountCard(
       {

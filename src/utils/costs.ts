@@ -190,6 +190,7 @@ export class CostsController {
   private _tracker: StatisticTracker;
   private _hass?: Hass;
   private _opts: CostOptions = {};
+  private _visible: ReadonlySet<CostKey> = new Set();
   private _lang = "en";
   private _snapshot: CostSnapshot = { costs: {}, entities: {} };
 
@@ -221,6 +222,7 @@ export class CostsController {
   ): void {
     this._hass = hass;
     this._opts = opts;
+    this._visible = visible;
     this._lang = lang;
     const ents = opts.entities ?? {};
     const total = ents.total;
@@ -251,6 +253,8 @@ export class CostsController {
     const costs: Partial<Record<CostKey, CostDisplay>> = {};
     const entities: Record<string, string> = {};
     for (const key of COST_KEYS) {
+      // Nothing is looked up for a figure that is not on screen.
+      if (!this._visible.has(key)) continue;
       const own = ents[key];
       let value: number | undefined;
       let source: string | undefined;

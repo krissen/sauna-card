@@ -156,6 +156,21 @@ describe("sauna-card-editor", () => {
     expect(sel("cost_decimals")).toHaveProperty("number");
   });
 
+  it("hides show_start_cost when the main area is off, but not in compact", () => {
+    const names = (cfg: Partial<SaunaCardConfig>): string[] => {
+      const editor = new SaunaCardEditor();
+      editor.setConfig({ type: "custom:sauna-card", ...cfg });
+      return (editor as unknown as { _schema(): Array<{ name: string }> })
+        ._schema()
+        .map((s) => s.name);
+    };
+    expect(names({})).toContain("show_start_cost");
+    expect(names({ show_main: false })).not.toContain("show_start_cost");
+    expect(names({ show_main: false, layout: "compact" })).toContain(
+      "show_start_cost",
+    );
+  });
+
   it("renders a cost sensor picker for every cost figure", async () => {
     const editor = new SaunaCardEditor();
     editor.setConfig({ type: "custom:sauna-card" });

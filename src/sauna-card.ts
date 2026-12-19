@@ -847,10 +847,27 @@ export class SaunaCard extends LitElement {
         if (key) keys.add(key);
       }
     }
-    if (this._config.show_start_cost !== false) keys.add("start");
+    // The start cost is only looked up when something shows it: the start
+    // button (in compact always, elsewhere only with the main area), and only
+    // while the sauna is off (the button turns it off otherwise). A cost_start
+    // tile is handled by the lists above.
+    if (
+      this._config.show_start_cost !== false &&
+      this._startButtonShown(s) &&
+      !(s && this._powerOn(s))
+    ) {
+      keys.add("start");
+    }
     return keys;
   }
 
+  /** Whether the start/stop button is on screen, so its cost could show. */
+  private _startButtonShown(s: SaunaState | null): boolean {
+    if (this._controls === "none") return false;
+    if (s && this._controlsHidden(s)) return false;
+    const layout = s ? this._effectiveLayout(s) : this._layout;
+    return layout === "compact" || this._showMain;
+  }
   // Reflect a latch release that happened outside an update cycle: the grace
   // timer firing, or an explicit user stop. Both can occur with no hass change,
   // so re-render AND re-run the graph with the now-released state (the held → off
