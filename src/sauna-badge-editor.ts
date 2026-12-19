@@ -5,8 +5,8 @@ import type {
   Hass,
   PeriodicEntities,
   SaunaBadgeConfig,
+  TileEntry,
 } from "./types";
-import { offeredItemKeys, BADGE_ITEMS } from "./status";
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
 import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
@@ -18,6 +18,8 @@ import {
   renderCostEntities,
   renderEntityMapSection,
 } from "./editor/cost-entities";
+import { renderTileList, tileListStyles } from "./editor/tile-list";
+import { tileEntry } from "./utils/tile-entries";
 
 interface SchemaItem {
   name: string;
@@ -73,26 +75,12 @@ export class SaunaBadgeEditor extends LitElement {
     return detectLang(this.hass, this._config.language);
   }
 
-  /** Item-key dropdown options, labelled from the shared item catalog. */
-  private _itemOptions(): Array<{ value: string; label: string }> {
-    // A saved selection may hold a key no longer offered (the legacy
-    // records); it must still show its label and stay removable.
-    return offeredItemKeys([
-      this._config.single_item,
-      ...(this._config.items ?? []),
-    ]).map((k) => ({
-      value: k,
-      label: t(BADGE_ITEMS[k].labelKey, this._lang),
-    }));
-  }
-
   private get _manual(): boolean {
     return this._config.integration === "manual";
   }
 
   private _schema(): SchemaItem[] {
     const lang = this._lang;
-    const content = this._config.content ?? "primary";
     const schema: SchemaItem[] = [
       { name: "name", selector: { text: {} } },
       {
@@ -146,21 +134,6 @@ export class SaunaBadgeEditor extends LitElement {
         },
       },
     ];
-
-    if (content === "single") {
-      schema.push({
-        name: "single_item",
-        selector: {
-          select: { mode: "dropdown", options: this._itemOptions() },
-        },
-      });
-    }
-    if (content === "row") {
-      schema.push({
-        name: "items",
-        selector: { select: { multiple: true, options: this._itemOptions() } },
-      });
-    }
 
     schema.push({ name: "show_label", selector: { boolean: {} } });
     if (this._config.show_label) {
@@ -229,7 +202,9 @@ export class SaunaBadgeEditor extends LitElement {
         : this._config.content === "row"
           ? (this._config.items ?? [])
           : [];
-    return items.some((k) => averageKeyOfItem(k) !== undefined);
+    return items.some(
+      (k) => typeof k === "string" && averageKeyOfItem(k) !== undefined,
+    );
   }
 
   private _languageCodes(): string[] {
@@ -359,6 +334,47 @@ export class SaunaBadgeEditor extends LitElement {
     </details>`;
   }
 
+  // ---- tile entries ----
+
+  /** The single item or the row's items: one shared list editor, so a custom
+   * sensor can be added, renamed, re-iconed, moved and removed. */
+  private _tilesSection(): TemplateResult | typeof nothing {
+    const lang = this._lang;
+    const content = this._config.content ?? "primary";
+    if (content === "single") {
+      const entries = [tileEntry(this._config.single_item)].filter(
+        (e): e is TileEntry => e !== undefined,
+      );
+      return html`<div class="section tiles-single">
+        <div class="title">${t("editor.item", lang)}</div>
+        ${renderTileList({
+          hass: this.hass,
+          lang,
+          max: 1,
+          keepSelect: true,
+          entries,
+          onChange: (next) => this._emit({ single_item: next[0] }),
+        })}
+      </div>`;
+    }
+    if (content === "row") {
+      const entries = (this._config.items ?? []).filter(
+        (e): e is TileEntry => tileEntry(e) !== undefined,
+      );
+      return html`<div class="section tiles-row">
+        <div class="title">${t("editor.items", lang)}</div>
+        ${renderTileList({
+          hass: this.hass,
+          lang,
+          entries,
+          onChange: (next) =>
+            this._emit({ items: next.length ? next : undefined }),
+        })}
+      </div>`;
+    }
+    return nothing;
+  }
+
   // ---- cost sensors section ----
 
   private _setCostEntities(next: CostEntities): void {
@@ -463,71 +479,74 @@ export class SaunaBadgeEditor extends LitElement {
         .computeLabel=${this._computeLabel}
         @value-changed=${this._valueChanged}
       ></ha-form>
-      ${this._advancedSection()}`;
+      ${this._tilesSection()}${this._advancedSection()}`;
   }
 
-  static override styles = css`
-    .section {
-      margin-top: 16px;
-    }
-    .section .title {
-      font-weight: 600;
-      margin-bottom: 4px;
-    }
-    .mapfold {
-      /* Space before the next form half, kept whether expanded or folded. */
-      margin-bottom: 16px;
-    }
-    .mapfold > summary,
-    .advfold > summary {
-      font-weight: 600;
-      cursor: pointer;
-      list-style-position: inside;
-      user-select: none;
-      padding: 2px 0;
-      margin-bottom: 4px;
-    }
-    .advfold ha-form {
-      display: block;
-      margin-top: 6px;
-    }
-    .version-info {
-      font-size: 0.72rem;
-      color: var(--secondary-text-color);
-      margin-top: 10px;
-    }
-    .hint {
-      font-size: 0.72rem;
-      color: var(--secondary-text-color);
-      margin-bottom: 8px;
-    }
-    .maprows {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .maprow {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .mapcheck {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      width: 11em;
-      flex-shrink: 0;
-      cursor: pointer;
-    }
-    .maplabel {
-      font-size: 0.9rem;
-    }
-    .maprow ha-entity-picker {
-      flex: 1;
-      min-width: 14em;
-    }
-  `;
+  static override styles = [
+    tileListStyles,
+    css`
+      .section {
+        margin-top: 16px;
+      }
+      .section .title {
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .mapfold {
+        /* Space before the next form half, kept whether expanded or folded. */
+        margin-bottom: 16px;
+      }
+      .mapfold > summary,
+      .advfold > summary {
+        font-weight: 600;
+        cursor: pointer;
+        list-style-position: inside;
+        user-select: none;
+        padding: 2px 0;
+        margin-bottom: 4px;
+      }
+      .advfold ha-form {
+        display: block;
+        margin-top: 6px;
+      }
+      .version-info {
+        font-size: 0.72rem;
+        color: var(--secondary-text-color);
+        margin-top: 10px;
+      }
+      .hint {
+        font-size: 0.72rem;
+        color: var(--secondary-text-color);
+        margin-bottom: 8px;
+      }
+      .maprows {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .maprow {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .mapcheck {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        width: 11em;
+        flex-shrink: 0;
+        cursor: pointer;
+      }
+      .maplabel {
+        font-size: 0.9rem;
+      }
+      .maprow ha-entity-picker {
+        flex: 1;
+        min-width: 14em;
+      }
+    `,
+  ];
 }
 
 if (!customElements.get("sauna-badge-editor")) {
