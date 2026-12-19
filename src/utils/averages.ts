@@ -19,6 +19,7 @@ import {
 } from "./statistics";
 import { formatCost, numericEntityState, type CostOptions } from "./costs";
 import { entityUnit } from "./units";
+import { FetchGate } from "./fetch-gate";
 import { ENERGY_UNITS } from "./energy";
 import { TIME_UNITS } from "./time";
 
@@ -100,10 +101,9 @@ export class AverageController {
   private _sources: AverageSources = {};
   /** First statistics moment per statistic id, once one was found. */
   private _firsts = new Map<string, number>();
-  /** When the last first-statistic answer arrived (whatever it said), per
-   * statistic. One timestamp governs the next attempt. */
-  private _settledAt = new Map<string, number>();
-  private _fetching = new Set<string>();
+  /** One gate per statistic: when may the first-statistic moment be asked
+   * again, counted from the last answer whatever it said. */
+  private _gates = new Map<string, FetchGate>();
   private _snapshot: AverageSnapshot = {};
   /** Per figure, the common window's start when it is later than the period's. */
   private _since: Partial<Record<AverageKey, number>> = {};
@@ -218,22 +218,23 @@ export class AverageController {
     now: number,
   ): number | undefined {
     const at = this._firsts.get(id);
-    const settled = this._settledAt.get(id);
-    if (settled !== undefined && now - settled < REFRESH_MS) return at;
-    if (!this._fetching.has(id)) {
-      this._fetching.add(id);
-      void firstStatisticTime(hass, id).then((res) => {
-        this._fetching.delete(id);
-        // From the answer's arrival, not the question's.
-        this._settledAt.set(id, Date.now());
-        if (res.found && res.at !== undefined) {
-          // A later answer can only be the same or earlier; keep the earliest.
-          this._firsts.set(id, Math.min(at ?? Infinity, res.at));
-        }
-        this._resync?.();
-        this._onUpdate();
-      });
+    let gate = this._gates.get(id);
+    if (!gate) {
+      gate = new FetchGate(REFRESH_MS);
+      this._gates.set(id, gate);
     }
+    if (!gate.mayAsk(now)) return at;
+    gate.asked();
+    void firstStatisticTime(hass, id).then((res) => {
+      // From the answer's arrival, not the question's.
+      gate.settled(Date.now());
+      if (res.found && res.at !== undefined) {
+        // A later answer can only be the same or earlier; keep the earliest.
+        this._firsts.set(id, Math.min(at ?? Infinity, res.at));
+      }
+      this._resync?.();
+      this._onUpdate();
+    });
     return at;
   }
 
