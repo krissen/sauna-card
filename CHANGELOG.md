@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
-- **Heat-up forecast.** While heating, the graph now predicts when the sauna will be ready: the axis runs from the session start to the estimated ready time, with a now marker, clock times and a dashed straight forecast line. Early in a session the heater's own warm-up time is used, later the live ETA, and the card's text and the graph share the same rule. Turn it off with `show_heatup_forecast: false`. Refs #50.
+- **Heat-up forecast.** While heating, the graph now predicts when the sauna will be ready: the axis runs from the session start to the estimated ready time, with a now marker, clock times and a dashed straight forecast line. Early in a session the heater's own warm-up time is used, later the live ETA, and the card's text, the graph and the badge share the same rule. Turn it off with `show_heatup_forecast: false`. Refs #50.
 - **Fahrenheit support.** The card and badge now show temperatures in the unit set in Home Assistant, and the target steps by about 5 °F. Starting a session with Home Assistant set to °F could previously request a higher temperature than the one shown. Refs #41, thanks to @jcotney for the report.
 
 ### Fixed

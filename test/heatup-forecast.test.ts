@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { SaunaCard } from "../src/sauna-card";
+import { SaunaBadge } from "../src/sauna-badge";
 import type { Hass, HassEntityState } from "../src/types";
 import rawFixture from "./fixtures/heatup-session.json";
 
@@ -221,10 +222,10 @@ describe("heat-up forecast through the whole fixture session", () => {
 });
 
 interface GraphPriv {
-  _sessionStartAt?: number;
+  _sessionStart: { start?: number };
 }
 const startOf = (card: SaunaCard): number | undefined =>
-  (card as unknown as GraphPriv)._sessionStartAt;
+  (card as unknown as GraphPriv)._sessionStart.start;
 
 interface Pending {
   msg: { entity_ids?: string[] };
@@ -701,6 +702,148 @@ describe("forecast edge cases", () => {
       }
       expect(card.shadowRoot?.querySelector(".graph-forecast")).toBeTruthy();
       document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("badge follows the same estimate", () => {
+  const BADGE_CONFIG = {
+    type: "custom:sauna-badge",
+    integration: "manual",
+    entity_map: MAP,
+    content: "row",
+    items: ["eta"],
+  };
+  const badgeStartOf = (b: SaunaBadge): number | undefined =>
+    (b as unknown as { _sessionStart: { start?: number } })._sessionStart.start;
+  const badgeItemMinutes = (b: SaunaBadge): number | undefined => {
+    const text = b.shadowRoot?.querySelector(".val")?.textContent ?? "";
+    const m = text.match(/(\d+)/);
+    return m ? Number(m[1]) : undefined;
+  };
+  const heatRows = {
+    "binary_sensor.heat": [
+      { s: "off", lu: 0 },
+      { s: "on", lu: Math.round(T0 / 1000) },
+    ],
+  };
+
+  it("matches the card minute by minute with one lookup per session", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      let startCalls = 0;
+      const callWS = vi.fn(async (msg: { entity_ids?: string[] }) => {
+        if (msg.entity_ids?.[0] === "binary_sensor.heat") {
+          startCalls++;
+          return heatRows;
+        }
+        return { "sensor.cur": [] };
+      });
+      const hassWith = (m: number): Hass => ({ ...hassAt(m), callWS }) as Hass;
+
+      const card = mountCard();
+      const badge = new SaunaBadge();
+      badge.setConfig(BADGE_CONFIG);
+      document.body.appendChild(badge);
+      card.hass = hassAt(0, { power: "off" });
+      badge.hass = hassWith(0);
+      await card.updateComplete;
+      await badge.updateComplete;
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+
+      card.hass = hassAt(0);
+      badge.hass = hassWith(0);
+      await card.updateComplete;
+      await badge.updateComplete;
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+
+      for (let m = 1; m <= 60; m++) {
+        vi.advanceTimersByTime(MIN);
+        card.hass = hassAt(m);
+        badge.hass = hassWith(m);
+        await card.updateComplete;
+        await badge.updateComplete;
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+        expect(badgeItemMinutes(badge!), `minute ${m}`).toBe(
+          badgeMinutes(card),
+        );
+      }
+      // One heat_on lookup for the whole session, not one per hass update.
+      expect(startCalls).toBe(1);
+      document.body.removeChild(card);
+      document.body.removeChild(badge);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops a late reply for the old device", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const pending: Array<{
+        msg: { entity_ids?: string[] };
+        resolve: (v: unknown) => void;
+      }> = [];
+      const callWS = vi.fn(
+        (msg: { entity_ids?: string[] }) =>
+          new Promise((resolve) => pending.push({ msg, resolve })),
+      );
+      const badge = new SaunaBadge();
+      badge.setConfig(BADGE_CONFIG);
+      document.body.appendChild(badge);
+      badge.hass = { ...hassAt(40), callWS } as unknown as Hass;
+      await badge.updateComplete;
+
+      badge.setConfig({ ...BADGE_CONFIG, device_id: "d2" });
+      badge.hass = { ...hassAt(41), callWS } as unknown as Hass;
+      await badge.updateComplete;
+
+      const i = pending.findIndex(
+        (p) => p.msg.entity_ids?.[0] === "binary_sensor.heat",
+      );
+      pending[i].resolve(heatRows);
+      for (let k = 0; k < 10; k++) await Promise.resolve();
+      expect(badgeStartOf(badge)).toBeUndefined();
+      document.body.removeChild(badge);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("works again after the badge is removed and re-attached", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      let calls = 0;
+      const callWS = vi.fn(async (msg: { entity_ids?: string[] }) => {
+        if (msg.entity_ids?.[0] === "binary_sensor.heat") {
+          calls++;
+          return heatRows;
+        }
+        return { "sensor.cur": [] };
+      });
+      const badge = new SaunaBadge();
+      badge.setConfig(BADGE_CONFIG);
+      document.body.appendChild(badge);
+      badge.hass = { ...hassAt(40), callWS } as unknown as Hass;
+      await badge.updateComplete;
+      for (let k = 0; k < 10; k++) await Promise.resolve();
+      expect(badgeStartOf(badge)).toBe(T0);
+      expect(calls).toBe(1);
+
+      document.body.removeChild(badge);
+      expect(badgeStartOf(badge)).toBeUndefined();
+      document.body.appendChild(badge);
+      badge.hass = { ...hassAt(41), callWS } as unknown as Hass;
+      await badge.updateComplete;
+      for (let k = 0; k < 10; k++) await Promise.resolve();
+      expect(badgeStartOf(badge)).toBe(T0);
+      expect(calls).toBe(2);
+      document.body.removeChild(badge);
     } finally {
       vi.useRealTimers();
     }

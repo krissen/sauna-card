@@ -25,20 +25,15 @@ import {
   cooldownAnchorOnStop,
   isCooldownExpired,
   mergeHistory,
-  lastOnClusterStart,
   lastRunStart,
   HEATUP_WINDOW_MS,
   COOLDOWN_SAMPLE_INTERVAL_MS,
   COOLDOWN_MAX_MS,
-  SESSION_GAP_MS,
   type TempSample,
   type CooldownAnchor,
 } from "./graph-phase";
-import {
-  fetchHistory,
-  fetchLastSession,
-  fetchStateHistory,
-} from "./utils/history";
+import { fetchHistory, fetchLastSession } from "./utils/history";
+import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
 import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
 import { pickIntegration } from "./adapter-registry";
 import {
@@ -211,10 +206,7 @@ export class SaunaCard extends LitElement {
   // When the current session powered on (epoch ms) — the start of the recorder
   // window used to backfill the heatup curve (Stage B). Found live from an
   // off → powered edge, or from the running entity's history after a reload.
-  private _sessionStartAt?: number;
-  // Device|entity key whose history we already searched for the session start,
-  // so the lookup runs once per session instead of on every update.
-  private _sessionStartFetched?: string;
+  private _sessionStart = new SessionStartTracker(() => this.requestUpdate());
   // Phase keys whose history has already been fetched, so Stage B runs once per
   // window instead of on every update.
   private _historyFetched = new Set<string>();
@@ -763,8 +755,7 @@ export class SaunaCard extends LitElement {
     ) {
       this._prevDeviceId = s?.deviceId;
       this._prevStartEntity = startEntity;
-      this._sessionStartAt = undefined;
-      this._sessionStartFetched = undefined;
+      this._sessionStart.reset();
       this._graphCtx = undefined;
       this._heatupSamples = [];
       this._prevStatus = undefined;
@@ -784,7 +775,7 @@ export class SaunaCard extends LitElement {
       s?.currentTemp !== undefined
     ) {
       this._sessionStartTemp = s.currentTemp;
-      this._sessionStartAt = now;
+      this._sessionStart.observe(now);
       dlog(this._debug, "session start captured", {
         startTemp: this._sessionStartTemp,
       });
@@ -1005,7 +996,7 @@ export class SaunaCard extends LitElement {
     if (phase === "heatup") {
       // Include the session start so a later same-target session is a distinct
       // window and gets its own recorder backfill (the cache never shrinks).
-      return `heatup|${s.deviceId}|${s.targetTemp ?? ""}|${this._sessionStartAt ?? ""}`;
+      return `heatup|${s.deviceId}|${s.targetTemp ?? ""}|${this._sessionStart.start ?? ""}`;
     }
     if (this._cooldownAnchor) {
       return `cooldown|${s.deviceId}|${this._cooldownAnchor.startedAt}`;
@@ -1035,11 +1026,11 @@ export class SaunaCard extends LitElement {
     // extends back to the session's power-on so the curve shows the full arc.
     const cooldownStart =
       this._config.cooldown_include_heatup !== false
-        ? (this._sessionStartAt ?? this._cooldownAnchor?.startedAt ?? now)
+        ? (this._sessionStart.start ?? this._cooldownAnchor?.startedAt ?? now)
         : (this._cooldownAnchor?.startedAt ?? now);
     const startMs =
       phase === "heatup"
-        ? (this._sessionStartAt ?? now - HEATUP_WINDOW_MS)
+        ? (this._sessionStart.start ?? now - HEATUP_WINDOW_MS)
         : cooldownStart;
 
     fetchHistory(this.hass, entityId, new Date(startMs), new Date(now))
@@ -1069,44 +1060,10 @@ export class SaunaCard extends LitElement {
    * continuous warm-up and draws no forecast.
    */
   private _maybeFetchSessionStart(s: SaunaState, now: number): void {
-    if (this._sessionStartAt !== undefined || !this.hass?.callWS) return;
     const entityId =
       s.entities.heating ?? s.entities.power ?? s.entities.thermostat;
-    if (!entityId) return;
-    const key = `${s.deviceId}|${entityId}`;
-    if (this._sessionStartFetched === key) return;
-    this._sessionStartFetched = key;
-    fetchStateHistory(
-      this.hass,
-      entityId,
-      new Date(now - COOLDOWN_MAX_MS),
-      new Date(now),
-    )
-      .then((rows) => {
-        // A late reply must not set a start for a card that has since been
-        // re-pointed at another device or running entity.
-        const cur = this._state();
-        const curEntity = cur
-          ? (cur.entities.heating ??
-            cur.entities.power ??
-            cur.entities.thermostat)
-          : undefined;
-        if (
-          !cur ||
-          cur.deviceId !== s.deviceId ||
-          curEntity !== entityId ||
-          this._sessionStartAt !== undefined
-        ) {
-          return;
-        }
-        const start = lastOnClusterStart(rows, SESSION_GAP_MS);
-        if (start !== undefined) {
-          this._sessionStartAt = start;
-          dlog(this._debug, "session start from history", { entityId, start });
-          this.requestUpdate();
-        }
-      })
-      .catch(() => undefined);
+    this._sessionStart.track(s.deviceId, entityId);
+    this._sessionStart.maybeFetch(this.hass, now);
   }
 
   // Append a sample to a buffer when due, and trim to a trailing time window.
@@ -1167,15 +1124,12 @@ export class SaunaCard extends LitElement {
    * 20 minutes get no forecast. Returns epoch ms.
    */
   private _forecastReadyAt(s: SaunaState, now: number): number | undefined {
-    const start = this._sessionStartAt;
-    const heatUp = s.heatUpMinutes;
-    const hasHeatUp = heatUp !== undefined && heatUp > 0;
-    const earlyMs = hasHeatUp ? (heatUp / 4) * 60000 : 20 * 60000;
-    if (start !== undefined && now - start < earlyMs) {
-      return hasHeatUp ? start + heatUp * 60000 : undefined;
-    }
-    const eta = this._eta(s);
-    return eta === undefined ? undefined : now + eta * 60000;
+    return forecastReadyAt({
+      now,
+      start: this._sessionStart.start,
+      heatUpMin: s.heatUpMinutes,
+      etaMin: this._eta(s),
+    });
   }
 
   /** Minutes until ready for the card's text, from the shared rule. */
@@ -1700,7 +1654,7 @@ export class SaunaCard extends LitElement {
     const iH = H - PAD.t - PAD.b;
 
     const now = Date.now();
-    const start = phase === "heatup" ? this._sessionStartAt : undefined;
+    const start = phase === "heatup" ? this._sessionStart.start : undefined;
     const readyAt =
       phase === "heatup" &&
       start !== undefined &&

@@ -25,6 +25,7 @@ import {
   type TFn,
 } from "./status";
 import { detectLang, t } from "./i18n";
+import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
 import { fireMoreInfo } from "./utils/more-info";
 import {
   RunningLatch,
@@ -103,6 +104,10 @@ export class SaunaBadge extends LitElement {
   // The requestUpdate callback re-renders at the grace expiry even if no hass
   // update lands.
   private _runningLatch = new RunningLatch(() => this.requestUpdate());
+
+  // Session start for the shared ready-time estimate: looked up from history
+  // only while an item that needs it is shown, once per session.
+  private _sessionStart = new SessionStartTracker(() => this.requestUpdate());
 
   // Set once the version banner has been printed, so re-renders don't spam it.
   private _versionLogged = false;
@@ -234,6 +239,8 @@ export class SaunaBadge extends LitElement {
   override disconnectedCallback(): void {
     window.removeEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
     this._runningLatch.dispose();
+    // A re-attached badge looks the session up afresh.
+    this._sessionStart.reset();
     super.disconnectedCallback();
   }
 
@@ -245,6 +252,66 @@ export class SaunaBadge extends LitElement {
   protected override willUpdate(changed: PropertyValues): void {
     if ((!changed.has("hass") && !changed.has("_config")) || !this.hass) return;
     this._runningLatch.advance(this._rawState());
+    const s = this._state();
+    if (!s) return;
+    this._sessionStart.track(
+      s.deviceId,
+      s.entities.heating ?? s.entities.power ?? s.entities.thermostat,
+    );
+    // Only an item that shows time-to-ready needs the start, and only while
+    // the sauna heats: one history call per session, never per update.
+    if (s.status === "heating" && this._needsEstimate(s)) {
+      this._sessionStart.maybeFetch(this.hass, Date.now());
+    }
+  }
+
+  /** Item keys this badge renders (mirrors _units). */
+  private _shownKeys(): BadgeItemKey[] {
+    if (this._content === "single") {
+      const raw = this._config.single_item;
+      return [isBadgeItemKey(raw) ? raw : "current_temp"];
+    }
+    if (this._content === "row") {
+      const configured = (this._config.items ?? []).filter(isBadgeItemKey);
+      return configured.length ? configured : DEFAULT_ITEMS;
+    }
+    return ["current_temp"];
+  }
+
+  /** Whether a shown item displays time-to-ready (a real countdown wins over
+   * the remaining item's estimate fallback). */
+  private _needsEstimate(s: SaunaState): boolean {
+    const keys = this._shownKeys();
+    if (keys.includes("eta")) return true;
+    return (
+      keys.includes("remaining") &&
+      !(s.remainingMinutes !== undefined && s.remainingMinutes > 0)
+    );
+  }
+
+  /** Minutes until ready, with the shared rule when the start is known.
+   * Before the lookup answers nothing is shown (the raw number cannot be
+   * trusted early); if it found no start, the card's rule when start is
+   * missing applies: the raw integration ETA, no local trend here. */
+  private _etaMinutes(s: SaunaState, now: number): number | undefined {
+    const start = this._sessionStart.start;
+    if (start === undefined) {
+      return this._sessionStart.resolved ? s.readyEtaMinutes : undefined;
+    }
+    const at = forecastReadyAt({
+      now,
+      start,
+      heatUpMin: s.heatUpMinutes,
+      etaMin: s.readyEtaMinutes,
+    });
+    return at === undefined
+      ? undefined
+      : Math.max(1, Math.round((at - now) / 60000));
+  }
+
+  /** The state items render from, with the shared estimate. */
+  private _displayState(s: SaunaState): SaunaState {
+    return { ...s, readyEtaMinutes: this._etaMinutes(s, Date.now()) };
   }
 
   // Raw derived state, straight from the adapter (no hold-phase latch).
@@ -266,22 +333,23 @@ export class SaunaBadge extends LitElement {
   }
 
   private _units(s: SaunaState): Unit[] {
+    const ds = this._displayState(s);
     if (this._content === "single") {
       const raw = this._config.single_item;
       const key: BadgeItemKey = isBadgeItemKey(raw) ? raw : "current_temp";
-      return [unitFromItem(key, s, this._t)];
+      return [unitFromItem(key, ds, this._t)];
     }
     if (this._content === "row") {
       const configured = (this._config.items ?? []).filter(isBadgeItemKey);
       const keys = configured.length ? configured : DEFAULT_ITEMS;
       const units = keys
-        .map((k) => unitFromItem(k, s, this._t))
+        .map((k) => unitFromItem(k, ds, this._t))
         .filter((u) => u.value !== null);
       // If nothing in the selection has a value, fall back to status so the
       // badge never renders as an empty pill.
-      return units.length ? units : [unitFromItem("status", s, this._t)];
+      return units.length ? units : [unitFromItem("status", ds, this._t)];
     }
-    return [primaryUnit(s, this._t)];
+    return [primaryUnit(ds, this._t)];
   }
 
   // ---- rendering ----
