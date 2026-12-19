@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { SaunaBadgeEditor } from "../src/sauna-badge-editor";
 import { SaunaBadge } from "../src/sauna-badge";
-import type { SaunaBadgeConfig } from "../src/types";
+import type { Hass, SaunaBadgeConfig } from "../src/types";
 
 type SchemaItem = { name: string; selector: Record<string, unknown> };
 
@@ -78,4 +78,28 @@ describe("sauna-badge-editor", () => {
       },
     ]);
   });
+});
+
+describe("editor labels", () => {
+  for (const lang of ["en", "sv", "fi", "de"]) {
+    it(`translates every badge editor field (${lang})`, () => {
+      const editor = new SaunaBadgeEditor();
+      editor.setConfig({ type: "custom:sauna-badge", language: lang });
+      editor.hass = {
+        states: {},
+        locale: { language: lang },
+      } as unknown as Hass;
+      const schema = schemaOf(editor);
+      expect(schema.length).toBeGreaterThan(0);
+      for (const field of schema) {
+        const label = (
+          editor as unknown as {
+            _computeLabel(f: { name: string }): string;
+          }
+        )._computeLabel({ name: field.name });
+        expect(label, `${lang} ${field.name}`).not.toBe(field.name);
+        expect(label, `${lang} ${field.name}`).not.toMatch(/^editor\./);
+      }
+    });
+  }
 });

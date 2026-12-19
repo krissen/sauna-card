@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { SaunaCardEditor } from "../src/sauna-card-editor";
 import { SaunaCard } from "../src/sauna-card";
 import { t } from "../src/i18n";
-import type { SaunaCardConfig } from "../src/types";
+import type { Hass, SaunaCardConfig } from "../src/types";
 
 describe("sauna-card-editor", () => {
   it("registers the editor element", () => {
@@ -441,4 +441,33 @@ describe("sauna-card-editor show_status", () => {
       expect(v.length).toBeGreaterThan(0);
     }
   });
+});
+
+describe("editor labels", () => {
+  for (const lang of ["en", "sv", "fi", "de"]) {
+    it(`translates every card editor field (${lang})`, () => {
+      const editor = new SaunaCardEditor();
+      editor.setConfig({ type: "custom:sauna-card", language: lang });
+      editor.hass = {
+        states: {},
+        locale: { language: lang },
+      } as unknown as Hass;
+      const schema = (
+        editor as unknown as {
+          _schema(): Array<{ name: string }>;
+          _computeLabel(f: { name: string }): string;
+        }
+      )._schema();
+      expect(schema.length).toBeGreaterThan(0);
+      for (const field of schema) {
+        const label = (
+          editor as unknown as {
+            _computeLabel(f: { name: string }): string;
+          }
+        )._computeLabel({ name: field.name });
+        expect(label, `${lang} ${field.name}`).not.toBe(field.name);
+        expect(label, `${lang} ${field.name}`).not.toMatch(/^editor\./);
+      }
+    });
+  }
 });
