@@ -73,7 +73,7 @@
   "label.preheat_starts": "Startet",
   "label.preheat_calibrating": "Lernphase Aufheizrate",
   "preheat.title": "Intelligentes Vorheizen",
-  "preheat.invalid": "Wähle ein zukünftiges Datum und eine Uhrzeit.",
+  "preheat.invalid": "Wähle ein Datum und eine Uhrzeit in der Zukunft.",
   "door.open": "Offen",
   "door.closed": "Geschlossen",
   "warn.cannot_start_door": "Kann nicht starten – die Tür ist offen",
