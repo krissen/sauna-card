@@ -28,7 +28,7 @@ The total is an accumulator. Every time the sauna's energy meter moves, the diff
 The accumulator has two guards against a misbehaving energy meter:
 
 - A decrease counts as zero. Nothing is ever subtracted.
-- An increase larger than the sauna could physically have drawn between the two readings is dropped. The cap is the sauna's maximum power times the hours between them, with a floor of a few seconds.
+- An increase far larger than the sauna could physically have drawn between the two readings is dropped. The cap is twice the maximum power times the hours between them, plus one meter step read from the meter's decimals, with a floor of a few seconds. The margin exists so a rounded meter, a coarse resolution or a draw slightly above the rated power is not mistaken for a meter jump: the guard is there to catch a meter that was replaced, reset or jumped, not to measure the power precisely.
 
 The automation is triggered by the meter's own state change, which carries the old and the new reading with their timestamps, so no separate "last reading" helper is needed; it only runs when both readings are numbers. The consequence: consumption while Home Assistant is down, or while the meter is unavailable or unknown, is not counted. A queued mode makes sure an increase that arrives while the automation is still running is not lost.
 
@@ -132,6 +132,8 @@ input_number:
     step: 0.1
     initial: 4.5
     unit_of_measurement: "kW"
+  # The heater's rated maximum, used only to recognise impossible meter
+  # jumps: the cap is deliberately generous (see section 3).
   sauna_max_power:
     name: Sauna maximum power
     min: 0
@@ -200,12 +202,15 @@ automation:
           entity_id: input_number.sauna_cost_accumulator
         data:
           value: >-
+            {% set raw = trigger.to_state.state %}
             {% set unit = trigger.to_state.attributes.unit_of_measurement %}
             {% set factor = 0.001 if unit == 'Wh' else 1000 if unit == 'MWh' else 1 %}
+            {% set decimals = (raw.split('.')[1] if '.' in raw else '') | length %}
+            {% set step = (10 ** (0 - decimals)) * factor %}
             {% set old = trigger.from_state.state | float(0) * factor %}
-            {% set new = trigger.to_state.state | float(0) * factor %}
+            {% set new = raw | float(0) * factor %}
             {% set elapsed = [ (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() / 3600, 5 / 3600 ] | max %}
-            {% set plausible = states('input_number.sauna_max_power') | float(9) * elapsed %}
+            {% set plausible = 2 * (states('input_number.sauna_max_power') | float(9)) * elapsed + step %}
             {% set d = new - old %}
             {% set delta = d if d > 0 and d <= plausible else 0 %}
             {% set price = states('sensor.electricity_price_per_kwh') | float(0) %}
