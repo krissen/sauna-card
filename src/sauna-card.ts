@@ -220,6 +220,10 @@ export class SaunaCard extends LitElement {
   private _historyFetched = new Set<string>();
   // Previous status, for edge detection in _trackGraph.
   private _prevStatus?: SaunaStatus;
+  // Device and running entity the graph state belongs to; a change (the card
+  // re-pointed) resets the recovered session start and buffers.
+  private _prevDeviceId?: string;
+  private _prevStartEntity?: string;
   // Whether we've already tried to reconstruct a cooldown for the current
   // off-episode from the recorder (so we attempt it once, not every update).
   // Reset when the sauna is powered on again.
@@ -748,6 +752,23 @@ export class SaunaCard extends LitElement {
   // window); the graph needs longer, phase-specific buffers.
   private _trackGraph(s: SaunaState | null): void {
     const now = Date.now();
+    // A re-pointed card (another device or running entity) must not keep the
+    // previous one's session start, buffers or status edge.
+    const startEntity = s
+      ? (s.entities.heating ?? s.entities.power ?? s.entities.thermostat)
+      : undefined;
+    if (
+      s?.deviceId !== this._prevDeviceId ||
+      startEntity !== this._prevStartEntity
+    ) {
+      this._prevDeviceId = s?.deviceId;
+      this._prevStartEntity = startEntity;
+      this._sessionStartAt = undefined;
+      this._sessionStartFetched = undefined;
+      this._graphCtx = undefined;
+      this._heatupSamples = [];
+      this._prevStatus = undefined;
+    }
     const status = s?.status;
     const prev = this._prevStatus;
 
@@ -913,10 +934,13 @@ export class SaunaCard extends LitElement {
     fetchLastSession(this.hass, switchId, since, new Date(now))
       .then((session) => {
         if (session === null) return;
-        // Re-validate against the latest state — nothing flipped under us.
+        // Re-validate against the latest state — nothing flipped under us, and
+        // the card still points at the same device and switch.
         const cur = this._state();
         if (
           !cur ||
+          cur.deviceId !== s.deviceId ||
+          cur.entities.power !== switchId ||
           this._cooldownAnchor ||
           cur.status !== "off" ||
           cur.currentTemp === undefined ||
@@ -947,6 +971,16 @@ export class SaunaCard extends LitElement {
         if (tempId && this.hass?.callWS) {
           fetchHistory(this.hass, tempId, new Date(fetchFrom), new Date(now))
             .then((remote) => {
+              // Same check as above: the reply is only merged while this
+              // cooldown window is still the one on screen.
+              const cur2 = this._state();
+              if (
+                !cur2 ||
+                this._graphPhaseFor(cur2) !== "cooldown" ||
+                this._phaseKey(cur2, "cooldown") !== key
+              ) {
+                return;
+              }
               if (remote.length) {
                 this._cooldownSamples = mergeHistory(
                   this._cooldownSamples,
@@ -1049,7 +1083,22 @@ export class SaunaCard extends LitElement {
       new Date(now),
     )
       .then((rows) => {
-        if (this._sessionStartAt !== undefined) return;
+        // A late reply must not set a start for a card that has since been
+        // re-pointed at another device or running entity.
+        const cur = this._state();
+        const curEntity = cur
+          ? (cur.entities.heating ??
+            cur.entities.power ??
+            cur.entities.thermostat)
+          : undefined;
+        if (
+          !cur ||
+          cur.deviceId !== s.deviceId ||
+          curEntity !== entityId ||
+          this._sessionStartAt !== undefined
+        ) {
+          return;
+        }
         const start = lastOnClusterStart(rows, SESSION_GAP_MS);
         if (start !== undefined) {
           this._sessionStartAt = start;

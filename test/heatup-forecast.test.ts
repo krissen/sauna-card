@@ -220,6 +220,117 @@ describe("heat-up forecast through the whole fixture session", () => {
   });
 });
 
+interface GraphPriv {
+  _sessionStartAt?: number;
+}
+const startOf = (card: SaunaCard): number | undefined =>
+  (card as unknown as GraphPriv)._sessionStartAt;
+
+interface Pending {
+  msg: { entity_ids?: string[] };
+  resolve: (v: unknown) => void;
+}
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+};
+const START_ROWS = {
+  "binary_sensor.heat": [
+    { s: "off", lu: Math.round((T0 - 60 * MIN) / 1000) },
+    { s: "on", lu: Math.round(T0 / 1000) },
+  ],
+};
+function deferredHass(): { hass: Hass; pending: Pending[] } {
+  const pending: Pending[] = [];
+  const callWS = vi.fn(
+    (msg: { entity_ids?: string[] }) =>
+      new Promise((resolve) => pending.push({ msg, resolve })),
+  );
+  return { hass: { ...hassAt(40), callWS } as unknown as Hass, pending };
+}
+const resolveStart = (pending: Pending[]): void => {
+  const i = pending.findIndex(
+    (p) => p.msg.entity_ids?.[0] === "binary_sensor.heat",
+  );
+  if (i < 0) return;
+  const [p] = pending.splice(i, 1);
+  p.resolve(START_ROWS);
+};
+
+describe("session start lookup races", () => {
+  it("applies the reply while the card still points at the same device and entity", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const { hass, pending } = deferredHass();
+      const card = mountCard();
+      card.hass = hass;
+      await card.updateComplete;
+      resolveStart(pending);
+      await flush();
+      expect(startOf(card)).toBe(T0);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores a late reply for the old device and clears the old start", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const { hass, pending } = deferredHass();
+      const card = mountCard();
+      card.hass = hass;
+      await card.updateComplete;
+
+      // Re-point to another device before the reply lands.
+      card.setConfig({ ...CONFIG, device_id: "d2" });
+      card.hass = { ...hass, states: { ...hass.states } } as Hass;
+      await card.updateComplete;
+      resolveStart(pending);
+      await flush();
+      expect(startOf(card)).toBeUndefined();
+
+      // A start recovered for d1 is cleared by a later re-point.
+      resolveStart(pending);
+      await flush();
+      expect(startOf(card)).toBe(T0);
+      card.setConfig({ ...CONFIG, device_id: "d3" });
+      card.hass = { ...hass, states: { ...hass.states } } as Hass;
+      await card.updateComplete;
+      expect(startOf(card)).toBeUndefined();
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears a recovered start when the entity_map changes", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0 + 40 * MIN));
+    try {
+      const { hass, pending } = deferredHass();
+      const card = mountCard();
+      card.hass = hass;
+      await card.updateComplete;
+      resolveStart(pending);
+      await flush();
+      expect(startOf(card)).toBe(T0);
+
+      card.setConfig({
+        ...CONFIG,
+        entity_map: { ...MAP, heating: "binary_sensor.heat2" },
+      });
+      card.hass = { ...hass, states: { ...hass.states } } as Hass;
+      await card.updateComplete;
+      expect(startOf(card)).toBeUndefined();
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("clock labels", () => {
   const runTo = async (card: SaunaCard, minute: number): Promise<void> => {
     for (let m = 0; m <= minute; m++) {
