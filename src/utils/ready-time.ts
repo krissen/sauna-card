@@ -1,7 +1,7 @@
 // The ready-time rule and the session-start lookup, shared by the card and the
 // badge so both show the same estimate. SaunaState is always °C.
 import type { Hass } from "../types";
-import { lastOnClusterStart, SESSION_GAP_MS } from "../graph-phase";
+import { onClusterSummary, SESSION_GAP_MS } from "../graph-phase";
 import { fetchStateHistory } from "./history";
 
 /** How far back the session-start lookup reads. */
@@ -141,13 +141,10 @@ export class SessionStartTracker {
       .then((rows) => {
         if (this._key !== key || this._generation !== generation) return;
         // Only a history that still describes the ongoing session may be
-        // used: one that ends in a long off says nothing about this pass.
-        if (historyEnded(rows, SESSION_GAP_MS, now)) {
-          this.onChange();
-          return;
-        }
-        const start = lastOnClusterStart(rows, SESSION_GAP_MS);
-        if (start !== undefined) this._start = start;
+        // used: one that ends in a long off says nothing about this pass. The
+        // same pass classifies the states for both answers.
+        const { start, ended } = onClusterSummary(rows, SESSION_GAP_MS, now);
+        if (!ended && start !== undefined) this._start = start;
         this.onChange();
       })
       .catch(() => {
@@ -162,19 +159,4 @@ export class SessionStartTracker {
     this._start = undefined;
     this._fetchedKey = undefined;
   }
-}
-
-/** True when an on/off history ends in an off period longer than `gapMs`, so
- * its last on-cluster is a finished session, not the one running now. */
-function historyEnded(
-  rows: ReadonlyArray<{ t: number; state: string }>,
-  gapMs: number,
-  now: number,
-): boolean {
-  let offSince: number | undefined;
-  for (const r of rows) {
-    if (r.state === "on") offSince = undefined;
-    else if (r.state === "off") offSince ??= r.t;
-  }
-  return offSince !== undefined && now - offSince > gapMs;
 }

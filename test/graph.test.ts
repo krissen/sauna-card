@@ -271,12 +271,17 @@ describe("lastOnClusterStart against a reference", () => {
   const MIN = 60000;
   const GAP = 30 * MIN;
   // Each symbol is a row at the current time, then time advances by `after`.
+  // Climate modes (heat, auto) count as running like a binary sensor's on.
   const SYMBOLS = [
     { state: "on", after: 5 * MIN },
+    { state: "heat", after: 5 * MIN },
+    { state: "auto", after: 5 * MIN },
     { state: "off", after: 10 * MIN }, // short off
     { state: "off", after: 40 * MIN }, // long off
     { state: "unavailable", after: 10 * MIN },
   ] as const;
+  const isOn = (state: string): boolean =>
+    !["off", "none", "unavailable", "unknown", ""].includes(state);
 
   /** Every sequence of the symbols up to `maxLen` long. */
   function sequences(maxLen: number): Array<Array<(typeof SYMBOLS)[number]>> {
@@ -298,7 +303,7 @@ describe("lastOnClusterStart against a reference", () => {
     gapMs: number,
   ): number | undefined {
     const onIdx = rows
-      .map((r, i) => (r.state === "on" ? i : -1))
+      .map((r, i) => (isOn(r.state) ? i : -1))
       .filter((i) => i >= 0);
     if (!onIdx.length) return undefined;
     let start = rows[onIdx[onIdx.length - 1]].t;

@@ -49,19 +49,33 @@ function isOffState(state: string): boolean {
   return state === "off" || state === "none";
 }
 
+/** What an on/off history says about its last session. */
+export interface OnClusterSummary {
+  /** Start of the last continuous on-cluster, if there was any on state. */
+  start?: number;
+  /** True when the history ends in an off period longer than the gap, so its
+   * last cluster is a finished session, not one still running at `now`. */
+  ended: boolean;
+}
+
 /**
- * Start of the last continuous on-cluster in an on/off history: an on edge
- * that follows more than `gapMs` of being off. The gap is measured from the
- * off flank to the next on flank, not between on flanks: a brief off period
- * inside one session (a PID pause, or a thermostat cycle) must not split it.
- * Rows that are neither on nor off (unavailable) are ignored.
+ * One pass over an on/off history, giving both the start of its last
+ * continuous on-cluster and whether that cluster has ended. A cluster is
+ * broken by an off period longer than `gapMs`, measured from the off flank to
+ * the next on flank (not between on flanks): a brief off inside one session (a
+ * PID pause, a thermostat cycle) must not split it. Rows that are neither on
+ * nor off (unavailable) are ignored. Start and ended share this one pass so
+ * they can never classify a state differently.
  */
-export function lastOnClusterStart(
+export function onClusterSummary(
   rows: readonly StateSample[],
   gapMs: number = SESSION_GAP_MS,
-): number | undefined {
+  now = 0,
+): OnClusterSummary {
   let start: number | undefined;
   let offAt: number | undefined;
+  // The first off row of the current off period, kept until an on row ends it.
+  let offSince: number | undefined;
   for (const r of rows) {
     if (isOnState(r.state)) {
       if (start === undefined || (offAt !== undefined && r.t - offAt > gapMs)) {
@@ -70,13 +84,26 @@ export function lastOnClusterStart(
       // Each off period is a boundary candidate exactly once: the on row
       // consumes it, so a later unavailable gap cannot reuse it.
       offAt = undefined;
+      offSince = undefined;
     } else if (isOffState(r.state)) {
       // The first off row starts the off period; a later off row (e.g. after an
       // unavailable blip) must not shorten the measured gap.
       offAt ??= r.t;
+      offSince ??= r.t;
     }
   }
-  return start;
+  return {
+    start,
+    ended: offSince !== undefined && now - offSince > gapMs,
+  };
+}
+
+/** Start of the last continuous on-cluster; see onClusterSummary. */
+export function lastOnClusterStart(
+  rows: readonly StateSample[],
+  gapMs: number = SESSION_GAP_MS,
+): number | undefined {
+  return onClusterSummary(rows, gapMs).start;
 }
 
 /** First sample of the last continuous run in a sample buffer (a gap larger

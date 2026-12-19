@@ -911,32 +911,74 @@ describe("session boundaries in card and badge", () => {
     "error",
     "late",
   ];
-  const CARD = {
-    type: "custom:sauna-card",
-    integration: "manual",
-    entity_map: MAP,
-  };
-  const BADGE = {
-    type: "custom:sauna-badge",
-    integration: "manual",
-    entity_map: MAP,
-    content: "row",
-    items: ["eta"],
-  };
+  type EntityType =
+    | "binary_sensor heat_on"
+    | "switch"
+    | "climate heat"
+    | "climate auto";
+  const ENTITY_TYPES: EntityType[] = [
+    "binary_sensor heat_on",
+    "switch",
+    "climate heat",
+    "climate auto",
+  ];
+  const startEntityId = (type: EntityType): string =>
+    type === "binary_sensor heat_on"
+      ? "binary_sensor.heat"
+      : type === "switch"
+        ? "switch.power"
+        : "climate.bastu";
+  const onState = (type: EntityType): string =>
+    type === "climate heat" ? "heat" : type === "climate auto" ? "auto" : "on";
+  const entityMap = (type: EntityType): Record<string, string> => ({
+    thermostat: "climate.bastu",
+    currentTemperature: "sensor.cur",
+    targetTemperature: "sensor.tgt",
+    timeToReady: "sensor.eta",
+    heatUpTime: "sensor.heat_up",
+    ...(type === "binary_sensor heat_on"
+      ? { heating: "binary_sensor.heat", power: "switch.power" }
+      : type === "switch"
+        ? { power: "switch.power" }
+        : {}),
+  });
+  const configFor = (
+    type: EntityType,
+    kind: "card" | "badge",
+  ): Record<string, unknown> =>
+    kind === "card"
+      ? {
+          type: "custom:sauna-card",
+          integration: "manual",
+          entity_map: entityMap(type),
+        }
+      : {
+          type: "custom:sauna-badge",
+          integration: "manual",
+          entity_map: entityMap(type),
+          content: "row",
+          items: ["eta"],
+        };
   const startOfBadge = (b: SaunaBadge): number | undefined =>
     (b as unknown as { _sessionStart: { start?: number } })._sessionStart.start;
 
   const makeCallWS = (
     sc: Scenario,
+    type: EntityType,
     mode: HistoryMode,
     late: Array<() => void>,
+    log: number[] = [],
   ) => {
     const rowsFor = (entity: string, m: number) => {
-      if (entity !== "binary_sensor.heat") return [];
-      const rows: Array<{ s: string; lu: number }> = [];
+      if (entity !== startEntityId(type)) return [];
+      // A previous pass inside the lookback window, as the recorder would have.
+      const rows: Array<{ s: string; lu: number }> = [
+        { s: onState(type), lu: Math.round((T0 - 180 * MIN) / 1000) },
+        { s: "off", lu: Math.round((T0 - 60 * MIN) / 1000) },
+      ];
       for (const [a, b] of sc.sessions) {
         if (a > m) break;
-        rows.push({ s: "on", lu: Math.round((T0 + a * MIN) / 1000) });
+        rows.push({ s: onState(type), lu: Math.round((T0 + a * MIN) / 1000) });
         if (b <= m)
           rows.push({ s: "off", lu: Math.round((T0 + b * MIN) / 1000) });
       }
@@ -950,18 +992,19 @@ describe("session boundaries in card and badge", () => {
       return rows.sort((x, y) => x.lu - y.lu);
     };
     const earlier = [
-      { s: "on", lu: Math.round((T0 - 180 * MIN) / 1000) },
+      { s: onState(type), lu: Math.round((T0 - 180 * MIN) / 1000) },
       { s: "off", lu: Math.round((T0 - 60 * MIN) / 1000) },
     ];
     return vi.fn((msg: { entity_ids?: string[] }) => {
       const entity = msg.entity_ids?.[0] ?? "";
       const m = Math.floor((Date.now() - T0) / MIN);
+      if (entity === startEntityId(type)) log.push(m);
       switch (mode) {
         case "current":
           return Promise.resolve({ [entity]: rowsFor(entity, m) });
         case "earlier only":
           return Promise.resolve({
-            [entity]: entity === "binary_sensor.heat" ? earlier : [],
+            [entity]: entity === startEntityId(type) ? earlier : [],
           });
         case "empty":
           return Promise.resolve({ [entity]: [] });
@@ -980,6 +1023,7 @@ describe("session boundaries in card and badge", () => {
   const hassAtM = (
     m: number,
     sc: Scenario,
+    type: EntityType,
     callWS: ReturnType<typeof vi.fn>,
   ): Hass => {
     const inUnavailable = (sc.unavailable ?? []).some(
@@ -987,17 +1031,39 @@ describe("session boundaries in card and badge", () => {
     );
     const active =
       !inUnavailable && sc.sessions.some(([a, b]) => m >= a && m < b);
-    const st = inUnavailable ? "unavailable" : active ? "on" : "off";
+    const st = inUnavailable ? "unavailable" : active ? onState(type) : "off";
     return {
       states: {
+        "climate.bastu": {
+          entity_id: "climate.bastu",
+          state: type.startsWith("climate")
+            ? st
+            : inUnavailable
+              ? "unavailable"
+              : active
+                ? "heat"
+                : "off",
+          attributes: {
+            hvac_action: active ? "heating" : "off",
+            temperature: 90,
+            current_temperature: 20 + m * 0.5,
+          },
+        },
         "switch.power": {
           entity_id: "switch.power",
-          state: st,
+          state: inUnavailable ? "unavailable" : active ? "on" : "off",
           attributes: {},
         },
         "binary_sensor.heat": {
           entity_id: "binary_sensor.heat",
-          state: st,
+          state:
+            type === "binary_sensor heat_on"
+              ? st
+              : inUnavailable
+                ? "unavailable"
+                : active
+                  ? "on"
+                  : "off",
           attributes: {},
         },
         "sensor.cur": {
@@ -1028,90 +1094,102 @@ describe("session boundaries in card and badge", () => {
     } as unknown as Hass;
   };
 
-  const heatCalls = (mock: ReturnType<typeof vi.fn>): number =>
-    mock.mock.calls.filter(
-      (c) =>
-        (c[0] as { entity_ids?: string[] }).entity_ids?.[0] ===
-        "binary_sensor.heat",
-    ).length;
+  /** Start-lookup calls made while the sauna was running (the cooldown
+   * reconstruction also reads the switch history, but while off). */
+  const heatCalls = (log: number[], sc: Scenario): number =>
+    log.filter((m) => sc.sessions.some(([a, b]) => m >= a && m < b)).length;
 
   for (const mounted of ["before start", "mid-session"] as const) {
     for (const sc of SCENARIOS) {
-      for (const mode of HISTORY_MODES) {
-        it(`${mounted} × ${sc.name} × history ${mode}`, async () => {
-          vi.useFakeTimers();
-          vi.setSystemTime(new Date(T0));
-          try {
-            const end = Math.max(...sc.sessions.map(([, b]) => b)) + 2;
-            const mountAt = mounted === "before start" ? 0 : 15;
-            const late: Array<() => void> = [];
-            const cardWS = makeCallWS(sc, mode, late);
-            const badgeWS = makeCallWS(sc, mode, late);
+      // All history states for the binary sensor; the other entity types run
+      // the common "current" history (one call per pass is the invariant).
+      for (const type of ENTITY_TYPES) {
+        for (const mode of type === "binary_sensor heat_on"
+          ? HISTORY_MODES
+          : (["current"] as HistoryMode[])) {
+          it(`${mounted} × ${sc.name} × ${type} × history ${mode}`, async () => {
+            vi.useFakeTimers();
+            vi.setSystemTime(new Date(T0));
+            try {
+              const end = Math.max(...sc.sessions.map(([, b]) => b)) + 2;
+              const mountAt = mounted === "before start" ? 0 : 15;
+              const late: Array<() => void> = [];
+              const cardLog: number[] = [];
+              const badgeLog: number[] = [];
+              const cardWS = makeCallWS(sc, type, mode, late, cardLog);
+              const badgeWS = makeCallWS(sc, type, mode, late, badgeLog);
 
-            vi.setSystemTime(new Date(T0 + mountAt * MIN));
-            const card = mountCard();
-            const badge = new SaunaBadge();
-            badge.setConfig(BADGE);
-            document.body.appendChild(badge);
-            let device = "d1";
-            for (let m = mountAt; m <= end; m++) {
-              if (m > mountAt) vi.advanceTimersByTime(MIN);
-              if (sc.rePointAt !== undefined && m === sc.rePointAt) {
-                device = "d2";
-                card.setConfig({ ...CARD, device_id: device });
-                badge.setConfig({ ...BADGE, device_id: device });
+              vi.setSystemTime(new Date(T0 + mountAt * MIN));
+              const card = mountCard(configFor(type, "card"));
+              const badge = new SaunaBadge();
+              badge.setConfig(configFor(type, "badge"));
+              document.body.appendChild(badge);
+              let device = "d1";
+              for (let m = mountAt; m <= end; m++) {
+                if (m > mountAt) vi.advanceTimersByTime(MIN);
+                if (sc.rePointAt !== undefined && m === sc.rePointAt) {
+                  device = "d2";
+                  card.setConfig({
+                    ...configFor(type, "card"),
+                    device_id: device,
+                  });
+                  badge.setConfig({
+                    ...configFor(type, "badge"),
+                    device_id: device,
+                  });
+                }
+                card.hass = hassAtM(m, sc, type, cardWS);
+                badge.hass = hassAtM(m, sc, type, badgeWS);
+                await card.updateComplete;
+                await badge.updateComplete;
+                for (let i = 0; i < 10; i++) await Promise.resolve();
+                // Let a reply that arrived this tick render.
+                await card.updateComplete;
+                await badge.updateComplete;
+                expect(startOf(card), `minute ${m}`).toBe(startOfBadge(badge));
+                const cm = badgeMinutes(card);
+                const bm = badgeItemMinutes(badge);
+                if (cm !== undefined || bm !== undefined)
+                  expect(bm, `minute ${m}`).toBe(cm);
               }
-              card.hass = hassAtM(m, sc, cardWS);
-              badge.hass = hassAtM(m, sc, badgeWS);
-              await card.updateComplete;
-              await badge.updateComplete;
-              for (let i = 0; i < 10; i++) await Promise.resolve();
-              // Let a reply that arrived this tick render.
-              await card.updateComplete;
-              await badge.updateComplete;
-              expect(startOf(card), `minute ${m}`).toBe(startOfBadge(badge));
-              const cm = badgeMinutes(card);
-              const bm = badgeItemMinutes(badge);
-              if (cm !== undefined || bm !== undefined)
-                expect(bm, `minute ${m}`).toBe(cm);
+              if (mode === "late") {
+                // The reply arrives only after the pass is over: a long off
+                // first, then the deferred answers.
+                vi.advanceTimersByTime(40 * MIN);
+                const m = end + 40;
+                card.hass = hassAtM(m, sc, type, cardWS);
+                badge.hass = hassAtM(m, sc, type, badgeWS);
+                await card.updateComplete;
+                await badge.updateComplete;
+                for (let i = 0; i < 10; i++) await Promise.resolve();
+                for (const resolve of late) resolve();
+                await flush();
+                await card.updateComplete;
+                await badge.updateComplete;
+                expect(startOf(card), "late start").toBeUndefined();
+                expect(startOfBadge(badge), "late badge start").toBeUndefined();
+              } else {
+                // Expected from the events, not from the code: a start is known
+                // when the element watched the last pass begin (it was mounted
+                // before it) or when the history describes the ongoing pass.
+                const liveKnown = mountAt < sc.expectedStart;
+                const expected =
+                  mode === "current" || liveKnown
+                    ? T0 + sc.expectedStart * MIN
+                    : undefined;
+                expect(startOf(card), "final start").toBe(expected);
+                expect(startOfBadge(badge), "final badge start").toBe(expected);
+              }
+              // At most one history call per pass, per element.
+              expect(heatCalls(cardLog, sc)).toBeLessThanOrEqual(sc.passes);
+              expect(heatCalls(badgeLog, sc)).toBeLessThanOrEqual(sc.passes);
+              document.body.removeChild(card);
+              document.body.removeChild(badge);
+            } finally {
+              vi.useRealTimers();
             }
-            if (mode === "late") {
-              // The reply arrives only after the pass is over: a long off
-              // first, then the deferred answers.
-              vi.advanceTimersByTime(40 * MIN);
-              const m = end + 40;
-              card.hass = hassAtM(m, sc, cardWS);
-              badge.hass = hassAtM(m, sc, badgeWS);
-              await card.updateComplete;
-              await badge.updateComplete;
-              for (let i = 0; i < 10; i++) await Promise.resolve();
-              for (const resolve of late) resolve();
-              await flush();
-              await card.updateComplete;
-              await badge.updateComplete;
-              expect(startOf(card), "late start").toBeUndefined();
-              expect(startOfBadge(badge), "late badge start").toBeUndefined();
-            } else {
-              // Expected from the events, not from the code: a start is known
-              // when the element watched the last pass begin (it was mounted
-              // before it) or when the history describes the ongoing pass.
-              const liveKnown = mountAt < sc.expectedStart;
-              const expected =
-                mode === "current" || liveKnown
-                  ? T0 + sc.expectedStart * MIN
-                  : undefined;
-              expect(startOf(card), "final start").toBe(expected);
-              expect(startOfBadge(badge), "final badge start").toBe(expected);
-            }
-            // At most one history call per pass, per element.
-            expect(heatCalls(cardWS)).toBeLessThanOrEqual(sc.passes);
-            expect(heatCalls(badgeWS)).toBeLessThanOrEqual(sc.passes);
-            document.body.removeChild(card);
-            document.body.removeChild(badge);
-          } finally {
-            vi.useRealTimers();
-          }
-        });
+          });
+        }
       }
     }
   }
