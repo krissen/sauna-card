@@ -196,6 +196,34 @@ describe("sauna-card-editor", () => {
     api._setCostEntities({});
     expect("cost_entities" in emitted.at(-1)!).toBe(false);
   });
+
+  it("names every entity picker (cost and manual mapping)", async () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: { thermostat: "climate.x" },
+    });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const pickers = [
+      ...editor.shadowRoot!.querySelectorAll("ha-entity-picker"),
+    ];
+    expect(pickers.length).toBe(9); // 8 cost sensors + 1 mapped manual entity
+    for (const p of pickers) {
+      expect(p.getAttribute("aria-label")).toBeTruthy();
+    }
+    expect(
+      editor
+        .shadowRoot!.querySelector(".costfold ha-entity-picker")!
+        .getAttribute("aria-label"),
+    ).toBe("Cost if started now");
+    document.body.removeChild(editor);
+  });
 });
 
 // Access the editor's private tile-list API for focused unit tests.

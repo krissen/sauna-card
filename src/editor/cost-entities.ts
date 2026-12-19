@@ -28,15 +28,15 @@ export function renderCostEntities(
     <div class="hint">${t("editor.cost_entities_hint", lang)}</div>
     <div class="maprows">
       ${COST_KEYS.map((key) => {
+        const label = t(BADGE_ITEMS[costItemKey(key)].labelKey, lang);
         return html`<div class="maprow">
-          <span class="maplabel"
-            >${t(BADGE_ITEMS[costItemKey(key)].labelKey, lang)}</span
-          >
+          <span class="maplabel">${label}</span>
           <ha-entity-picker
             .hass=${hass}
             .value=${map[key] ?? ""}
             .allowCustomEntity=${true}
             allow-custom-entity
+            aria-label=${label}
             @value-changed=${(e: CustomEvent) => {
               const value = (e.detail as { value?: string }).value ?? "";
               const next = { ...map };

@@ -302,6 +302,7 @@ export class SaunaBadgeEditor extends LitElement {
                   .includeDomains=${spec.domains}
                   .allowCustomEntity=${true}
                   allow-custom-entity
+                  aria-label=${t(spec.labelKey, lang)}
                   @value-changed=${(e: CustomEvent) =>
                     this._setMapEntity(
                       spec.key,
