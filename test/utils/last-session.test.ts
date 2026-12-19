@@ -501,6 +501,9 @@ describe("LastSessionController", () => {
   it("re-asks when a value has no usable session, then shows the right pass", async () => {
     let clock = Date.UTC(2026, 5, 17, 19, 10, 0);
     vi.spyOn(Date, "now").mockImplementation(() => clock);
+    // A fixed write time: the history key must not change by itself, so only
+    // the retry can explain a second ask.
+    const writtenAt = clock;
     let rows: Array<{ s: string; lu: number }> = [
       // An older pass of another length: no match for the 30 min shown.
       { s: "on", lu: (clock - 900_000) / 1000 },
@@ -514,7 +517,7 @@ describe("LastSessionController", () => {
     });
     const c = new LastSessionController(() => {});
     const hass = (): Hass =>
-      makeHass(callWS as unknown as Hass["callWS"], clock);
+      makeHass(callWS as unknown as Hass["callWS"], writtenAt);
     const run = (): void =>
       c.sync(hass(), stateWith(), new Set(["start"]), { lang: "en" });
     const asks = (): number =>
