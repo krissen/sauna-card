@@ -2272,3 +2272,418 @@ describe("smart preheat confirmation", () => {
     }
   });
 });
+
+describe("show_main", () => {
+  // Every part the main area owns; none may render when it is hidden.
+  const MAIN_SELECTORS = [
+    ".hero",
+    ".dial",
+    ".graph",
+    ".progress",
+    ".stepper",
+    ".chips",
+    ".presets",
+    ".preheat",
+    ".cta",
+    ".warn",
+  ] as const;
+
+  // A fully mapped sauna so every control-bearing part can render: thermostat
+  // (with presets and temperatures), power and aux switches, remote-allowed and
+  // door sensors, and a smart-preheat schedule entity.
+  function fullHass(
+    opts: {
+      climate?: string;
+      cur?: number;
+      remote?: string;
+      door?: string;
+    } = {},
+  ): Hass {
+    const climate = opts.climate ?? "off";
+    const cur = opts.cur ?? 25;
+    return {
+      states: {
+        "climate.diy": {
+          entity_id: "climate.diy",
+          state: climate,
+          attributes: {
+            current_temperature: cur,
+            temperature: 90,
+            preset_modes: ["eco"],
+            hvac_action: climate === "heat" ? "heating" : "idle",
+          },
+        },
+        "switch.power": {
+          entity_id: "switch.power",
+          state: climate === "off" ? "off" : "on",
+          attributes: {},
+        },
+        "switch.light": {
+          entity_id: "switch.light",
+          state: "off",
+          attributes: {},
+        },
+        "binary_sensor.remote": {
+          entity_id: "binary_sensor.remote",
+          state: opts.remote ?? "on",
+          attributes: {},
+        },
+        "binary_sensor.door": {
+          entity_id: "binary_sensor.door",
+          state: opts.door ?? "off",
+          attributes: {},
+        },
+        "datetime.next_session": {
+          entity_id: "datetime.next_session",
+          state: "2099-12-19T18:00:00+00:00",
+          attributes: {},
+        },
+      },
+      entities: {},
+      devices: {},
+    } as unknown as Hass;
+  }
+
+  const ENTITY_MAP = {
+    thermostat: "climate.diy",
+    power: "switch.power",
+    light: "switch.light",
+    remoteAllowed: "binary_sensor.remote",
+    door: "binary_sensor.door",
+    nextSession: "datetime.next_session",
+  };
+
+  async function mount(
+    layout: "status-dashboard" | "thermostat-hero" | "compact" | undefined,
+    showMain: boolean,
+    hass: Hass,
+    extra: Record<string, unknown> = {},
+  ): Promise<SaunaCard> {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: ENTITY_MAP,
+      show_preheat: true,
+      layout,
+      show_main: showMain,
+      ...extra,
+    } as never);
+    document.body.appendChild(card);
+    card.hass = hass;
+    await card.updateComplete;
+    return card;
+  }
+
+  // Drive a mounted card through a whole session and into a cooldown window
+  // with two samples, so the falling curve is drawable.
+  async function driveCooling(card: SaunaCard): Promise<void> {
+    card.hass = fullHass({ climate: "off", cur: 25 });
+    await card.updateComplete;
+    card.hass = fullHass({ climate: "heat", cur: 25 });
+    await card.updateComplete;
+    card.hass = fullHass({ climate: "heat", cur: 40 });
+    await card.updateComplete;
+    card.hass = fullHass({ climate: "off", cur: 70 });
+    await card.updateComplete;
+    vi.advanceTimersByTime(5 * 60_000 + 1);
+    card.hass = fullHass({ climate: "off", cur: 65 });
+    await card.updateComplete;
+  }
+
+  const q = (c: SaunaCard, sel: string): Element | null =>
+    c.shadowRoot!.querySelector(sel);
+
+  // ---- the full matrix: layout × show_main × sauna state ----
+
+  const LAYOUTS = ["status-dashboard", "thermostat-hero", "compact"] as const;
+  const STATES = ["off", "heating", "cooling", "remote-blocked"] as const;
+
+  for (const layout of LAYOUTS) {
+    for (const state of STATES) {
+      for (const showMain of [false, true]) {
+        it(`matrix: ${layout} × ${state} × show_main ${showMain ? "on" : "off"}`, async () => {
+          vi.useFakeTimers();
+          vi.setSystemTime(new Date(1_700_000_000_000));
+          try {
+            const hass =
+              state === "heating"
+                ? fullHass({ climate: "heat", cur: 60 })
+                : state === "remote-blocked"
+                  ? fullHass({ climate: "off", cur: 25, remote: "off" })
+                  : fullHass({ climate: "off", cur: 25 });
+            const extra = {
+              remote_off_action: "compact",
+              dashboard_tiles: ["current_temp"],
+              hero_items: ["current_temp"],
+            };
+            const card = await mount(layout, showMain, hass, extra);
+            if (state === "cooling") await driveCooling(card);
+
+            if (layout === "compact") {
+              // show_main has no effect in compact: the rendering is identical.
+              const other = await mount(layout, !showMain, hass, extra);
+              if (state === "cooling") await driveCooling(other);
+              expect(card.shadowRoot!.innerHTML).toBe(
+                other.shadowRoot!.innerHTML,
+              );
+              other.remove();
+            } else if (!showMain) {
+              for (const sel of MAIN_SELECTORS) expect(q(card, sel)).toBeNull();
+              // Header and tiles remain.
+              expect(q(card, ".head .title")).toBeTruthy();
+              expect(q(card, ".badge")).toBeTruthy();
+              expect(q(card, ".tiles")).toBeTruthy();
+              // No layout switch either: there are no controls to lock.
+              expect(q(card, ".compact")).toBeNull();
+            } else if (state === "remote-blocked") {
+              // Existing behaviour: a compact action reshapes the card.
+              expect(q(card, ".compact")).toBeTruthy();
+            } else if (state === "cooling") {
+              expect(q(card, ".graph.cooldown")).toBeTruthy();
+            } else {
+              expect(
+                q(card, layout === "thermostat-hero" ? ".dial" : ".hero"),
+              ).toBeTruthy();
+              expect(q(card, ".cta")).toBeTruthy();
+            }
+            card.remove();
+          } finally {
+            vi.useRealTimers();
+          }
+        });
+      }
+    }
+  }
+
+  // ---- each hidden part, proven present when the main area is on ----
+
+  it("hides the dashboard hero and progress bar, and shows them when on", async () => {
+    const off = await mount("status-dashboard", false, fullHass());
+    expect(q(off, ".hero")).toBeNull();
+    expect(q(off, ".progress")).toBeNull();
+    off.remove();
+
+    const on = await mount("status-dashboard", true, fullHass());
+    expect(q(on, ".hero")).toBeTruthy();
+    expect(q(on, ".progress")).toBeTruthy();
+    on.remove();
+  });
+
+  it("hides the hero dial and its temperature stepper, and shows them when on", async () => {
+    const off = await mount("thermostat-hero", false, fullHass());
+    expect(q(off, ".dial")).toBeNull();
+    expect(q(off, ".stepper")).toBeNull();
+    off.remove();
+
+    const on = await mount("thermostat-hero", true, fullHass());
+    expect(q(on, ".dial")).toBeTruthy();
+    expect(q(on, ".stepper")).toBeTruthy();
+    on.remove();
+  });
+
+  it("hides the heatup graph, and shows it when on", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_700_000_000_000));
+    try {
+      const card = await mount(
+        "status-dashboard",
+        false,
+        fullHass({ climate: "heat", cur: 60 }),
+      );
+      vi.advanceTimersByTime(60_000);
+      card.hass = fullHass({ climate: "heat", cur: 66 });
+      await card.updateComplete;
+      expect(q(card, ".graph")).toBeNull();
+      card.remove();
+
+      const shown = await mount(
+        "status-dashboard",
+        true,
+        fullHass({ climate: "heat", cur: 60 }),
+      );
+      vi.advanceTimersByTime(60_000);
+      shown.hass = fullHass({ climate: "heat", cur: 66 });
+      await shown.updateComplete;
+      expect(q(shown, ".graph")).toBeTruthy();
+      shown.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hides the control chips, presets, preheat and CTA, and shows them when on", async () => {
+    const off = await mount("status-dashboard", false, fullHass());
+    for (const sel of [".chips", ".presets", ".preheat", ".cta"]) {
+      expect(q(off, sel)).toBeNull();
+    }
+    off.remove();
+
+    const on = await mount("status-dashboard", true, fullHass());
+    for (const sel of [".chips", ".presets", ".preheat", ".cta", ".stepper"]) {
+      expect(q(on, sel)).toBeTruthy();
+    }
+    on.remove();
+  });
+
+  it("hides the door warning, and shows it when on", async () => {
+    const off = await mount(
+      "status-dashboard",
+      false,
+      fullHass({ climate: "heat", door: "on" }),
+    );
+    expect(q(off, ".warn")).toBeNull();
+    off.remove();
+
+    const on = await mount(
+      "status-dashboard",
+      true,
+      fullHass({ climate: "heat", door: "on" }),
+    );
+    expect(q(on, ".warn")).toBeTruthy();
+    on.remove();
+  });
+
+  it("hides a start notice, and shows it when on", async () => {
+    // A start attempt with the door open raises the caution notice; "none" keeps
+    // the start button usable so the attempt actually happens. The attempt needs
+    // the main area, so trigger it first and then toggle show_main on one card.
+    const base = {
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: ENTITY_MAP,
+      show_preheat: true,
+      layout: "thermostat-hero",
+      remote_off_action: "none",
+    };
+    const card = new SaunaCard();
+    card.setConfig({ ...base, show_main: true } as never);
+    document.body.appendChild(card);
+    card.hass = fullHass({ door: "on" });
+    await card.updateComplete;
+    (
+      card.shadowRoot!.querySelector(".cta button") as HTMLButtonElement
+    ).click();
+    await card.updateComplete;
+    expect(q(card, ".warn")).toBeTruthy();
+
+    card.setConfig({ ...base, show_main: false } as never);
+    await card.updateComplete;
+    expect(q(card, ".warn")).toBeNull();
+
+    card.setConfig({ ...base, show_main: true } as never);
+    await card.updateComplete;
+    expect(q(card, ".warn")).toBeTruthy();
+    card.remove();
+  });
+
+  // ---- layout guard ----
+
+  for (const action of ["compact", "compact_locked"]) {
+    it(`keeps the configured layout when remote start is blocked (${action})`, async () => {
+      const card = await mount(
+        "status-dashboard",
+        false,
+        fullHass({ remote: "off" }),
+        { remote_off_action: action },
+      );
+      expect(q(card, ".compact")).toBeNull();
+      expect(q(card, ".hero")).toBeNull();
+      // The status pill still signals the block with a lock.
+      expect(q(card, ".badge ha-icon")?.getAttribute("icon")).toBe("mdi:lock");
+      card.remove();
+    });
+  }
+
+  it("still switches to compact on a blocked remote start when the main area is on", async () => {
+    const card = await mount(
+      "status-dashboard",
+      true,
+      fullHass({ remote: "off" }),
+      { remote_off_action: "compact" },
+    );
+    expect(q(card, ".compact")).toBeTruthy();
+    card.remove();
+  });
+
+  // ---- sizing, empty tiles and data fetching ----
+
+  it("lowers the size hints and leaves compact untouched", () => {
+    const card = new SaunaCard();
+    card.setConfig({ type: "custom:sauna-card" });
+    expect(card.getCardSize()).toBe(5);
+    expect(card.getGridOptions()).toEqual({
+      rows: 6,
+      columns: 12,
+      min_columns: 6,
+    });
+    card.setConfig({ type: "custom:sauna-card", show_main: false });
+    expect(card.getCardSize()).toBe(2);
+    expect(card.getGridOptions()).toEqual({
+      rows: 3,
+      columns: 12,
+      min_columns: 6,
+    });
+    // Compact is unaffected by show_main.
+    card.setConfig({ type: "custom:sauna-card", layout: "compact" });
+    const size = card.getCardSize();
+    const grid = card.getGridOptions();
+    card.setConfig({
+      type: "custom:sauna-card",
+      layout: "compact",
+      show_main: false,
+    });
+    expect(card.getCardSize()).toBe(size);
+    expect(card.getGridOptions()).toEqual(grid);
+  });
+
+  it("shows the header alone when no tiles are selected, without error", async () => {
+    const dash = await mount("status-dashboard", false, fullHass(), {
+      dashboard_tiles: [],
+    });
+    expect(q(dash, ".head")).toBeTruthy();
+    expect(q(dash, ".tiles")).toBeNull();
+    dash.remove();
+    // thermostat-hero's tile list is empty by default.
+    const hero = await mount("thermostat-hero", false, fullHass());
+    expect(q(hero, ".head")).toBeTruthy();
+    expect(q(hero, ".tiles")).toBeNull();
+    hero.remove();
+  });
+
+  it("accepts a boolean show_main and rejects other types", () => {
+    const card = new SaunaCard();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", show_main: false }),
+    ).not.toThrow();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", show_main: "no" }),
+    ).toThrow();
+  });
+
+  it("does not fetch heatup history while the main area is hidden", async () => {
+    const callWS = vi.fn().mockResolvedValue({ "sensor.cur": [] });
+    const card = new SaunaCard();
+    card.setConfig({ type: "custom:sauna-card", show_main: false });
+    document.body.appendChild(card);
+    card.hass = graphHass("on", "on", 60, { callWS });
+    await card.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(callWS).not.toHaveBeenCalled();
+    card.remove();
+  });
+
+  it("does not reconstruct a cooldown from the recorder while the main area is hidden", async () => {
+    // Warm and off after a reload: the reconstruction path would fetch if the
+    // graph were visible.
+    const callWS = vi.fn().mockResolvedValue({});
+    const card = new SaunaCard();
+    card.setConfig({ type: "custom:sauna-card", show_main: false });
+    document.body.appendChild(card);
+    card.hass = graphHass("off", "off", 30, { callWS });
+    await card.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(callWS).not.toHaveBeenCalled();
+    card.remove();
+  });
+});

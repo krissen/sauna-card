@@ -287,6 +287,7 @@ export class SaunaCard extends LitElement {
       );
     }
     for (const key of [
+      "show_main",
       "show_heatup_graph",
       "show_cooldown_graph",
       "cooldown_include_heatup",
@@ -325,7 +326,8 @@ export class SaunaCard extends LitElement {
     if (this._sizingLayout() === "compact") {
       return this._controls === "none" ? 2 : 3;
     }
-    return 5;
+    // Header plus the tile row(s) when the main area is hidden.
+    return this._showMain ? 5 : 2;
   }
 
   getGridOptions(): Record<string, number> {
@@ -333,6 +335,7 @@ export class SaunaCard extends LitElement {
       const rows = this._controls === "none" ? 2 : 3;
       return { rows, columns: 12, min_columns: 6 };
     }
+    if (!this._showMain) return { rows: 3, columns: 12, min_columns: 6 };
     return { rows: 6, columns: 12, min_columns: 6 };
   }
 
@@ -342,6 +345,12 @@ export class SaunaCard extends LitElement {
 
   private get _controls(): ControlsMode {
     return this._config.controls ?? "power+temp";
+  }
+
+  /** Whether the main area is shown. Only the dashboard and hero layouts have
+   * one; compact renders none regardless and is unaffected. */
+  private get _showMain(): boolean {
+    return this._config.show_main !== false;
   }
 
   private get _showPresets(): boolean {
@@ -390,10 +399,16 @@ export class SaunaCard extends LitElement {
     return (a === "lock" || a === "compact_locked") && this._remoteBlocked(s);
   }
 
-  /** Configured layout, overridden to compact while a compact action blocks. */
+  /** Configured layout, overridden to compact while a compact action blocks. A
+   * card without its main area has no controls to lock, so it keeps its
+   * layout. */
   private _effectiveLayout(s: SaunaState): SaunaLayout {
     const a = this._remoteAction;
-    if ((a === "compact" || a === "compact_locked") && this._remoteBlocked(s)) {
+    if (
+      this._showMain &&
+      (a === "compact" || a === "compact_locked") &&
+      this._remoteBlocked(s)
+    ) {
       return "compact";
     }
     return this._layout;
@@ -877,6 +892,9 @@ export class SaunaCard extends LitElement {
    */
   private _maybeReconstructCooldown(s: SaunaState, now: number): void {
     if (this._cooldownAnchor || this._cooldownReconstructAttempted) return;
+    // The reconstructed window only feeds the graph; skip the recorder calls
+    // when the main area (and with it every graph) is hidden.
+    if (!this._showMain) return;
     if (this._config.show_cooldown_graph === false) return;
     const target = this._cooldownTargetC() ?? DEFAULT_COOLDOWN_TARGET;
     if (s.status !== "off") return;
@@ -1520,6 +1538,8 @@ export class SaunaCard extends LitElement {
 
   /** The open graph phase, gated by the per-phase config flags. */
   private _graphPhaseFor(s: SaunaState): "heatup" | "cooldown" | null {
+    // No main area, no graph: this also stops the recorder backfill below.
+    if (!this._showMain) return null;
     const phase = graphPhase(
       s.status,
       s.currentTemp,
@@ -1694,23 +1714,27 @@ export class SaunaCard extends LitElement {
         ${this._statusBadge(s)}
       </div>
       <div class="body">
-        ${this._heroOrGraph(
-          s,
-          html`<div class="hero">
-            ${this._curBlock(s)}
-            <div class="tgt">
-              <span>${this._t("label.target_temperature")}</span>
-              ${this._targetControl(s)}
-            </div>
-          </div>`,
-        )}
-        ${this._heatProgress(s, progress)} ${this._doorWarning(s)}
+        ${this._showMain
+          ? html`${this._heroOrGraph(
+              s,
+              html`<div class="hero">
+                ${this._curBlock(s)}
+                <div class="tgt">
+                  <span>${this._t("label.target_temperature")}</span>
+                  ${this._targetControl(s)}
+                </div>
+              </div>`,
+            )}
+            ${this._heatProgress(s, progress)} ${this._doorWarning(s)}`
+          : nothing}
         ${this._tilesRow(
           s,
           this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES,
         )}
-        ${this._presetChipsIf(s)} ${this._chips(s)} ${this._preheatIf(s)}
-        ${this._ctaIf(s)}
+        ${this._showMain
+          ? html`${this._presetChipsIf(s)} ${this._chips(s)}
+            ${this._preheatIf(s)} ${this._ctaIf(s)}`
+          : nothing}
       </div>
     </ha-card>`;
   }
@@ -1736,45 +1760,49 @@ export class SaunaCard extends LitElement {
         ${this._statusBadge(s)}
       </div>
       <div class="body">
-        ${this._heroOrGraph(
-          s,
-          html`<div class="dial">
-            <svg viewBox="0 0 240 240">
-              <circle
-                class="track"
-                cx="120"
-                cy="120"
-                r="100"
-                stroke-dasharray="${ARC.toFixed(1)} ${CIRC.toFixed(1)}"
-                transform="rotate(135 120 120)"
-              />
-              <circle
-                cx="120"
-                cy="120"
-                r="100"
-                stroke=${arcColor}
-                stroke-dasharray="${(ARC * progress).toFixed(1)} ${CIRC.toFixed(
-                  1,
-                )}"
-                transform="rotate(135 120 120)"
-              />
-            </svg>
-            <div class="center">
-              ${this._curBlock(s)}
-              <div class="tgt">
-                ${this._t("label.target_temperature")}
-                ${this._staticTarget(s, "")}
-              </div>
-            </div>
-          </div>`,
-        )}
-        ${this._doorWarning(s)} ${this._notices()}
-        ${this._controls === "power+temp" && !this._controlsHidden(s)
-          ? this._tempStepper(s)
+        ${this._showMain
+          ? html`${this._heroOrGraph(
+              s,
+              html`<div class="dial">
+                <svg viewBox="0 0 240 240">
+                  <circle
+                    class="track"
+                    cx="120"
+                    cy="120"
+                    r="100"
+                    stroke-dasharray="${ARC.toFixed(1)} ${CIRC.toFixed(1)}"
+                    transform="rotate(135 120 120)"
+                  />
+                  <circle
+                    cx="120"
+                    cy="120"
+                    r="100"
+                    stroke=${arcColor}
+                    stroke-dasharray="${(ARC * progress).toFixed(
+                      1,
+                    )} ${CIRC.toFixed(1)}"
+                    transform="rotate(135 120 120)"
+                  />
+                </svg>
+                <div class="center">
+                  ${this._curBlock(s)}
+                  <div class="tgt">
+                    ${this._t("label.target_temperature")}
+                    ${this._staticTarget(s, "")}
+                  </div>
+                </div>
+              </div>`,
+            )}
+            ${this._doorWarning(s)} ${this._notices()}
+            ${this._controls === "power+temp" && !this._controlsHidden(s)
+              ? this._tempStepper(s)
+              : nothing}`
           : nothing}
         ${this._tilesRow(s, this._config.hero_items ?? [])}
-        ${this._presetChipsIf(s)} ${this._chips(s)} ${this._preheatIf(s)}
-        ${this._ctaIf(s)}
+        ${this._showMain
+          ? html`${this._presetChipsIf(s)} ${this._chips(s)}
+            ${this._preheatIf(s)} ${this._ctaIf(s)}`
+          : nothing}
       </div>
     </ha-card>`;
   }
