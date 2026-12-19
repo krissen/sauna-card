@@ -73,6 +73,7 @@
   "label.preheat_starts": "Käynnistyy",
   "label.preheat_calibrating": "Opettelee lämpenemisnopeutta",
   "preheat.title": "Älykäs esilämmitys",
+  "preheat.invalid": "Valitse tuleva päivämäärä ja kellonaika.",
   "door.open": "Auki",
   "door.closed": "Kiinni",
   "warn.cannot_start_door": "Ei voi käynnistää – ovi on auki",

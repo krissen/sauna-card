@@ -2123,3 +2123,152 @@ describe("app-started hold phase (PID gaps must not blip the card to off)", () =
     }
   });
 });
+
+describe("smart preheat confirmation", () => {
+  async function setup() {
+    const callService = vi.fn().mockResolvedValue(undefined);
+    const hass = graphHass("off", "off", 25, { callService });
+    hass.entities = {
+      ...hass.entities,
+      "datetime.next_session": {
+        entity_id: "datetime.next_session",
+        platform: "harvia_sauna",
+        translation_key: "next_session",
+        device_id: "d1",
+      },
+    };
+    hass.states["datetime.next_session"] = {
+      entity_id: "datetime.next_session",
+      state: "unknown",
+      attributes: {},
+    };
+    const card = new SaunaCard();
+    card.setConfig({
+      device_id: "d1",
+      show_preheat: true,
+      show_version: false,
+    });
+    card.hass = hass;
+    document.body.appendChild(card);
+    await card.updateComplete;
+    const input = card.shadowRoot!.querySelector<HTMLInputElement>(
+      '.preheat input[type="datetime-local"]',
+    );
+    expect(input).not.toBeNull();
+    const form = input!.closest("form")!;
+    const button = form.querySelector<HTMLButtonElement>(
+      'button[type="submit"]',
+    )!;
+    return { card, input: input!, form, button, callService };
+  }
+
+  it("does not schedule on edits and submits the selected local time only after confirmation", async () => {
+    const { card, input, button, callService } = await setup();
+    try {
+      expect(callService).not.toHaveBeenCalled();
+      expect(button.disabled).toBe(true);
+      input.value = "2099-06-15T18:30";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await card.updateComplete;
+      expect(callService).not.toHaveBeenCalled();
+      expect(button.disabled).toBe(false);
+
+      input.value = "2099-06-15T19:45";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await card.updateComplete;
+      card.requestUpdate();
+      await card.updateComplete;
+      expect(input.value).toBe("2099-06-15T19:45");
+      expect(callService).not.toHaveBeenCalled();
+
+      button.click();
+      expect(callService).toHaveBeenCalledTimes(1);
+      expect(callService).toHaveBeenCalledWith("harvia_sauna", "ready_at", {
+        device_id: "d1",
+        ready_at: new Date("2099-06-15T19:45").toISOString(),
+      });
+      await vi.waitFor(() => expect(input.value).toBe(""));
+    } finally {
+      card.remove();
+    }
+  });
+
+  it("does not clobber the draft when a segment is cleared mid-edit", async () => {
+    const { card, input, button } = await setup();
+    try {
+      // A complete selection seeds the draft.
+      input.value = "2099-06-15T18:30";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await card.updateComplete;
+      expect(button.disabled).toBe(false);
+      // A cleared segment makes jsdom report an empty value; the input
+      // event must not clobber the draft with it.
+      input.value = "";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await card.updateComplete;
+      // The draft is preserved: the schedule button stays enabled.
+      expect(button.disabled).toBe(false);
+      // A re-render must not write the (unchanged) draft over the field.
+      card.requestUpdate();
+      await card.updateComplete;
+      expect(input.value).toBe("");
+    } finally {
+      card.remove();
+    }
+  });
+
+  it("rejects empty and past selections without dispatching a service", async () => {
+    const { card, input, form, callService } = await setup();
+    try {
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      expect(callService).not.toHaveBeenCalled();
+      input.value = "2000-01-01T12:00";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await card.updateComplete;
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      expect(callService).not.toHaveBeenCalled();
+      expect(input.validity.customError).toBe(true);
+      input.value = "2099-06-15T18:30";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(input.validity.customError).toBe(false);
+    } finally {
+      card.remove();
+    }
+  });
+
+  it("blocks duplicate submissions while the schedule request is pending", async () => {
+    const { card, input, form, button, callService } = await setup();
+    let resolve!: () => void;
+    callService.mockReturnValue(
+      new Promise<void>((done) => {
+        resolve = done;
+      }),
+    );
+    try {
+      input.value = "2099-06-15T18:30";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await card.updateComplete;
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      expect(callService).toHaveBeenCalledTimes(1);
+      await card.updateComplete;
+      expect(input.disabled).toBe(true);
+      expect(button.disabled).toBe(true);
+      resolve();
+      await vi.waitFor(() => expect(input.disabled).toBe(false));
+    } finally {
+      resolve();
+      card.remove();
+    }
+  });
+});

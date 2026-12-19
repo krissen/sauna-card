@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+- **Smart preheat confirmation.** Choosing a date or time could start
+  the preheat directly; now the Schedule button is required. Refs #42,
+  thanks to @g33km4n for the report and the fix.
+
 ## [0.4.1] - 2026-11-05
 
 ### Fixed

@@ -549,15 +549,57 @@ export class SaunaCard extends LitElement {
     if (this.hass) setPresetMode(this.hass, s, preset, this._debug);
   }
 
-  private _onSchedulePreheat(s: SaunaState, ev: Event): void {
+  @state() private _preheatDraft = "";
+  @state() private _preheatSubmitting = false;
+
+  private _onPreheatInput(ev: Event): void {
     const input = ev.target as HTMLInputElement;
-    const value = input.value;
-    if (!value || !this.hass) return;
-    // datetime-local yields a local "YYYY-MM-DDTHH:mm" with no zone; pass it
-    // through a Date so the service receives an unambiguous ISO timestamp.
-    const d = new Date(value);
-    if (Number.isNaN(d.getTime())) return;
-    scheduleReadyAt(this.hass, s, { ready_at: d.toISOString() }, this._debug);
+    input.setCustomValidity("");
+    // A partially edited field (e.g. a cleared segment) reports an empty
+    // value; do not clobber the draft with it, or the next re-render
+    // would clear the whole selection.
+    if (input.value !== "") this._preheatDraft = input.value;
+  }
+
+  private async _onSchedulePreheat(s: SaunaState, ev: Event): Promise<void> {
+    ev.preventDefault();
+    if (
+      !this.hass ||
+      this._controlsLocked(s) ||
+      this._preheatSubmitting ||
+      s.nextSessionIso
+    )
+      return;
+
+    const form = ev.currentTarget as HTMLFormElement;
+    const input = form.querySelector<HTMLInputElement>(
+      'input[type="datetime-local"]',
+    );
+    if (!input) return;
+    input.setCustomValidity("");
+    if (!input.reportValidity()) return;
+
+    // Only an explicit submission may dispatch a schedule. Convert the local
+    // selection to an unambiguous timestamp and revalidate at submission time.
+    const d = new Date(input.value);
+    if (Number.isNaN(d.getTime()) || d.getTime() <= Date.now()) {
+      input.setCustomValidity(this._t("preheat.invalid"));
+      input.reportValidity();
+      return;
+    }
+
+    this._preheatSubmitting = true;
+    try {
+      const scheduled = await scheduleReadyAt(
+        this.hass,
+        s,
+        { ready_at: d.toISOString() },
+        this._debug,
+      );
+      if (scheduled) this._preheatDraft = "";
+    } finally {
+      this._preheatSubmitting = false;
+    }
   }
 
   private _onCancelPreheat(s: SaunaState): void {
@@ -1324,14 +1366,29 @@ export class SaunaCard extends LitElement {
               ${this._t("action.cancel_preheat")}
             </button>
           </div>`
-        : html`<div class="preheat-info">
+        : html`<form
+            class="preheat-info"
+            @submit=${(ev: Event) => this._onSchedulePreheat(s, ev)}
+          >
             <input
               type="datetime-local"
-              ?disabled=${locked}
-              aria-label=${this._t("action.schedule_preheat")}
-              @change=${(ev: Event) => this._onSchedulePreheat(s, ev)}
+              required
+              .value=${this._preheatDraft}
+              ?disabled=${locked || this._preheatSubmitting}
+              aria-label=${this._t("label.preheat_ready_by")}
+              @input=${this._onPreheatInput}
+              @change=${this._onPreheatInput}
             />
-          </div>`}
+            <button
+              type="submit"
+              class="btn"
+              ?disabled=${locked ||
+              this._preheatSubmitting ||
+              !this._preheatDraft}
+            >
+              ${this._t("action.schedule_preheat")}
+            </button>
+          </form>`}
     </div>`;
   }
 
