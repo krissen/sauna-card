@@ -3697,3 +3697,72 @@ describe("a temporarily missing entity is not a new device", () => {
     }
   });
 });
+
+describe("cooldown reconstruction retry", () => {
+  const settle = async (card: SaunaCard): Promise<void> => {
+    await card.updateComplete;
+    await flush();
+    await card.updateComplete;
+  };
+  const anchorOf = (card: SaunaCard): unknown =>
+    (card as unknown as { _cooldownAnchor?: unknown })._cooldownAnchor;
+
+  async function run(
+    answer: (n: number) => Promise<unknown>,
+  ): Promise<{ switchCalls: number; anchor: unknown }> {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      let n = 0;
+      const switchCalls: number[] = [];
+      const callWS = vi.fn((msg: { entity_ids?: string[] }) => {
+        if (msg.entity_ids?.[0] !== "switch.power") return Promise.resolve({});
+        switchCalls.push(Date.now());
+        n++;
+        return answer(n);
+      });
+      const h = hassAt(80, { power: "off" });
+      h.states["sensor.cur"] = {
+        entity_id: "sensor.cur",
+        state: "70",
+        attributes: { unit_of_measurement: "°C" },
+      };
+      (h as { callWS?: unknown }).callWS = callWS;
+      const card = mountCard({ ...CONFIG, cooldown_target_temp: 25 });
+      card.hass = h;
+      await settle(card);
+      // Within the interval nothing is retried.
+      card.hass = { ...h };
+      await settle(card);
+      vi.advanceTimersByTime(5 * MIN);
+      card.hass = { ...h };
+      await settle(card);
+      const out = { switchCalls: switchCalls.length, anchor: anchorOf(card) };
+      document.body.removeChild(card);
+      return out;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("a failed reconstruction is retried after five minutes", async () => {
+    const { switchCalls, anchor } = await run((n) =>
+      n === 1
+        ? Promise.reject(new Error("boom"))
+        : Promise.resolve({
+            "switch.power": [
+              { s: "on", lu: (T0 - 60 * MIN) / 1000 },
+              { s: "off", lu: (T0 - 10 * MIN) / 1000 },
+            ],
+          }),
+    );
+    expect(switchCalls).toBe(2);
+    expect(anchor).toBeDefined();
+  });
+
+  it("an empty reconstruction answer is final", async () => {
+    const { switchCalls, anchor } = await run(() => Promise.resolve({}));
+    expect(switchCalls).toBe(1);
+    expect(anchor).toBeUndefined();
+  });
+});
