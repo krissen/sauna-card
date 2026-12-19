@@ -112,7 +112,7 @@ A `compact_slots` value may also be `name` (the device name) or `none`/empty.
 Items **hide when their entity is absent or disabled** in the integration — many
 diagnostics are disabled by default, so they only appear once you enable them.
 
-Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `sessions`, `cost_month` (the last one stays hidden until a cost sensor is chosen). `thermostat-hero` has no default tiles: `hero_items` is empty, so the tile row appears only once you pick items.
+Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `sessions_week`, `cost_month` (the last one stays hidden until a cost sensor is chosen). `thermostat-hero` has no default tiles: `hero_items` is empty, so the tile row appears only once you pick items.
 
 ### Value catalog
 
@@ -130,8 +130,9 @@ Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `
 | `cost_week` · `cost_month` · `cost_year` | Cost this calendar week / month / year |
 | `cost_7d` · `cost_30d` · `cost_365d` | Cost over the last 7 / 30 / 365 days |
 | `sessions` · `sessions_week` | Sessions today / this week |
+| `sessions_month` · `sessions_year` · `sessions_total` | Sessions this month / this year / in total (see Session counts) |
 | `last_session_duration` · `last_session_max_temp` · `last_session_energy` | Previous session duration / peak temp / energy (kWh) |
-| `records` · `record_max_temp` · `record_duration` | Lifetime record count / hottest session / longest session |
+| `records` · `record_max_temp` · `record_duration` | Old name for `sessions_total` / hottest session / longest session |
 | `aroma_level` | Aroma intensity (%) |
 | `wifi` · `cloud_connection` | Wi-Fi signal (dBm) / cloud connection state |
 | `door` · `heating` · `steam` | Door, heating element, steam state |
@@ -143,6 +144,10 @@ Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `
 | `heat_on_counter` · `steam_on_counter` · `ph1_relay_counter` · `ph2_relay_counter` · `ph3_relay_counter` | Lifetime cycle/relay counters |
 | `total_hours` · `total_bathing_hours` · `total_sessions` | Lifetime totals |
 | `remote_allowed` · `safety_relay` · `screen_lock` | Diagnostic binaries |
+
+## Session counts
+
+Today and this week come from the integration's own counters. This month, this year and the lifetime total are read from the records sensor's recorder statistics, so they also cover sessions from before the sensor existed and survive it being reset. The total prefers the integration's lifetime counter (Fenix), then the statistics, then the records sensor's value. A figure that cannot be read is left out, never shown as 0; a real zero (a month without a sauna) is shown as 0. `records` is the old name for `sessions_total` and keeps working in existing configurations.
 
 ## Costs
 
@@ -314,8 +319,8 @@ type: custom:sauna-card
 show_main: false
 show_status: false
 dashboard_tiles:
-  - sessions
   - sessions_week
+  - sessions_month
   - power
   - energy
   - total_hours
