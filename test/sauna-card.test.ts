@@ -507,6 +507,12 @@ describe("sauna-card", () => {
     const card = new SaunaCard();
     card.setConfig({ type: "custom:sauna-card" });
     document.body.appendChild(card);
+    // This test is about the temperature backfill: give the graph a known
+    // start so it fetches (the start lookup itself is covered elsewhere).
+    (
+      card as unknown as { _sessionStart: { _start?: number } }
+    )._sessionStart._start = Date.now() - 10 * 60000;
+
     card.hass = hass;
     await card.updateComplete;
     // Let the fire-and-forget history fetch resolve and merge.
@@ -2911,13 +2917,28 @@ describe("show_main", () => {
       // Rows inside the 2 h heat-up window: the axis starts at the last
       // continuous warm-up, so older rows would fall outside the drawn curve.
       const base = Math.round(Date.now() / 1000) - 600;
-      const callWS = vi.fn().mockReturnValueOnce(first.promise);
+      // The start lookup answers at once; the temperature history is deferred.
+      let tempReply: Promise<Record<string, Array<{ s: string; lu: number }>>> =
+        first.promise;
+      const callWS = vi
+        .fn()
+        .mockImplementation((msg: { entity_ids?: string[] }) =>
+          msg.entity_ids?.[0] === "switch.power"
+            ? Promise.resolve({
+                "switch.power": [
+                  { s: "off", lu: base - 600 },
+                  { s: "on", lu: base },
+                ],
+              })
+            : tempReply,
+        );
       const card = await mount(
         "status-dashboard",
         true,
         recorderHass(60, callWS),
         { entity_map: RECORDER_MAP },
       );
+      await flushFetch();
       expect(historyCalls(callWS)).toBe(1);
 
       // The graph is turned off while the recorder answer is in flight.
@@ -2927,7 +2948,7 @@ describe("show_main", () => {
       await card.updateComplete;
 
       // Turning it back on fetches again, exactly once.
-      callWS.mockReturnValueOnce(second.promise);
+      tempReply = second.promise;
       await reconfigure(card, { [flag]: true });
       expect(historyCalls(callWS)).toBe(2);
       card.hass = recorderHass(62, callWS);

@@ -106,18 +106,22 @@ export function lastOnClusterStart(
   return onClusterSummary(rows, gapMs).start;
 }
 
-/** First sample of the last continuous run in a sample buffer (a gap larger
- * than `gapMs` starts a new run) — the fallback start when no history is found. */
-export function lastRunStart(
+/** Halve a sample buffer that is over `max`, keeping the first and last point,
+ * so a long pass keeps its whole span at a bounded cost instead of losing its
+ * beginning to a fixed time window. */
+export function thinTo(
   samples: readonly TempSample[],
-  gapMs: number = SESSION_GAP_MS,
-): number | undefined {
-  if (!samples.length) return undefined;
-  let start = samples[0].t;
-  for (let i = 1; i < samples.length; i++) {
-    if (samples[i].t - samples[i - 1].t > gapMs) start = samples[i].t;
+  max: number,
+): TempSample[] {
+  let out = [...samples];
+  while (out.length > max) {
+    const next: TempSample[] = [];
+    for (let i = 0; i < out.length; i++) {
+      if (i === 0 || i === out.length - 1 || i % 2 === 0) next.push(out[i]);
+    }
+    out = next;
   }
-  return start;
+  return out;
 }
 
 /**

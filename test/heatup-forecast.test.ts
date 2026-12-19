@@ -1259,3 +1259,183 @@ describe("SessionStartTracker boundaries", () => {
     expect(tr.start).toBe(T);
   });
 });
+
+describe("heat-up buffer follows the pass", () => {
+  interface Cell {
+    start: "from start" | "during fetch" | "after fetch" | "never";
+    sparse: boolean;
+    passMin: number;
+    pause: "none" | "short" | "long";
+  }
+  const CELLS: Cell[] = [];
+  for (const start of [
+    "from start",
+    "during fetch",
+    "after fetch",
+    "never",
+  ] as const)
+    for (const sparse of [false, true])
+      for (const passMin of [30, 180])
+        for (const pause of ["none", "short", "long"] as const)
+          CELLS.push({ start, sparse, passMin, pause });
+
+  const sec = (ms: number): number => Math.round(ms / 1000);
+
+  async function runCell(c: Cell): Promise<void> {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const step = 5; // minutes per update
+      const pauseAt = Math.floor(c.passMin / 2);
+      const pauseLen = c.pause === "short" ? 6 : c.pause === "long" ? 40 : 0;
+      const end = c.passMin + pauseLen + 5;
+      const running = (m: number): boolean =>
+        m >= 0 &&
+        m < c.passMin + pauseLen &&
+        !(pauseLen && m >= pauseAt && m < pauseAt + pauseLen);
+      const startReply: Array<() => void> = [];
+      const tempReply: Array<() => void> = [];
+      let tempCalls = 0;
+      const callWS = vi.fn((msg: { entity_ids?: string[] }) => {
+        const entity = msg.entity_ids?.[0] ?? "";
+        const nowMin = Math.floor((Date.now() - T0) / MIN);
+        if (entity === "binary_sensor.heat") {
+          const rows =
+            c.start === "never"
+              ? []
+              : [
+                  { s: "off", lu: sec(T0 - 60 * MIN) },
+                  { s: "on", lu: sec(T0) },
+                  ...(pauseLen && nowMin > pauseAt
+                    ? [
+                        { s: "off", lu: sec(T0 + pauseAt * MIN) },
+                        ...(nowMin >= pauseAt + pauseLen
+                          ? [
+                              {
+                                s: "on",
+                                lu: sec(T0 + (pauseAt + pauseLen) * MIN),
+                              },
+                            ]
+                          : []),
+                      ]
+                    : []),
+                ];
+          const reply = { "binary_sensor.heat": rows };
+          if (c.start === "during fetch" || c.start === "after fetch") {
+            return new Promise((resolve) =>
+              startReply.push(() => resolve(reply)),
+            );
+          }
+          return Promise.resolve(reply);
+        }
+        if (entity !== "sensor.cur") return Promise.resolve({ [entity]: [] });
+        if (running(nowMin)) tempCalls++;
+        const rows: Array<{ s: string; lu: number }> = [];
+        const gap = c.sparse ? 5 : 1;
+        for (let m = 0; m <= nowMin; m += gap)
+          rows.push({ s: String(20 + m), lu: sec(T0 + m * MIN) });
+        const reply = { [entity]: rows };
+        if (c.start !== "from start" && c.start !== "never") {
+          return new Promise((resolve) => tempReply.push(() => resolve(reply)));
+        }
+        return Promise.resolve(reply);
+      });
+
+      const hassFor = (m: number): Hass => {
+        const on = running(m);
+        return {
+          states: {
+            "switch.power": {
+              entity_id: "switch.power",
+              state: on ? "on" : "off",
+              attributes: {},
+            },
+            "binary_sensor.heat": {
+              entity_id: "binary_sensor.heat",
+              state: on ? "on" : "off",
+              attributes: {},
+            },
+            "sensor.cur": {
+              entity_id: "sensor.cur",
+              state: String(20 + m),
+              attributes: { unit_of_measurement: "°C" },
+            },
+            "sensor.tgt": {
+              entity_id: "sensor.tgt",
+              state: "200",
+              attributes: { unit_of_measurement: "°C" },
+            },
+          },
+          entities: {},
+          devices: {},
+          config: { unit_system: { temperature: "°C" } },
+          callWS,
+        } as unknown as Hass;
+      };
+
+      let lastAxisStart: string | undefined;
+      const card = mountCard({
+        type: "custom:sauna-card",
+        integration: "manual",
+        entity_map: {
+          power: "switch.power",
+          heating: "binary_sensor.heat",
+          currentTemperature: "sensor.cur",
+          targetTemperature: "sensor.tgt",
+        },
+      });
+      card.hass = hassFor(0);
+      await card.updateComplete;
+      for (let m = step; m <= end; m += step) {
+        vi.advanceTimersByTime(step * MIN);
+        card.hass = hassFor(m);
+        await card.updateComplete;
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+        await card.updateComplete;
+        // Resolve a deferred start after the first hass update.
+        if (c.start === "after fetch" && m === step) {
+          startReply.shift()?.();
+          await flush();
+          await card.updateComplete;
+        }
+        if (c.start === "during fetch" && m === step) {
+          // No hass reassignment from here on: the card itself must fetch.
+          startReply.shift()?.();
+          await flush();
+          await card.updateComplete;
+          expect(tempCalls, "fetch without a hass update").toBeGreaterThan(0);
+        }
+        tempReply.shift()?.();
+        await flush();
+        await card.updateComplete;
+        if (running(m)) {
+          const l = axisLabels(card);
+          if (l.length) lastAxisStart = l[0];
+        }
+      }
+
+      const start = c.pause === "long" ? T0 + (pauseAt + pauseLen) * MIN : T0;
+      if (lastAxisStart !== undefined) {
+        expect(lastAxisStart, JSON.stringify(c)).toBe(clock(start));
+      }
+      const samples = (
+        card as unknown as { _heatupSamples: Array<{ t: number }> }
+      )._heatupSamples;
+      if (samples.length) expect(samples[0].t).toBeGreaterThanOrEqual(start);
+      if (c.start === "never" && c.pause !== "long") {
+        expect(tempCalls).toBe(0);
+      } else {
+        expect(tempCalls).toBeGreaterThan(0);
+      }
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  for (const c of CELLS) {
+    it(`${c.start} × ${c.sparse ? "5-min" : "1-min"} sensor × ${c.passMin} min × ${c.pause} pause`, async () => {
+      await runCell(c);
+    });
+  }
+});

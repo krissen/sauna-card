@@ -25,8 +25,7 @@ import {
   cooldownAnchorOnStop,
   isCooldownExpired,
   mergeHistory,
-  lastRunStart,
-  HEATUP_WINDOW_MS,
+  thinTo,
   COOLDOWN_SAMPLE_INTERVAL_MS,
   COOLDOWN_MAX_MS,
   type TempSample,
@@ -67,6 +66,10 @@ const TEMP_STEP = 5;
 // Stepper step in °C when Home Assistant displays °F: 3 °C ≈ 5 °F, so one click
 // moves the shown value by about five degrees there too.
 const TEMP_STEP_F = 3;
+
+// Cap on heat-up graph points. The buffer is never pruned by time during a
+// pass (a long pass keeps its start); over the cap it is thinned instead.
+const MAX_HEATUP_POINTS = 600;
 
 /**
  * True once the device's reported target has caught up with the stepper's
@@ -194,8 +197,9 @@ export class SaunaCard extends LitElement {
   // buffers with phase-specific sampling and lifetimes.
   private _heatupSamples: TempSample[] = [];
   private _cooldownSamples: TempSample[] = [];
-  // Context key (device|target) the heatup buffer belongs to; a change clears it.
-  private _graphCtx?: string;
+  // Pass generation the heatup buffer belongs to (from the start tracker); a
+  // change clears it, a short pause does not.
+  private _heatupGeneration?: number;
   // Last graph phase, so debug logging fires only on a phase change (not every update).
   private _prevGraphPhase?: "heatup" | "cooldown" | null;
   // Open cooldown window, if any (set on shutdown after a session).
@@ -206,7 +210,12 @@ export class SaunaCard extends LitElement {
   // When the current session powered on (epoch ms) — the start of the recorder
   // window used to backfill the heatup curve (Stage B). Found live from an
   // off → powered edge, or from the running entity's history after a reload.
-  private _sessionStart = new SessionStartTracker(() => this.requestUpdate());
+  private _sessionStart = new SessionStartTracker(() => {
+    // A recovered start changes the graph's window: rerun the driver now, not
+    // on the next hass update.
+    this._trackGraph(this._runningLatch.apply(this._rawState()));
+    this.requestUpdate();
+  });
   // Phase keys whose history has already been fetched, so Stage B runs once per
   // window instead of on every update.
   private _historyFetched = new Set<string>();
@@ -783,13 +792,18 @@ export class SaunaCard extends LitElement {
       : undefined;
     // The tracker owns the session boundaries (start, short pauses, end).
     this._sessionStart.track(s?.deviceId, startEntity, s?.powerOn, now);
+    // The heat-up buffer belongs to the same pass as the start: cleared only
+    // when the pass or device changes, never on a phase blip.
+    if (this._sessionStart.generation !== this._heatupGeneration) {
+      this._heatupGeneration = this._sessionStart.generation;
+      this._heatupSamples = [];
+    }
     if (
       s?.deviceId !== this._prevDeviceId ||
       startEntity !== this._prevStartEntity
     ) {
       this._prevDeviceId = s?.deviceId;
       this._prevStartEntity = startEntity;
-      this._graphCtx = undefined;
       this._heatupSamples = [];
       this._prevStatus = undefined;
     }
@@ -891,22 +905,11 @@ export class SaunaCard extends LitElement {
     }
 
     if (phase === "heatup" && s?.currentTemp !== undefined) {
-      // Re-pointing the device starts a fresh curve; a mid-session target
-      // change does not, so the measured curve survives and only the target
-      // line and the forecast move.
-      const ctx = s.deviceId;
-      if (ctx !== this._graphCtx) {
-        this._graphCtx = ctx;
-        this._heatupSamples = [];
-      }
       this._pushSample(this._heatupSamples, now, s.currentTemp, {
         onChange: true,
         minGapMs: 60000,
-        windowMs: HEATUP_WINDOW_MS,
+        maxPoints: MAX_HEATUP_POINTS,
       });
-    } else {
-      // Left the heatup window — a later session starts a fresh curve.
-      this._graphCtx = undefined;
     }
 
     if (phase === "cooldown" && s?.currentTemp !== undefined) {
@@ -1054,6 +1057,9 @@ export class SaunaCard extends LitElement {
     if (!this.hass?.callWS) return;
     const entityId = s.entities.currentTemperature;
     if (!entityId) return;
+    // The heat-up curve is anchored at the pass start: without it only the
+    // points the card saw itself are shown, never a guessed window.
+    if (phase === "heatup" && this._sessionStart.start === undefined) return;
     const key = this._phaseKey(s, phase);
     if (!key || this._historyFetched.has(key)) return;
     this._historyFetched.add(key);
@@ -1065,9 +1071,7 @@ export class SaunaCard extends LitElement {
         ? (this._sessionStart.start ?? this._cooldownAnchor?.startedAt ?? now)
         : (this._cooldownAnchor?.startedAt ?? now);
     const startMs =
-      phase === "heatup"
-        ? (this._sessionStart.start ?? now - HEATUP_WINDOW_MS)
-        : cooldownStart;
+      phase === "heatup" ? this._sessionStart.start! : cooldownStart;
 
     fetchHistory(this.hass, entityId, new Date(startMs), new Date(now))
       .then((remote) => {
@@ -1085,7 +1089,10 @@ export class SaunaCard extends LitElement {
           return;
         }
         if (curPhase === "heatup") {
-          this._heatupSamples = mergeHistory(this._heatupSamples, remote);
+          this._heatupSamples = thinTo(
+            mergeHistory(this._heatupSamples, remote),
+            MAX_HEATUP_POINTS,
+          );
         } else {
           this._cooldownSamples = mergeHistory(this._cooldownSamples, remote);
         }
@@ -1132,14 +1139,20 @@ export class SaunaCard extends LitElement {
     return (keys ?? []).filter(isBadgeItemKey);
   }
 
-  // Append a sample to a buffer when due, and trim to a trailing time window.
-  // `onChange` records on every temperature change (heatup, fast); otherwise the
-  // sample is purely time-gated by `minGapMs` (cooldown, slow and sparse).
+  // Append a sample to a buffer when due, then bound it: a trailing time
+  // window (cooldown) or a point cap with thinning (heatup, so a long pass
+  // keeps its start). `onChange` records on every temperature change (heatup,
+  // fast); otherwise the sample is purely time-gated by `minGapMs`.
   private _pushSample(
     buf: TempSample[],
     now: number,
     temp: number,
-    opts: { onChange: boolean; minGapMs: number; windowMs: number },
+    opts: {
+      onChange: boolean;
+      minGapMs: number;
+      windowMs?: number;
+      maxPoints?: number;
+    },
   ): void {
     const last = buf[buf.length - 1];
     const due =
@@ -1147,8 +1160,13 @@ export class SaunaCard extends LitElement {
       (opts.onChange && last.temp !== temp) ||
       now - last.t >= opts.minGapMs;
     if (due) buf.push({ t: now, temp });
-    const cutoff = now - opts.windowMs;
-    while (buf.length && buf[0].t < cutoff) buf.shift();
+    if (opts.windowMs !== undefined) {
+      const cutoff = now - opts.windowMs;
+      while (buf.length && buf[0].t < cutoff) buf.shift();
+    }
+    if (opts.maxPoints !== undefined && buf.length > opts.maxPoints) {
+      buf.splice(0, buf.length, ...thinTo(buf, opts.maxPoints));
+    }
   }
 
   // Accumulate temperature samples while heating so _localEta can estimate a
@@ -1735,10 +1753,7 @@ export class SaunaCard extends LitElement {
     // Axis: for the heat-up, from the session start (or the last continuous
     // warm-up when the start is unknown) to the ready time, rounded up to
     // 5 minutes and never below now + 5. Without a forecast it ends at now.
-    const tMin =
-      phase === "heatup"
-        ? (start ?? lastRunStart(samples) ?? samples[0].t)
-        : samples[0].t;
+    const tMin = phase === "heatup" ? (start ?? samples[0].t) : samples[0].t;
     const tMax =
       readyAt !== undefined
         ? Math.max(

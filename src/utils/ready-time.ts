@@ -67,6 +67,12 @@ export class SessionStartTracker {
     return this._start;
   }
 
+  /** Bumped when the pass (or the pointed-at device) changes; buffers tied to
+   * the pass can key on it instead of on phase edges. */
+  get generation(): number {
+    return this._generation;
+  }
+
   /** Forget the start and the lookup (the element was re-pointed or removed). */
   reset(): void {
     this._key = undefined;
@@ -91,12 +97,14 @@ export class SessionStartTracker {
   ): void {
     const key = `${deviceId ?? ""}|${entityId ?? ""}`;
     if (key !== this._key) {
+      // The first sighting only adopts the key; a later change drops the pass.
+      const known = this._key !== undefined;
       this._key = key;
       this._entityId = entityId;
       this._offSince = undefined;
       this._offSinceSeen = false;
       this._sessionSeen = false;
-      this._newGeneration();
+      if (known) this._newGeneration();
     }
     if (on === undefined) return; // unavailable/unknown never ends a session
     if (on) {
