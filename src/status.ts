@@ -4,6 +4,7 @@
 import type { CostKey, SaunaState, SaunaStatus } from "./types";
 import { fromCelsius } from "./utils/temperature";
 import { costEntityKey } from "./utils/costs";
+import { sessionEntityKey } from "./utils/sessions";
 
 export const STATUS_ICON: Record<SaunaStatus, string> = {
   off: "mdi:power",
@@ -60,6 +61,12 @@ export type BadgeItemKey =
   | "cost_365d"
   | "sessions"
   | "sessions_week"
+  | "sessions_month"
+  | "sessions_year"
+  | "sessions_7d"
+  | "sessions_30d"
+  | "sessions_365d"
+  | "sessions_total"
   | "last_session_duration"
   | "last_session_max_temp"
   | "last_session_energy"
@@ -124,10 +131,15 @@ export const BADGE_ITEM_KEYS: BadgeItemKey[] = [
   "cost_365d",
   "sessions",
   "sessions_week",
+  "sessions_month",
+  "sessions_year",
+  "sessions_7d",
+  "sessions_30d",
+  "sessions_365d",
+  "sessions_total",
   "last_session_duration",
   "last_session_max_temp",
   "last_session_energy",
-  "records",
   "record_max_temp",
   "record_duration",
   "aroma_level",
@@ -294,6 +306,14 @@ function isoTimeVal(get: Get<string>): (s: SaunaState) => ItemValue | null {
   };
 }
 
+/** The lifetime session total, in order: the integration's lifetime counter
+ * (Fenix), the statistics sum, the records sensor. undefined when none exists,
+ * so the item hides instead of showing 0. */
+function sessionsTotalValue(s: SaunaState): ItemValue | null {
+  const v = s.totalSessions ?? s.sessionStats?.total ?? s.recordsTotal;
+  return v === undefined ? null : { text: `${Math.round(v)}` };
+}
+
 export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   status: {
     icon: (s) => STATUS_ICON[s.status],
@@ -421,6 +441,42 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     value: numVal((s) => s.sessionsWeek),
     entityKey: "sessionsWeek",
   },
+  sessions_month: {
+    icon: () => "mdi:calendar-month",
+    labelKey: "label.sessions_month",
+    value: numVal((s) => s.sessionStats?.month),
+    entityKey: sessionEntityKey("month"),
+  },
+  sessions_year: {
+    icon: () => "mdi:calendar",
+    labelKey: "label.sessions_year",
+    value: numVal((s) => s.sessionStats?.year),
+    entityKey: sessionEntityKey("year"),
+  },
+  sessions_7d: {
+    icon: () => "mdi:calendar-range",
+    labelKey: "label.sessions_7d",
+    value: numVal((s) => s.sessionStats?.["7d"]),
+    entityKey: sessionEntityKey("7d"),
+  },
+  sessions_30d: {
+    icon: () => "mdi:calendar-range",
+    labelKey: "label.sessions_30d",
+    value: numVal((s) => s.sessionStats?.["30d"]),
+    entityKey: sessionEntityKey("30d"),
+  },
+  sessions_365d: {
+    icon: () => "mdi:calendar-range",
+    labelKey: "label.sessions_365d",
+    value: numVal((s) => s.sessionStats?.["365d"]),
+    entityKey: sessionEntityKey("365d"),
+  },
+  sessions_total: {
+    icon: () => "mdi:counter",
+    labelKey: "label.sessions_total",
+    value: sessionsTotalValue,
+    entityKey: sessionEntityKey("total"),
+  },
   last_session_duration: {
     icon: () => "mdi:history",
     labelKey: "label.last_session",
@@ -441,9 +497,11 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   },
   records: {
     icon: () => "mdi:trophy-outline",
-    labelKey: "label.records",
-    value: numVal((s) => s.recordsTotal),
-    entityKey: "records",
+    labelKey: "label.sessions_total",
+    // The old name for sessions_total, kept so existing configs keep working.
+    // New configs pick sessions_total; the editor no longer offers this key.
+    value: sessionsTotalValue,
+    entityKey: sessionEntityKey("total"),
   },
   record_max_temp: {
     icon: () => "mdi:thermometer-high",

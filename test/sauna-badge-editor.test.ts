@@ -161,3 +161,52 @@ describe("sauna-badge-editor", () => {
     document.body.removeChild(editor);
   });
 });
+
+describe("saved legacy items", () => {
+  const LABEL = "Sessions in total";
+  for (const [place, saved] of [
+    ["single_item", ["records"]],
+    ["single_item", ["sessions_total"]],
+    ["items", ["records"]],
+    ["items", ["sessions_total"]],
+    ["items", ["records", "sessions_total"]],
+  ] as Array<["single_item" | "items", string[]]>) {
+    it(`${place} × ${saved.join("+")}`, async () => {
+      const value = place === "single_item" ? saved[0] : saved;
+      const editor = new SaunaBadgeEditor();
+      editor.setConfig({
+        type: "custom:sauna-badge",
+        content: place === "single_item" ? "single" : "row",
+        [place]: value,
+      } as SaunaBadgeConfig);
+      editor.hass = {
+        states: {},
+        locale: { language: "en" },
+      } as unknown as Hass;
+      const emitted: SaunaBadgeConfig[] = [];
+      editor.addEventListener("config-changed", (e) =>
+        emitted.push((e as CustomEvent).detail.config),
+      );
+      document.body.appendChild(editor);
+      await editor.updateComplete;
+      // Open: every saved key has its own labelled row, and nothing is saved.
+      const rows = [...editor.shadowRoot!.querySelectorAll(".rows .row")];
+      expect(
+        rows.map((r) => r.querySelector(".name")?.textContent?.trim()),
+      ).toEqual(saved.map(() => LABEL));
+      expect(emitted).toEqual([]);
+      // Change something else: the saved item is not dropped.
+      (
+        editor as unknown as { _valueChanged(ev: CustomEvent): void }
+      )._valueChanged(
+        new CustomEvent("value-changed", { detail: { value: { scale: 2 } } }),
+      );
+      expect(emitted.at(-1)![place]).toEqual(value);
+      // Remove the first: the other stays.
+      (rows[0].querySelector(".del") as HTMLButtonElement).click();
+      const rest = saved.slice(1);
+      expect(emitted.at(-1)![place]).toEqual(rest.length ? rest : undefined);
+      document.body.removeChild(editor);
+    });
+  }
+});
