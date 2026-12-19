@@ -188,10 +188,11 @@ export class SessionStartTracker {
         // used: one that ends in a long off says nothing about this pass. The
         // same pass classifies the states for both answers.
         const { start, ended } = onClusterSummary(rows, SESSION_GAP_MS, now);
-        // An answer without a start is asked again: empty history, or one
-        // that looks ended, is exactly what the lagging recorder gives right
-        // after a start (the old rows are there, the new "on" row is not).
-        this._retryKey = start === undefined ? key : undefined;
+        // Usable only when the pass is still running and a start was found.
+        // An empty history, or one that looks ended, is exactly what the
+        // lagging recorder gives right after a start (the old rows are there,
+        // the new "on" row is not), so anything else is asked again.
+        this._retryKey = !ended && start !== undefined ? undefined : key;
         if (!ended && start !== undefined) {
           // A later answer never replaces an earlier (better) one.
           if (this._start === undefined || start < this._start) {
