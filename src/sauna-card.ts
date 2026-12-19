@@ -555,7 +555,10 @@ export class SaunaCard extends LitElement {
   private _onPreheatInput(ev: Event): void {
     const input = ev.target as HTMLInputElement;
     input.setCustomValidity("");
-    this._preheatDraft = input.value;
+    // A partially edited field (e.g. a cleared segment) reports an empty
+    // value; do not clobber the draft with it, or the next re-render
+    // would clear the whole selection.
+    if (input.value !== "") this._preheatDraft = input.value;
   }
 
   private async _onSchedulePreheat(s: SaunaState, ev: Event): Promise<void> {

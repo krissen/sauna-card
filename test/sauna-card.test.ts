@@ -2194,6 +2194,31 @@ describe("smart preheat confirmation", () => {
     }
   });
 
+  it("does not clobber the draft when a segment is cleared mid-edit", async () => {
+    const { card, input, button } = await setup();
+    try {
+      // A complete selection seeds the draft.
+      input.value = "2099-06-15T18:30";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await card.updateComplete;
+      expect(button.disabled).toBe(false);
+      // A cleared segment makes jsdom report an empty value; the input
+      // event must not clobber the draft with it.
+      input.value = "";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await card.updateComplete;
+      // The draft is preserved: the schedule button stays enabled.
+      expect(button.disabled).toBe(false);
+      // A re-render must not write the (unchanged) draft over the field.
+      card.requestUpdate();
+      await card.updateComplete;
+      expect(input.value).toBe("");
+    } finally {
+      card.remove();
+    }
+  });
+
   it("rejects empty and past selections without dispatching a service", async () => {
     const { card, input, form, callService } = await setup();
     try {
