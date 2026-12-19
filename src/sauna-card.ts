@@ -24,8 +24,6 @@ import {
   graphPhase,
   cooldownAnchorOnStop,
   isCooldownExpired,
-  mergeHistory,
-  thinTo,
   COOLDOWN_SAMPLE_INTERVAL_MS,
   COOLDOWN_MAX_MS,
   type TempSample,
@@ -202,7 +200,11 @@ export class SaunaCard extends LitElement {
     onChange: true,
     minGapMs: 60000,
   });
-  private _cooldownSamples: TempSample[] = [];
+  private _cooldown = new PassHistory({
+    onChange: false,
+    minGapMs: COOLDOWN_SAMPLE_INTERVAL_MS,
+    windowMs: COOLDOWN_MAX_MS,
+  });
   // Last graph phase, so debug logging fires only on a phase change (not every update).
   private _prevGraphPhase?: "heatup" | "cooldown" | null;
   // Open cooldown window, if any (set on shutdown after a session).
@@ -219,9 +221,6 @@ export class SaunaCard extends LitElement {
     this._trackGraph(this._runningLatch.apply(this._rawState()));
     this.requestUpdate();
   });
-  // Phase keys whose history has already been fetched, so Stage B runs once per
-  // window instead of on every update.
-  private _historyFetched = new Set<string>();
   // Previous status, for edge detection in _trackGraph.
   private _prevStatus?: SaunaStatus;
   // Device and running entity the graph state belongs to; a change (the card
@@ -740,8 +739,7 @@ export class SaunaCard extends LitElement {
     this._sessionStart.reset();
     this._sessionStartTemp = undefined;
     this._heatup.reset();
-    this._cooldownSamples = [];
-    this._historyFetched.clear();
+    this._cooldown.reset();
     this._cooldownAnchor = undefined;
     this._cooldownReconstructAttempted = false;
     this._prevGraphPhase = undefined;
@@ -868,7 +866,6 @@ export class SaunaCard extends LitElement {
         ...opened,
         heatupStart: this._sessionStart.start,
       };
-      this._cooldownSamples = [];
       dlog(this._debug, "cooldown anchor opened (live)", {
         anchor: opened,
         currentTemp: s?.currentTemp,
@@ -900,7 +897,6 @@ export class SaunaCard extends LitElement {
         isCooldownExpired(this._cooldownAnchor, s.currentTemp, now)
       ) {
         this._cooldownAnchor = undefined;
-        this._cooldownSamples = [];
       }
     }
 
@@ -911,6 +907,27 @@ export class SaunaCard extends LitElement {
     // No live anchor but possibly still cooling after a reload — rebuild it from
     // the recorder (the in-memory anchor doesn't survive a reload).
     if (s && !this._cooldownAnchor) this._maybeReconstructCooldown(s, now);
+
+    // The cooldown curve belongs to its anchor: a new anchor is a new curve,
+    // no anchor leaves nothing behind. With include-heatup it starts at the
+    // pass start carried on the anchor, otherwise at the shutoff. A momentary
+    // unavailability keeps the curve.
+    if (s) {
+      const anchor = this._cooldownAnchor;
+      if (anchor) {
+        const from =
+          this._config.cooldown_include_heatup !== false &&
+          anchor.heatupStart !== undefined
+            ? anchor.heatupStart
+            : anchor.startedAt;
+        this._cooldown.open(
+          `${s.deviceId}|${s.entities.currentTemperature ?? ""}|${anchor.startedAt}`,
+          from,
+        );
+      } else {
+        this._cooldown.reset();
+      }
+    }
 
     const phase = s
       ? graphPhase(s.status, s.currentTemp, s.targetTemp, this._cooldownAnchor)
@@ -934,11 +951,7 @@ export class SaunaCard extends LitElement {
     }
 
     if (phase === "cooldown" && s?.currentTemp !== undefined) {
-      this._pushSample(this._cooldownSamples, now, s.currentTemp, {
-        onChange: false,
-        minGapMs: COOLDOWN_SAMPLE_INTERVAL_MS,
-        windowMs: COOLDOWN_MAX_MS,
-      });
+      this._cooldown.add(now, s.currentTemp);
     }
 
     // Only backfill from the recorder for a graph that will actually be shown —
@@ -947,7 +960,9 @@ export class SaunaCard extends LitElement {
     if (s && shownPhase === "heatup") {
       this._backfill(this._heatup, s.entities.currentTemperature, now);
     }
-    if (s && shownPhase === "cooldown") this._maybeFetchHistory(s, now);
+    if (s && shownPhase === "cooldown") {
+      this._backfill(this._cooldown, s.entities.currentTemperature, now);
+    }
     // Only a surface that shows the ready time needs the session start.
     if (s && this._needsSessionStart(s))
       this._sessionStart.maybeFetch(this.hass, now);
@@ -980,7 +995,6 @@ export class SaunaCard extends LitElement {
     }
     if (!this.hass?.callWS) return;
     const switchId = s.entities.power;
-    const tempId = s.entities.currentTemperature;
     if (!switchId) return;
     this._cooldownReconstructAttempted = true;
 
@@ -1004,107 +1018,21 @@ export class SaunaCard extends LitElement {
         }
         // Anchor at the shutoff (24h cap counts from there); with include-heatup
         // the curve extends back to the session's power-on.
+        // The anchor carries the whole session: the curve can extend back
+        // to the heat-up start even after a reload.
         this._cooldownAnchor = {
           startedAt: session.offTime,
           baselineTemp: target,
+          heatupStart: session.onTime,
         };
-        this._cooldownSamples = [];
         dlog(this._debug, "reconstructed cooldown from recorder", {
           offTime: session.offTime,
           onTime: session.onTime,
           baselineTemp: target,
         });
-        // Mark this window fetched so _maybeFetchHistory won't fetch it again.
-        const key = this._phaseKey(cur);
-        if (key) this._historyFetched.add(key);
-        // Backfill the curve from the recorder, then render.
-        const fetchFrom =
-          this._config.cooldown_include_heatup !== false
-            ? session.onTime
-            : session.offTime;
-        if (tempId && this.hass?.callWS) {
-          fetchHistory(this.hass, tempId, new Date(fetchFrom), new Date(now))
-            .then((remote) => {
-              // Same check as above: the reply is only merged while this
-              // cooldown window is still the one on screen.
-              const cur2 = this._state();
-              if (
-                !cur2 ||
-                this._graphPhaseFor(cur2) !== "cooldown" ||
-                this._phaseKey(cur2) !== key
-              ) {
-                // The reply is useless now; release the key so the window can
-                // be fetched again when it is shown again.
-                if (key) this._historyFetched.delete(key);
-                return;
-              }
-              if (remote.length) {
-                this._cooldownSamples = mergeHistory(
-                  this._cooldownSamples,
-                  remote,
-                );
-              }
-              this.requestUpdate();
-            })
-            .catch(() => undefined);
-        } else {
-          this.requestUpdate();
-        }
-      })
-      .catch(() => undefined);
-  }
-
-  /** A stable id for the open cooldown window, so history is fetched once
-   * per window. */
-  private _phaseKey(s: SaunaState): string | null {
-    if (!this._cooldownAnchor) return null;
-    // The temperature entity is part of the identity: a re-mapped sensor must
-    // not share the old window's key (and its reply).
-    const tempId = s.entities.currentTemperature ?? "";
-    return `cooldown|${s.deviceId}|${tempId}|${this._cooldownAnchor.startedAt}`;
-  }
-
-  /**
-   * Stage B: once per window, backfill the curve from the HA recorder so it
-   * covers the whole session and survives a reload. Fire-and-forget; merges the
-   * fetched samples into the live buffer (additive, never clobbering live data)
-   * and re-renders. Skipped without recorder access (e.g. in tests).
-   */
-  private _maybeFetchHistory(s: SaunaState, now: number): void {
-    if (!this.hass?.callWS) return;
-    const entityId = s.entities.currentTemperature;
-    if (!entityId) return;
-    const key = this._phaseKey(s);
-    if (!key || this._historyFetched.has(key)) return;
-    this._historyFetched.add(key);
-
-    // Cooldown normally backfills from the shutoff; with include-heatup it
-    // extends back to the session's power-on so the curve shows the full arc.
-    const cooldownStart =
-      this._config.cooldown_include_heatup !== false
-        ? (this._cooldownAnchor?.heatupStart ??
-          this._sessionStart.start ??
-          this._cooldownAnchor?.startedAt ??
-          now)
-        : (this._cooldownAnchor?.startedAt ?? now);
-
-    fetchHistory(this.hass, entityId, new Date(cooldownStart), new Date(now))
-      .then((remote) => {
-        if (!remote.length) return;
-        // The window may have changed while the fetch was in flight; only merge
-        // if the same window is still open. Otherwise release the key, so the
-        // next time this window is shown again (show_main or a graph flag
-        // turned back on in the same session) fetches instead of leaving the
-        // curve incomplete. An empty answer or an error keeps the key: those
-        // must not retry on every hass update.
-        const cur = this._state();
-        const curPhase = cur ? this._graphPhaseFor(cur) : null;
-        if (!cur || !curPhase || this._phaseKey(cur) !== key) {
-          this._historyFetched.delete(key);
-          return;
-        }
-        this._cooldownSamples = mergeHistory(this._cooldownSamples, remote);
-        this.requestUpdate();
+        // The anchor is all the curve needs: the same path as a live stop
+        // opens the window, samples and backfills it.
+        this._trackGraph(this._runningLatch.apply(this._rawState()));
       })
       .catch(() => undefined);
   }
@@ -1161,36 +1089,6 @@ export class SaunaCard extends LitElement {
         ? this._config.hero_items
         : (this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES);
     return (keys ?? []).filter(isBadgeItemKey);
-  }
-
-  // Append a sample to a buffer when due, then bound it: a trailing time
-  // window (cooldown) or a point cap with thinning (heatup, so a long pass
-  // keeps its start). `onChange` records on every temperature change (heatup,
-  // fast); otherwise the sample is purely time-gated by `minGapMs`.
-  private _pushSample(
-    buf: TempSample[],
-    now: number,
-    temp: number,
-    opts: {
-      onChange: boolean;
-      minGapMs: number;
-      windowMs?: number;
-      maxPoints?: number;
-    },
-  ): void {
-    const last = buf[buf.length - 1];
-    const due =
-      !last ||
-      (opts.onChange && last.temp !== temp) ||
-      now - last.t >= opts.minGapMs;
-    if (due) buf.push({ t: now, temp });
-    if (opts.windowMs !== undefined) {
-      const cutoff = now - opts.windowMs;
-      while (buf.length && buf[0].t < cutoff) buf.shift();
-    }
-    if (opts.maxPoints !== undefined && buf.length > opts.maxPoints) {
-      buf.splice(0, buf.length, ...thinTo(buf, opts.maxPoints));
-    }
   }
 
   // Accumulate temperature samples while heating so _localEta can estimate a
@@ -1766,7 +1664,7 @@ export class SaunaCard extends LitElement {
     const phase = this._graphPhaseFor(s);
     if (!phase) return nothing;
     const samples =
-      phase === "heatup" ? this._heatup.points : this._cooldownSamples;
+      phase === "heatup" ? this._heatup.points : this._cooldown.points;
     if (samples.length < 2) return nothing;
     const ref =
       phase === "heatup" ? s.targetTemp : this._cooldownAnchor?.baselineTemp;

@@ -2956,13 +2956,11 @@ describe("show_main", () => {
     });
   }
 
-  it("refetches history when show_cooldown_graph comes back on mid-fetch", async () => {
+  it("keeps a hidden cooldown graph's history reply without refetching", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(1_700_000_000_000));
     try {
       const first =
-        deferred<Record<string, Array<{ s: string; lu: number }>>>();
-      const second =
         deferred<Record<string, Array<{ s: string; lu: number }>>>();
       const callWS = vi
         .fn()
@@ -2996,20 +2994,14 @@ describe("show_main", () => {
       await vi.advanceTimersByTimeAsync(0);
       await card.updateComplete;
 
-      // Turning it back on fetches again, exactly once.
-      callWS.mockReturnValueOnce(second.promise);
+      // The reply belongs to the same anchor: turning the graph back on shows
+      // it without another fetch.
       await reconfigure(card, { show_cooldown_graph: true });
-      expect(historyCalls(callWS)).toBe(3);
+      expect(historyCalls(callWS)).toBe(2);
       card.hass = recorderHass(63, callWS, "off");
       await card.updateComplete;
-      expect(historyCalls(callWS)).toBe(3);
-
-      // The second answer lands in the drawn curve.
-      const before = curvePoints(card);
-      second.resolve({ "sensor.cur": [{ s: "55", lu: 1_700_000_500 }] });
-      await vi.advanceTimersByTimeAsync(0);
-      await card.updateComplete;
-      expect(curvePoints(card)).toBeGreaterThan(before);
+      expect(historyCalls(callWS)).toBe(2);
+      expect(curvePoints(card)).toBeGreaterThan(0);
       card.remove();
     } finally {
       vi.useRealTimers();
