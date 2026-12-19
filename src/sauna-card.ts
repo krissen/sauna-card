@@ -3491,9 +3491,27 @@ export class SaunaCard extends LitElement {
     }
     .month-table th,
     .month-table td {
-      padding: 5px 6px;
+      padding: 5px;
       text-align: right;
+    }
+    /* Headers may wrap (a long word must not widen the table); numbers and
+       the month may not. */
+    .month-table th {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .month-table td,
+    .month-table tbody th {
       white-space: nowrap;
+    }
+    /* The first column starts and the last ends with the card content. */
+    .month-table th:first-child,
+    .month-table td:first-child {
+      padding-left: 0;
+    }
+    .month-table th:last-child,
+    .month-table td:last-child {
+      padding-right: 0;
     }
     .month-table thead th {
       color: var(--secondary-text-color);
@@ -3518,7 +3536,7 @@ export class SaunaCard extends LitElement {
     }
     /* Narrow card: each month becomes a block of "label: value" lines. The
        header row is only visually hidden, so the table semantics stay. */
-    @container (max-width: 360px) {
+    @container (max-width: 440px) {
       .month-table thead {
         position: absolute;
         width: 1px;
@@ -3544,12 +3562,27 @@ export class SaunaCard extends LitElement {
       .month-table tbody tr + tr td {
         border-top: none;
       }
-      .month-table td {
-        display: inline-block;
-        padding: 2px 10px 2px 0;
-        text-align: left;
+      /* The caption is no table caption in block mode: it must wrap normally
+         and stay on one line when it fits. */
+      .month-table caption {
+        display: block;
       }
-      .month-table td::before {
+      .month-table td {
+        display: block;
+        padding: 2px 0;
+        text-align: left;
+        white-space: normal;
+      }
+      /* The value itself never breaks; the label may. */
+      .month-table td .cellv {
+        white-space: nowrap;
+      }
+      /* Empty cells are not shown at all, and a label is only printed when
+         the cell has a value. */
+      .month-table td:empty {
+        display: none;
+      }
+      .month-table td[data-label]::before {
         content: attr(data-label) ": ";
         color: var(--secondary-text-color);
       }
