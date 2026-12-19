@@ -78,4 +78,29 @@ describe("sauna-badge-editor", () => {
       },
     ]);
   });
+
+  it("exposes the cost options as form fields", () => {
+    const editor = new SaunaBadgeEditor();
+    editor.setConfig({ type: "custom:sauna-badge" });
+    const names = schemaOf(editor).map((s) => s.name);
+    for (const n of ["cost_currency", "show_cost_currency", "cost_decimals"]) {
+      expect(names).toContain(n);
+    }
+  });
+
+  it("sets and clears the cost entity map", () => {
+    const editor = new SaunaBadgeEditor();
+    editor.setConfig({ type: "custom:sauna-badge" });
+    const received: SaunaBadgeConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      received.push((e as CustomEvent).detail.config),
+    );
+    const api = editor as unknown as {
+      _setCostEntities(m: Record<string, string>): void;
+    };
+    api._setCostEntities({ total: "sensor.total" });
+    expect(received.at(-1)!.cost_entities).toEqual({ total: "sensor.total" });
+    api._setCostEntities({});
+    expect("cost_entities" in received.at(-1)!).toBe(false);
+  });
 });

@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { SaunaCardEditor } from "../src/sauna-card-editor";
 import { SaunaCard } from "../src/sauna-card";
 import { t } from "../src/i18n";
-import type { SaunaCardConfig } from "../src/types";
+import type { Hass, SaunaCardConfig } from "../src/types";
 
 describe("sauna-card-editor", () => {
   it("registers the editor element", () => {
@@ -139,6 +139,47 @@ describe("sauna-card-editor", () => {
       }),
     );
     expect(received.at(-1)!.show_heatup_graph).toBe(false);
+  });
+
+  it("exposes the cost options as form fields", () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card" });
+    const schema = (
+      editor as unknown as {
+        _schema(): Array<{ name: string; selector: Record<string, unknown> }>;
+      }
+    )._schema();
+    const sel = (n: string) => schema.find((f) => f.name === n)?.selector;
+    expect(sel("show_start_cost")).toHaveProperty("boolean");
+    expect(sel("cost_currency")).toHaveProperty("text");
+    expect(sel("show_cost_currency")).toHaveProperty("boolean");
+    expect(sel("cost_decimals")).toHaveProperty("number");
+  });
+
+  it("renders a cost sensor picker for every cost figure", async () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card" });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    expect(
+      editor.shadowRoot!.querySelectorAll(".costfold ha-entity-picker").length,
+    ).toBe(8);
+    document.body.removeChild(editor);
+  });
+
+  it("sets and clears the cost entity map", () => {
+    const { editor, emitted } = makeEditor();
+    const api = editor as unknown as {
+      _setCostEntities(m: Record<string, string>): void;
+    };
+    api._setCostEntities({ month: "sensor.month" });
+    expect(emitted.at(-1)!.cost_entities).toEqual({ month: "sensor.month" });
+    api._setCostEntities({});
+    expect("cost_entities" in emitted.at(-1)!).toBe(false);
   });
 });
 
