@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
 
 // A model of the automations in docs/examples/sauna_counters.yaml, so their
 // event sequences can be played without Home Assistant. It follows the YAML's
@@ -21,12 +22,15 @@ class CounterModel {
   visits = 0;
   minutes = 0;
   readonly gap = 5;
-  readonly minVisit = 10;
+  minVisit = 10;
 
   /** Move the clock, finishing the gap timer when it falls due. */
   advance(to: number): void {
     this.now = to;
-    if (this.gapDue !== undefined && this.now >= this.gapDue) this.settle();
+    if (this.gapDue !== undefined && this.now >= this.gapDue) {
+      this.gapDue = undefined;
+      this.timerFires();
+    }
   }
 
   /** The running copy's state change (the YAML's state trigger). */
@@ -48,8 +52,37 @@ class CounterModel {
     if (this.running === "on") this.lastOn = this.now;
   }
 
+  /** A timer.finished event, even one queued before the timer was cancelled. */
+  timerFires(): void {
+    // The automation: it may only count while the copy is not on.
+    if (this.running === "on") return;
+    this.settle();
+  }
+
+  /** script.sauna_settle_visit: count and close the open visit. */
+  settle(): void {
+    if (!this.open) return;
+    const minutes = Math.round(
+      ((this.lastOn ?? 0) - (this.started ?? 0)) / 60_000,
+    );
+    if (minutes >= 0 && minutes >= this.minVisit) {
+      this.visits += 1;
+      this.minutes += minutes;
+    }
+    this.open = false;
+  }
+
   private reconcile(): void {
     if (this.running === "on") {
+      if (this.open) {
+        const last = this.lastOn ?? 0;
+        const started = this.started ?? 0;
+        // A restored visit that is older than the gap, or began after the
+        // last sighting (a crash), is not this one.
+        if (last < started || last < this.now - this.gap * 60_000) {
+          this.settle();
+        }
+      }
       if (!this.open) {
         this.open = true;
         this.started = this.now;
@@ -58,19 +91,6 @@ class CounterModel {
     } else if (this.open) {
       this.gapDue = this.now + this.gap * 60_000;
     }
-  }
-
-  private settle(): void {
-    this.gapDue = undefined;
-    if (!this.open) return;
-    const minutes = Math.round(
-      ((this.lastOn ?? 0) - (this.started ?? 0)) / 60_000,
-    );
-    if (minutes >= this.minVisit) {
-      this.visits += 1;
-      this.minutes += minutes;
-    }
-    this.open = false;
   }
 }
 
@@ -266,5 +286,132 @@ describe("the counter example's rules", () => {
     c.advance(min(26));
     expect(c.visits).toBe(0);
     expect(c.minutes).toBe(0);
+  });
+});
+
+describe("a restored visit after an interruption", () => {
+  // Hand-written outcomes: [visits, minutes] after the world settles.
+  // The visit opens at 0 and the sauna runs to 30; the interruption comes then.
+  // After it the copy is on (the sauna runs to 120) or off.
+  const expected: Record<string, [number, number]> = {
+    // At shutdown last_on is saved as 30, so the old time is known.
+    "shutdown short on": [1, 120],
+    "shutdown short off": [1, 30],
+    "shutdown long on": [2, 60],
+    "shutdown long off": [1, 30],
+    // A crash saves nothing: last_on (from before the visit) is behind the
+    // start, so the time is unknown and never counted.
+    "crash short on": [1, 88],
+    "crash short off": [0, 0],
+    "crash long on": [1, 30],
+    "crash long off": [0, 0],
+    // The source goes unavailable: last_on is saved at 30, like a shutdown.
+    "unavailable short on": [1, 120],
+    "unavailable short off": [1, 30],
+    "unavailable long on": [2, 60],
+    "unavailable long off": [1, 30],
+  };
+
+  for (const kind of ["shutdown", "crash", "unavailable"] as const)
+    for (const length of ["short", "long"] as const)
+      for (const after of ["on", "off"] as const)
+        it(`${kind}, ${length} interruption, sauna ${after} afterwards`, () => {
+          const c = m();
+          c.lastOn = -20; // the last sighting of the previous round
+          c.setRunning("on"); // the visit opens at 0
+          c.advance(min(30));
+          if (kind === "shutdown") c.shutdown();
+          else if (kind === "unavailable") c.setRunning("unavailable");
+          // A crash writes nothing.
+          const back = min(30 + (length === "short" ? 2 : 60));
+          c.advance(back);
+          c.running = after;
+          c.restart();
+          if (after === "on") {
+            c.advance(min(120));
+            c.setRunning("off");
+          }
+          c.advance(min(200));
+          expect([c.visits, c.minutes]).toEqual(
+            expected[`${kind} ${length} ${after}`],
+          );
+        });
+
+  it("a queued timer event does not close the visit that runs again", () => {
+    const c = m();
+    c.setRunning("on");
+    c.advance(min(60));
+    c.setRunning("off"); // the gap timer starts
+    c.advance(min(63));
+    c.setRunning("on"); // within the gap: the same visit continues
+    c.timerFires(); // but the event was already queued
+    expect(c.open).toBe(true);
+    c.advance(min(70));
+    c.setRunning("off");
+    c.advance(min(75));
+    expect(c.visits).toBe(1);
+    expect(c.minutes).toBe(70);
+  });
+
+  it("a queued timer event does not close a reopened visit", () => {
+    const c = m();
+    c.lastOn = min(-20);
+    c.setRunning("on");
+    c.advance(min(30));
+    c.shutdown(); // last_on = 30
+    c.advance(min(90));
+    c.running = "on";
+    c.restart(); // stale: the old 30 minutes are counted, a new visit opens
+    c.timerFires(); // the old event arrives late
+    expect(c.open).toBe(true);
+    c.advance(min(120));
+    c.setRunning("off");
+    c.advance(min(125));
+    expect(c.visits).toBe(2);
+    expect(c.minutes).toBe(60);
+  });
+
+  it("never counts a negative length, even with the shortest visit at 0", () => {
+    const c = m();
+    c.minVisit = 0;
+    c.setRunning("on"); // starts and ends at 0
+    c.setRunning("off");
+    c.advance(min(5));
+    // Zero is not negative: it is counted.
+    expect(c.visits).toBe(1);
+    expect(c.minutes).toBe(0);
+
+    const d = m();
+    d.minVisit = 0;
+    d.lastOn = min(-20);
+    d.setRunning("on");
+    d.advance(min(10));
+    d.running = "off"; // a crash: no shutdown event
+    d.restart();
+    d.advance(min(20));
+    // last_on is behind the start: unknown, so not even zero is counted.
+    expect(d.visits).toBe(0);
+    expect(d.minutes).toBe(0);
+  });
+});
+
+describe("the counter example's file", () => {
+  // Vitest runs from the project root.
+  const yaml = readFileSync("docs/examples/sauna_counters.yaml", "utf8");
+
+  it("keeps the counting rule in the script both automations call", () => {
+    expect(yaml).toContain("sauna_settle_visit:");
+    expect(yaml.match(/action: script\.sauna_settle_visit/g)).toHaveLength(2);
+  });
+
+  it("keeps the guards the model follows", () => {
+    // A queued timer event may not count while the sauna is on again.
+    expect(yaml).toContain("not is_state('binary_sensor.sauna_running', 'on')");
+    // A crash never counts a negative length.
+    expect(yaml).toContain("minutes >= 0");
+    // A restored visit is settled before a new one opens.
+    expect(yaml).toContain(
+      "< as_timestamp(states('input_datetime.sauna_visit_started'), 0)",
+    );
   });
 });

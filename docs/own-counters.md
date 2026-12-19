@@ -30,7 +30,7 @@ Every time the running copy becomes on or off, from any state, the automation re
 
 Every time the copy leaves on, and at shutdown while it is on, the moment is saved as the last time the sauna was seen on. That is always the end of a visit, so the counted time is the time the sauna is known to have run, never the downtime. A visit that ended during a downtime is counted up to the last sighting instead of being dropped.
 
-After a restart the state is reconciled only once the copy is on or off again, which a cloud integration may take a while to report. After a crash there is no shutdown event, so the last sighting is missing: an open visit may then be dropped or shortened, but it is never guessed longer than known.
+After a restart the state is reconciled only once the copy is on or off again, which a cloud integration may take a while to report. An interruption longer than the gap becomes a new visit, and the time before a crash is never counted.
 
 ## 4. The sensors the card reads
 
@@ -177,6 +177,51 @@ input_number:
     mode: box
     unit_of_measurement: "min"
 
+script:
+  # The one place a visit is counted and closed. Called by the timer
+  # automation and by the window automation before it opens a new visit.
+  sauna_settle_visit:
+    alias: "Sauna: count the open visit"
+    mode: queued
+    sequence:
+      - if:
+          - condition: state
+            entity_id: input_boolean.sauna_visit_open
+            state: "on"
+        then:
+          - variables:
+              # How long the sauna ran: from the visit's start to the last
+              # time it was seen on. After a crash the last sighting can lie
+              # before the start: that time is unknown, so it is never
+              # counted as a negative length.
+              minutes: >-
+                {{ ((as_timestamp(states('input_datetime.sauna_last_on'), 0)
+                     - as_timestamp(states('input_datetime.sauna_visit_started'), 0))
+                    / 60) | round(0) }}
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ minutes >= 0
+                     and minutes
+                       >= states('input_number.sauna_min_visit_minutes') | int(10) }}
+            then:
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.sauna_visit_count
+                data:
+                  value: >-
+                    {{ states('input_number.sauna_visit_count') | int(0) + 1 }}
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.sauna_time_minutes
+                data:
+                  value: >-
+                    {{ states('input_number.sauna_time_minutes') | int(0)
+                       + minutes | int(0) }}
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.sauna_visit_open
+
 automation:
   - id: sauna_visit_window
     alias: "Sauna: keep a visit open through short gaps"
@@ -222,6 +267,22 @@ automation:
                     entity_id: binary_sensor.sauna_running
                     state: "on"
                 sequence:
+                  # A visit restored from before a long break, a crash or an
+                  # outage is not this one: settle it first (its own length is
+                  # kept, or nothing after a crash) and then start afresh.
+                  - if:
+                      - condition: state
+                        entity_id: input_boolean.sauna_visit_open
+                        state: "on"
+                      - condition: template
+                        value_template: >-
+                          {{ as_timestamp(states('input_datetime.sauna_last_on'), 0)
+                             < as_timestamp(states('input_datetime.sauna_visit_started'), 0)
+                             or as_timestamp(states('input_datetime.sauna_last_on'), 0)
+                                < now().timestamp()
+                                  - states('input_number.sauna_gap_minutes') | int(5) * 60 }}
+                    then:
+                      - action: script.sauna_settle_visit
                   - if:
                       - condition: state
                         entity_id: input_boolean.sauna_visit_open
@@ -261,39 +322,14 @@ automation:
         event_data:
           entity_id: timer.sauna_visit_gap
     actions:
+      # Only while it is not on again: a timer event can arrive (or sit in the
+      # queue) after the sauna started, and must leave the new visit alone.
       - if:
-          - condition: state
-            entity_id: input_boolean.sauna_visit_open
-            state: "on"
+          - condition: template
+            value_template: >-
+              {{ not is_state('binary_sensor.sauna_running', 'on') }}
         then:
-          - variables:
-              # How long the sauna ran: from the start to the last time it was
-              # seen on.
-              minutes: >-
-                {{ ((as_timestamp(states('input_datetime.sauna_last_on'), 0)
-                     - as_timestamp(states('input_datetime.sauna_visit_started'), 0))
-                    / 60) | round(0) }}
-          - if:
-              - condition: template
-                value_template: >-
-                  {{ minutes >= states('input_number.sauna_min_visit_minutes') | int(10) }}
-            then:
-              - action: input_number.set_value
-                target:
-                  entity_id: input_number.sauna_visit_count
-                data:
-                  value: >-
-                    {{ states('input_number.sauna_visit_count') | int(0) + 1 }}
-              - action: input_number.set_value
-                target:
-                  entity_id: input_number.sauna_time_minutes
-                data:
-                  value: >-
-                    {{ states('input_number.sauna_time_minutes') | int(0)
-                       + minutes | int(0) }}
-          - action: input_boolean.turn_off
-            target:
-              entity_id: input_boolean.sauna_visit_open
+          - action: script.sauna_settle_visit
 ```
 
 ## Good to know
