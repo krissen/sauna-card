@@ -10,7 +10,11 @@ import type {
   Hass,
   SaunaState,
 } from "../types";
-import { StatisticTracker, type StatisticPeriod } from "./statistics";
+import {
+  StatisticTracker,
+  STATISTIC_PERIODS,
+  type StatisticPeriod,
+} from "./statistics";
 import { toNumber } from "./numeric";
 
 /** Every cost figure, in catalog order. */
@@ -37,15 +41,9 @@ export const COST_PERIOD_KEYS = [
 
 export type CostPeriodKey = (typeof COST_PERIOD_KEYS)[number];
 
-/** The statistics period behind each period figure. */
-export const COST_PERIODS: Record<CostPeriodKey, StatisticPeriod> = {
-  week: { calendar: "week" },
-  month: { calendar: "month" },
-  year: { calendar: "year" },
-  "7d": { days: 7 },
-  "30d": { days: 30 },
-  "365d": { days: 365 },
-};
+/** The statistics period behind each period figure: the shared period list. */
+export const COST_PERIODS: Record<CostPeriodKey, StatisticPeriod> =
+  STATISTIC_PERIODS;
 
 /** Type guard for a cost key (a plain membership test, prototype-safe). */
 export function isCostKey(k: unknown): k is CostKey {

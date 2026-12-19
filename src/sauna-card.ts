@@ -20,6 +20,7 @@ import type {
   RemoteOffAction,
   TempUnit,
   CostKey,
+  SessionStatKey,
 } from "./types";
 import {
   graphPhase,
@@ -35,6 +36,11 @@ import { PassHistory } from "./utils/pass-history";
 import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
 import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
 import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
+import {
+  SessionStatsController,
+  sessionStatKeyOfItem,
+  withSessions,
+} from "./utils/sessions";
 import { pickIntegration } from "./adapter-registry";
 import {
   STATUS_ICON,
@@ -150,7 +156,7 @@ export const DEFAULT_DASHBOARD_TILES: BadgeItemKey[] = [
   "energy",
   "remaining",
   "door",
-  "sessions",
+  "sessions_week",
   "cost_month",
 ];
 
@@ -269,6 +275,15 @@ export class SaunaCard extends LitElement {
 
   private _newCostsController(): CostsController {
     return new CostsController(() => this.requestUpdate());
+  }
+
+  // Session counts: today and this week come from the integration, month/year
+  // and the lifetime total from the records sensor's recorder statistics.
+  // Disposed and remade with the cost controller (same lifecycle).
+  private _sessions = this._newSessionsController();
+
+  private _newSessionsController(): SessionStatsController {
+    return new SessionStatsController(() => this.requestUpdate());
   }
 
   // Set once the version banner has been printed, so re-renders don't spam it.
@@ -589,10 +604,15 @@ export class SaunaCard extends LitElement {
 
   // The state all rendering and tracking reads: raw state corrected by the
   // hold-phase latch (read-only, so it's safe to call many times per update),
-  // with the cost readouts folded in for the cost items.
+  // with the cost and session readouts folded in for their items.
   private _state(): SaunaState | null {
     const s = this._runningLatch.apply(this._rawState());
-    return s ? withCosts(s, this._costs.snapshot) : s;
+    return s
+      ? withSessions(
+          withCosts(s, this._costs.snapshot),
+          this._sessions.snapshot,
+        )
+      : s;
   }
 
   // Arrow field so it stays bound when passed as a callback (e.g. to a catalog
@@ -800,6 +820,7 @@ export class SaunaCard extends LitElement {
     // edited or the card moves).
     if (this._costs.disposed) this._costs = this._newCostsController();
     this._reconnected = true;
+    if (this._sessions.disposed) this._sessions = this._newSessionsController();
     this.requestUpdate();
     window.addEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
   }
@@ -811,6 +832,7 @@ export class SaunaCard extends LitElement {
     // re-attachment in a later pass cannot show the old start or curve.
     this._resetDeviceState();
     this._costs.dispose();
+    this._sessions.dispose();
     super.disconnectedCallback();
   }
 
@@ -871,7 +893,9 @@ export class SaunaCard extends LitElement {
     // The cost readouts follow every update, whatever triggered it: a hass
     // change, a new config, a bare re-render (latch release), a reconnect or a
     // clock-driven refresh. One place instead of an event-by-event call.
-    this._syncCosts(this._runningLatch.apply(this._rawState()));
+    const s = this._runningLatch.apply(this._rawState());
+    this._syncCosts(s);
+    this._syncSessions(s);
   }
 
   // Advance the hold-phase latch once from the raw state, then drive the graph
@@ -903,21 +927,9 @@ export class SaunaCard extends LitElement {
   private _visibleCostKeys(s: SaunaState | null): Set<CostKey> {
     const keys = new Set<CostKey>();
     const layout = s ? this._effectiveLayout(s) : this._layout;
-    if (layout === "compact") {
-      const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
-      for (const v of Object.values(slots)) {
-        const key = costKeyOfItem(v);
-        if (key) keys.add(key);
-      }
-    } else {
-      const list =
-        layout === "thermostat-hero"
-          ? (this._config.hero_items ?? [])
-          : (this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES);
-      for (const item of list) {
-        const key = costKeyOfItem(item);
-        if (key) keys.add(key);
-      }
+    for (const item of this._shownItemKeys(layout)) {
+      const key = costKeyOfItem(item);
+      if (key) keys.add(key);
     }
     // The start cost is only looked up when something shows it: the start
     // button (in compact always, elsewhere only with the main area), and only
@@ -939,6 +951,23 @@ export class SaunaCard extends LitElement {
     if (s && this._controlsHidden(s)) return false;
     const layout = s ? this._effectiveLayout(s) : this._layout;
     return layout === "compact" || this._showMain;
+  }
+
+  // Feed the session layer with the statistics-backed figures this layout
+  // actually shows, so no request is made for a hidden item.
+  private _syncSessions(s: SaunaState | null): void {
+    this._sessions.sync(this.hass, s, this._visibleSessionStats(s));
+  }
+
+  /** Statistics-backed session figures on screen: the active layout's items. */
+  private _visibleSessionStats(s: SaunaState | null): Set<SessionStatKey> {
+    const figures = new Set<SessionStatKey>();
+    const layout = s ? this._effectiveLayout(s) : this._layout;
+    for (const item of this._shownItemKeys(layout)) {
+      const figure = sessionStatKeyOfItem(item);
+      if (figure) figures.add(figure);
+    }
+    return figures;
   }
   // Reflect a latch release that happened outside an update cycle: the grace
   // timer firing, or an explicit user stop. Both can occur with no hass change,

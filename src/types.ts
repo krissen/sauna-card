@@ -91,6 +91,11 @@ export interface CostDisplay {
   unit?: string;
 }
 
+/** A statistics-derived session count: this month, this year, a rolling
+ * window, or the lifetime total. Today and this week come straight from the
+ * integration's sensors. */
+export type SessionStatKey = "month" | "year" | "7d" | "30d" | "365d" | "total";
+
 /** Card layout, per ADR design directions (status-dashboard is the default). */
 export type SaunaLayout = "status-dashboard" | "thermostat-hero" | "compact";
 
@@ -302,6 +307,10 @@ export interface SaunaState {
   sessionsToday?: number;
   /** Sessions so far this ISO week (v2.8.0). */
   sessionsWeek?: number;
+  /** Session counts from the records sensor's recorder statistics, folded in
+   * by the session layer (see utils/sessions). A figure is present only when it
+   * could be read, so a missing one hides rather than showing 0. */
+  sessionStats?: Partial<Record<SessionStatKey, number>>;
   /** Energy used by the most recent session (kWh, v2.8.0). */
   lastSessionEnergy?: number;
   /** Lifetime session count and its hottest/longest records (v2.8.0). */

@@ -12,6 +12,7 @@ import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
 import {
   BADGE_ITEMS,
   BADGE_ITEM_KEYS,
+  offeredItemKeys,
   isBadgeItemKey,
   type BadgeItemKey,
 } from "./status";
@@ -531,7 +532,7 @@ export class SaunaCardEditor extends LitElement {
             <option value="name" ?selected=${cur === "name"}>
               ${t("editor.slot_name", lang)}
             </option>
-            ${BADGE_ITEM_KEYS.map(
+            ${offeredItemKeys([slots.left, slots.mid, slots.right]).map(
               (k) =>
                 html`<option value=${k} ?selected=${cur === k}>
                   ${t(BADGE_ITEMS[k].labelKey, lang)}
