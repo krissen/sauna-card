@@ -386,7 +386,7 @@ describe("one estimate everywhere", () => {
       ...(card.shadowRoot?.querySelectorAll(".tile") ?? []),
     ] as HTMLElement[];
     return tiles
-      .find((el) => el.querySelector(".k")?.textContent === label)
+      .find((el) => el.querySelector(".k")?.textContent?.trim() === label)
       ?.querySelector(".v")
       ?.textContent?.trim();
   };
@@ -1463,7 +1463,7 @@ describe("ready_at follows the same forecast", () => {
   const readyAtTile = (card: SaunaCard): string | undefined => {
     const tiles = [...(card.shadowRoot?.querySelectorAll(".tile") ?? [])];
     return tiles
-      .find((el) => el.querySelector(".k")?.textContent === "Ready at")
+      .find((el) => el.querySelector(".k")?.textContent?.trim() === "Ready at")
       ?.querySelector(".v")
       ?.textContent?.trim();
   };

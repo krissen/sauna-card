@@ -37,11 +37,12 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `show_cooldown_graph` | `boolean` | `true` | Show the falling temperature curve after a session, while cooling down. |
 | `cooldown_target_temp` | `number` | *(auto)* | Temperature, in Home Assistant's unit (°C or °F), the cooldown tracks toward — roughly room temperature. Auto-detected from the session's start temperature, falling back to **25 °C (77 °F)** when that isn't known (e.g. after a page reload). Set it explicitly for an exact baseline. |
 | `cooldown_include_heatup` | `boolean` | `true` | Extend the cooldown curve back over the heatup so one two-tone curve shows the whole session. |
-| `dashboard_tiles` | `array<string>` | *(see below)* | Ordered item keys shown as tiles in `status-dashboard`. |
-| `hero_items` | `array<string>` | `[]` | Ordered item keys shown as tiles in `thermostat-hero`. |
-| `compact_slots` | `object` | `{left: status, mid: name, right: current_temp}` | The compact layout's three slots. |
+| `dashboard_tiles` | `array` | *(see below)* | Ordered entries shown as tiles in `status-dashboard`: item keys or custom sensors. |
+| `hero_items` | `array` | `[]` | Ordered entries shown as tiles in `thermostat-hero`. |
+| `compact_slots` | `object` | `{left: status, mid: name, right: current_temp}` | The compact layout's three slots: an item key, a custom sensor, `name`, or `none`. |
 | `cost_entities` | `object` | *(none)* | Cost sensors: `start`, `total`, `week`, `month`, `year`, `7d`, `30d`, `365d` → entity ID. See [Costs](#costs). |
 | `show_start_cost` | `boolean` | `true` | Show the cost of a session on the start button. |
+| `show_tile_icons` | `boolean` | `false` | Show an icon on every tile in `dashboard_tiles` and `hero_items`. Compact and the badge always show icons. |
 | `cost_currency` | `string` | *(auto)* | Currency code or free text. Auto uses the sensor's unit, then Home Assistant's currency. |
 | `show_cost_currency` | `boolean` | `true` | Show the currency on cost values. |
 | `cost_decimals` | `number` | `0` | Decimals on cost values (0–10). |
@@ -115,13 +116,30 @@ unit, for an exact baseline.
 
 `status-dashboard` and `thermostat-hero` render an **ordered list** of tiles
 (`dashboard_tiles` / `hero_items`); `compact` renders three **slots**
-(`compact_slots`). The list/slot values are **item keys** from the catalog below.
-A `compact_slots` value may also be `name` (the device name) or `none`/empty.
+(`compact_slots`). The list/slot values are **item keys** from the catalog below,
+or a **custom sensor** (see below). A `compact_slots` value may also be `name`
+(the device name) or `none`/empty.
 
 Items **hide when their entity is absent or disabled** in the integration — many
 diagnostics are disabled by default, so they only appear once you enable them.
 
 Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `sessions_week`, `cost_month` (the last one stays hidden until a cost sensor is chosen). `thermostat-hero` has no default tiles: `hero_items` is empty, so the tile row appears only once you pick items.
+
+### Custom sensors
+
+Any entry can be a custom sensor instead of a catalog key: an object with an `entity`, and optionally a `name` and an `icon`.
+
+```yaml
+type: custom:sauna-card
+dashboard_tiles:
+  - humidity
+  - entity: sensor.electricity_price
+    name: Electricity price
+    icon: mdi:flash
+  - power
+```
+
+The value is formatted by Home Assistant itself (its unit, number format and localized state words). The name falls back to the entity's friendly name, the icon to the one Home Assistant shows for the entity. Only a missing, `unavailable` or `unknown` entity is hidden: text values and a real 0 are shown. The same entity can appear several times under different names, and entries can be mixed and reordered freely. With `show_tile_icons: true` every tile shows its icon, the ordinary items and the custom sensors alike; without it a custom sensor keeps only an icon you give it. This works in `dashboard_tiles`, `hero_items`, `compact_slots`, and the badge's `items` and `single_item`.
 
 ### Value catalog
 
@@ -257,8 +275,8 @@ defaults). A tidier alternative to hiding the whole card with a conditional card
 | `integration` · `device_id` · `language` | `string` | *(auto)* | As for the card. |
 | `content` | `string` | `primary` | `primary` (status + temperature), `row` (several values), or `single` (one value). |
 | `visual` | `string` | `chip` | `chip`, `icon`, `ring`, `ring_icon`, `ring_value`, or `value`. |
-| `single_item` | `string` | `current_temp` | The value shown when `content: single` (a catalog key). |
-| `items` | `array<string>` | `[status, current_temp, humidity]` | The values shown when `content: row`. |
+| `single_item` | entry | `current_temp` | The value shown when `content: single` (an item key or a custom sensor). |
+| `items` | `array` | `[status, current_temp, humidity]` | The values shown when `content: row`. |
 | `show_label` | `boolean` | `false` | Show each value's label. |
 | `label_position` | `string` | `right` | `right` or `below` (when `show_label`). |
 | `scale` | `number` | `1` | Overall size multiplier (any positive number; the editor slider offers 0.5–3). |

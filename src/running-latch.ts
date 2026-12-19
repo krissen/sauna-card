@@ -116,56 +116,54 @@ export class RunningLatch {
       this.prevSwitchPower = undefined;
     }
 
-    {
-      const nearTarget =
-        s.currentTemp !== undefined &&
-        s.targetTemp !== undefined &&
-        s.currentTemp >= s.targetTemp - HOLD_NEAR_TARGET_C;
+    const nearTarget =
+      s.currentTemp !== undefined &&
+      s.targetTemp !== undefined &&
+      s.currentTemp >= s.targetTemp - HOLD_NEAR_TARGET_C;
 
-      if (s.powerOn === true) {
-        if (s.switchPower === true) {
-          // An explicit switch/climate is now in control — it has an
-          // authoritative off, so drop any latch armed earlier (e.g. while the
-          // same session was app-started). Without this, turning that switch off
-          // while still warm would enter the off path with a stale `until` and
-          // read on until the grace expired — the switch-controlled case the
-          // arm gate is meant to avoid.
-          this.until = undefined;
-        } else if (s.switchPower === false) {
-          // An external switch-off (physical switch, another control) can briefly
-          // read switchPower false while a stale heat_on/draw pulse still reads
-          // running. The previous sample's switchPower being true marks that
-          // transition — suppress arming through the stale-pulse tail, as after
-          // an explicit stop. A genuine app-started session is false throughout,
-          // so prevSwitchPower is never true for it and this never fires.
-          if (this.prevSwitchPower === true) {
-            this.armBlockedUntil = now + STOP_ARM_SUPPRESS_MS;
-          }
-          // App-started: the switch/climate is known-off yet the heater is
-          // running. Arm/refresh only while holding near target — the only case
-          // with PID gaps to bridge. Heat-up is excluded too: it isn't near
-          // target. We require a known false (not merely "not true"): an
-          // undefined switchPower means the control is unavailable/unmapped,
-          // which we must not treat as app-started — arming then could mask an
-          // outage or a real stop.
-          const armBlocked =
-            this.armBlockedUntil !== undefined && now < this.armBlockedUntil;
-          if (nearTarget && !armBlocked) this.until = now + HOLD_GRACE_MS;
+    if (s.powerOn === true) {
+      if (s.switchPower === true) {
+        // An explicit switch/climate is now in control — it has an
+        // authoritative off, so drop any latch armed earlier (e.g. while the
+        // same session was app-started). Without this, turning that switch off
+        // while still warm would enter the off path with a stale `until` and
+        // read on until the grace expired — the switch-controlled case the
+        // arm gate is meant to avoid.
+        this.until = undefined;
+      } else if (s.switchPower === false) {
+        // An external switch-off (physical switch, another control) can briefly
+        // read switchPower false while a stale heat_on/draw pulse still reads
+        // running. The previous sample's switchPower being true marks that
+        // transition — suppress arming through the stale-pulse tail, as after
+        // an explicit stop. A genuine app-started session is false throughout,
+        // so prevSwitchPower is never true for it and this never fires.
+        if (this.prevSwitchPower === true) {
+          this.armBlockedUntil = now + STOP_ARM_SUPPRESS_MS;
         }
-        // switchPower === undefined: control unknown/unmapped — neither arm nor
-        // clear; any existing latch simply runs out its grace.
-      } else if (this.until !== undefined) {
-        // Raw signal says off/undefined. Keep the latch unless it has expired or
-        // the temperature shows a real cool-down (or temps are unknown — can't
-        // confirm a hold, so don't keep pretending it's on).
-        const coolingDown =
-          s.currentTemp === undefined ||
-          s.targetTemp === undefined ||
-          s.currentTemp < s.targetTemp - HOLD_COOLDOWN_BAND_C;
-        if (now >= this.until || coolingDown) this.until = undefined;
+        // App-started: the switch/climate is known-off yet the heater is
+        // running. Arm/refresh only while holding near target — the only case
+        // with PID gaps to bridge. Heat-up is excluded too: it isn't near
+        // target. We require a known false (not merely "not true"): an
+        // undefined switchPower means the control is unavailable/unmapped,
+        // which we must not treat as app-started — arming then could mask an
+        // outage or a real stop.
+        const armBlocked =
+          this.armBlockedUntil !== undefined && now < this.armBlockedUntil;
+        if (nearTarget && !armBlocked) this.until = now + HOLD_GRACE_MS;
       }
-      this.prevSwitchPower = s.switchPower;
+      // switchPower === undefined: control unknown/unmapped — neither arm nor
+      // clear; any existing latch simply runs out its grace.
+    } else if (this.until !== undefined) {
+      // Raw signal says off/undefined. Keep the latch unless it has expired or
+      // the temperature shows a real cool-down (or temps are unknown — can't
+      // confirm a hold, so don't keep pretending it's on).
+      const coolingDown =
+        s.currentTemp === undefined ||
+        s.targetTemp === undefined ||
+        s.currentTemp < s.targetTemp - HOLD_COOLDOWN_BAND_C;
+      if (now >= this.until || coolingDown) this.until = undefined;
     }
+    this.prevSwitchPower = s.switchPower;
 
     this.scheduleWake();
   }

@@ -26,22 +26,28 @@ describe("sauna-badge-editor", () => {
     expect(editor._config.type).toBe("custom:sauna-badge");
   });
 
-  it("shows single_item only in single mode", () => {
+  // The single item and the row items moved from ha-form selects to the
+  // shared list editor (same config keys), so the mode check reads the
+  // rendered sections instead of the schema.
+  async function sections(content: "single" | "row"): Promise<string[]> {
     const editor = new SaunaBadgeEditor();
-    editor.setConfig({ type: "custom:sauna-badge", content: "single" });
-    const names = schemaOf(editor).map((s) => s.name);
-    expect(names).toContain("single_item");
-    expect(names).not.toContain("items");
+    editor.setConfig({ type: "custom:sauna-badge", content });
+    editor.hass = { states: {}, locale: { language: "en" } } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const found = [
+      ...editor.shadowRoot!.querySelectorAll(".tiles-single, .tiles-row"),
+    ].map((e) => e.className.split(" ").find((c) => c.startsWith("tiles-")));
+    document.body.removeChild(editor);
+    return found as string[];
+  }
+
+  it("shows the single item list only in single mode", async () => {
+    expect(await sections("single")).toEqual(["tiles-single"]);
   });
 
-  it("shows items (multiple) only in row mode", () => {
-    const editor = new SaunaBadgeEditor();
-    editor.setConfig({ type: "custom:sauna-badge", content: "row" });
-    const items = schemaOf(editor).find((s) => s.name === "items");
-    expect(items).toBeTruthy();
-    const sel = items!.selector.select as { multiple?: boolean };
-    expect(sel.multiple).toBe(true);
-    expect(schemaOf(editor).map((s) => s.name)).not.toContain("single_item");
+  it("shows the items list only in row mode", async () => {
+    expect(await sections("row")).toEqual(["tiles-row"]);
   });
 
   it("shows label_position only when show_label is set", () => {
@@ -104,6 +110,34 @@ describe("sauna-badge-editor", () => {
     expect("cost_entities" in received.at(-1)!).toBe(false);
   });
 
+  it("never saves an empty entity when a row's picker is cleared", async () => {
+    const editor = new SaunaBadgeEditor();
+    editor.setConfig({
+      type: "custom:sauna-badge",
+      content: "row",
+      items: [{ entity: "sensor.x" }],
+    });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const emitted: SaunaBadgeConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      emitted.push((e as CustomEvent).detail.config),
+    );
+    const picker = editor.shadowRoot!.querySelector(
+      ".row.custom ha-entity-picker",
+    ) as HTMLElement & { value?: string };
+    picker.dispatchEvent(
+      new CustomEvent("value-changed", { detail: { value: "" } }),
+    );
+    expect(emitted).toHaveLength(0);
+    expect(picker.value).toBe("sensor.x");
+    document.body.removeChild(editor);
+  });
+
   it("names every entity picker (cost and manual mapping)", async () => {
     const editor = new SaunaBadgeEditor();
     editor.setConfig({
@@ -153,65 +187,50 @@ describe("editor labels", () => {
 });
 
 describe("saved legacy items", () => {
-  const LEGACY_LABEL = "Sessions in total";
-  interface EditorApi {
-    _itemOptions(): Array<{ value: string; label: string }>;
-    _valueChanged(ev: CustomEvent): void;
-    _config: SaunaBadgeConfig;
+  const LABEL = "Sessions in total";
+  for (const [place, saved] of [
+    ["single_item", ["records"]],
+    ["single_item", ["sessions_total"]],
+    ["items", ["records"]],
+    ["items", ["sessions_total"]],
+    ["items", ["records", "sessions_total"]],
+  ] as Array<["single_item" | "items", string[]]>) {
+    it(`${place} × ${saved.join("+")}`, async () => {
+      const value = place === "single_item" ? saved[0] : saved;
+      const editor = new SaunaBadgeEditor();
+      editor.setConfig({
+        type: "custom:sauna-badge",
+        content: place === "single_item" ? "single" : "row",
+        [place]: value,
+      } as SaunaBadgeConfig);
+      editor.hass = {
+        states: {},
+        locale: { language: "en" },
+      } as unknown as Hass;
+      const emitted: SaunaBadgeConfig[] = [];
+      editor.addEventListener("config-changed", (e) =>
+        emitted.push((e as CustomEvent).detail.config),
+      );
+      document.body.appendChild(editor);
+      await editor.updateComplete;
+      // Open: every saved key has its own labelled row, and nothing is saved.
+      const rows = [...editor.shadowRoot!.querySelectorAll(".rows .row")];
+      expect(
+        rows.map((r) => r.querySelector(".name")?.textContent?.trim()),
+      ).toEqual(saved.map(() => LABEL));
+      expect(emitted).toEqual([]);
+      // Change something else: the saved item is not dropped.
+      (
+        editor as unknown as { _valueChanged(ev: CustomEvent): void }
+      )._valueChanged(
+        new CustomEvent("value-changed", { detail: { value: { scale: 2 } } }),
+      );
+      expect(emitted.at(-1)![place]).toEqual(value);
+      // Remove the first: the other stays.
+      (rows[0].querySelector(".del") as HTMLButtonElement).click();
+      const rest = saved.slice(1);
+      expect(emitted.at(-1)![place]).toEqual(rest.length ? rest : undefined);
+      document.body.removeChild(editor);
+    });
   }
-  const apiOf = (e: SaunaBadgeEditor): EditorApi => e as unknown as EditorApi;
-  const emit = (e: SaunaBadgeEditor, value: Partial<SaunaBadgeConfig>): void =>
-    apiOf(e)._valueChanged(
-      new CustomEvent("value-changed", { detail: { value } }),
-    );
-
-  for (const place of ["single_item", "items"] as const)
-    for (const saved of [
-      ["records"],
-      ["sessions_total"],
-      ["records", "sessions_total"],
-    ] as const) {
-      it(`${place} × ${saved.join("+")}`, () => {
-        const editor = new SaunaBadgeEditor();
-        editor.setConfig({
-          type: "custom:sauna-badge",
-          content: place === "single_item" ? "single" : "row",
-          ...(place === "single_item"
-            ? { single_item: saved[0] }
-            : { items: [...saved] }),
-        });
-        // Open: every saved key is offered, with the shared total label.
-        const offered = apiOf(editor)._itemOptions();
-        for (const k of saved) {
-          expect(offered).toContainEqual({ value: k, label: LEGACY_LABEL });
-        }
-        if (saved.length > 1) {
-          // Both stay distinct options.
-          expect(offered.filter((o) => o.value === "records")).toHaveLength(1);
-          expect(
-            offered.filter((o) => o.value === "sessions_total"),
-          ).toHaveLength(1);
-        }
-        // Change something else: the saved item is not dropped.
-        emit(editor, { scale: 2 });
-        expect(
-          place === "single_item"
-            ? apiOf(editor)._config.single_item
-            : apiOf(editor)._config.items,
-        ).toEqual(place === "single_item" ? saved[0] : saved);
-        // Remove one: the other stays.
-        emit(
-          editor,
-          place === "single_item"
-            ? { single_item: "" }
-            : { items: saved.slice(1) },
-        );
-        if (place === "single_item") {
-          // A single field clears to empty; nothing is left behind.
-          expect(apiOf(editor)._config.single_item).toBeFalsy();
-        } else {
-          expect(apiOf(editor)._config.items).toEqual(saved.slice(1));
-        }
-      });
-    }
 });
