@@ -204,8 +204,8 @@ script:
               # before the start: that time is unknown, so it is never
               # counted as a negative length.
               minutes: >-
-                {{ ((as_timestamp(states('input_datetime.sauna_last_on'), 0)
-                     - as_timestamp(states('input_datetime.sauna_visit_started'), 0))
+                {{ ((state_attr('input_datetime.sauna_last_on', 'timestamp') | float(0)
+                     - state_attr('input_datetime.sauna_visit_started', 'timestamp') | float(0))
                     / 60) | round(0) }}
           - if:
               - condition: template
@@ -288,9 +288,9 @@ automation:
                         # again after the gap but within the outage counts as
                         # one visit.
                         value_template: >-
-                          {{ as_timestamp(states('input_datetime.sauna_last_on'), 0)
-                             < as_timestamp(states('input_datetime.sauna_visit_started'), 0)
-                             or as_timestamp(states('input_datetime.sauna_last_on'), 0)
+                          {{ state_attr('input_datetime.sauna_last_on', 'timestamp') | float(0)
+                             < state_attr('input_datetime.sauna_visit_started', 'timestamp') | float(0)
+                             or state_attr('input_datetime.sauna_last_on', 'timestamp') | float(0)
                                 < now().timestamp()
                                   - states('input_number.sauna_outage_minutes') | int(60) * 60 }}
                     then:

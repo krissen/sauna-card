@@ -422,7 +422,10 @@ describe("the counter example's file", () => {
     expect(yaml).toContain("minutes >= 0");
     // A restored visit is settled before a new one opens.
     expect(yaml).toContain(
-      "< as_timestamp(states('input_datetime.sauna_visit_started'), 0)",
+      "< state_attr('input_datetime.sauna_visit_started', 'timestamp') | float(0)",
     );
+    // as_timestamp reads a helper's naive string in the server's own time
+    // zone, which may not be Home Assistant's: wrong by hours against now().
+    expect(yaml).not.toContain("as_timestamp(");
   });
 });
