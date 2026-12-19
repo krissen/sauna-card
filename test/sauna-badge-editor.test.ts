@@ -110,6 +110,34 @@ describe("sauna-badge-editor", () => {
     expect("cost_entities" in received.at(-1)!).toBe(false);
   });
 
+  it("never saves an empty entity when a row's picker is cleared", async () => {
+    const editor = new SaunaBadgeEditor();
+    editor.setConfig({
+      type: "custom:sauna-badge",
+      content: "row",
+      items: [{ entity: "sensor.x" }],
+    });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const emitted: SaunaBadgeConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      emitted.push((e as CustomEvent).detail.config),
+    );
+    const picker = editor.shadowRoot!.querySelector(
+      ".row.custom ha-entity-picker",
+    ) as HTMLElement & { value?: string };
+    picker.dispatchEvent(
+      new CustomEvent("value-changed", { detail: { value: "" } }),
+    );
+    expect(emitted).toHaveLength(0);
+    expect(picker.value).toBe("sensor.x");
+    document.body.removeChild(editor);
+  });
+
   it("names every entity picker (cost and manual mapping)", async () => {
     const editor = new SaunaBadgeEditor();
     editor.setConfig({

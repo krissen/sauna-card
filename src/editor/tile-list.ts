@@ -142,11 +142,18 @@ export function renderTileList(o: TileListOptions): TemplateResult {
           .allowCustomEntity=${true}
           allow-custom-entity
           aria-label=${t("editor.sensor_entity", lang)}
-          @value-changed=${(e: CustomEvent) =>
-            replace(i, {
-              ...entry,
-              entity: (e.detail as { value?: string }).value ?? "",
-            })}
+          @value-changed=${(e: CustomEvent) => {
+            const value = (e.detail as { value?: string }).value ?? "";
+            if (!value) {
+              // Clearing is never saved (an entry without an entity is
+              // invalid): put the configured entity back, so the field never
+              // shows something else than the config says.
+              (e.currentTarget as HTMLElement & { value?: string }).value =
+                entry.entity;
+              return;
+            }
+            replace(i, { ...entry, entity: value });
+          }}
         ></ha-entity-picker>
         <div class="custom-meta">
           <input
@@ -160,17 +167,9 @@ export function renderTileList(o: TileListOptions): TemplateResult {
                 name: (e.target as HTMLInputElement).value || undefined,
               })}
           />
-          <input
-            type="text"
-            .value=${entry.icon ?? ""}
-            placeholder=${t("editor.sensor_icon", lang)}
-            aria-label=${t("editor.sensor_icon", lang)}
-            @change=${(e: Event) =>
-              replace(i, {
-                ...entry,
-                icon: (e.target as HTMLInputElement).value || undefined,
-              })}
-          />
+          ${renderIconField(hass, lang, entry.icon, (icon) =>
+            replace(i, { ...entry, icon }),
+          )}
         </div>
       </div>
       ${buttons(i)}
@@ -231,9 +230,11 @@ export function renderTileList(o: TileListOptions): TemplateResult {
             const name = (
               form.querySelector('input[name="name"]') as HTMLInputElement
             ).value;
-            const icon = (
-              form.querySelector('input[name="icon"]') as HTMLInputElement
-            ).value;
+            // The icon selector keeps its value on the element's dataset
+            // (see renderIconField): the form itself is stateless.
+            const icon =
+              (form.querySelector("ha-form.icon-field") as HTMLElement).dataset
+                .icon ?? "";
             onChange([
               ...entries,
               {
@@ -258,17 +259,38 @@ export function renderTileList(o: TileListOptions): TemplateResult {
             placeholder=${t("editor.sensor_name", lang)}
             aria-label=${t("editor.sensor_name", lang)}
           />
-          <input
-            type="text"
-            name="icon"
-            placeholder=${t("editor.sensor_icon", lang)}
-            aria-label=${t("editor.sensor_icon", lang)}
-          />
+          ${renderIconField(hass, lang, undefined, () => {})}
           <button type="submit" class="add-btn">
             ${t("editor.add_sensor", lang)}
           </button>
         </form>`
       : nothing}`;
+}
+
+/** Home Assistant's icon selector, through ha-form (which loads the selector
+ * element itself, see ha-form.ts → ha-selector → ha-selector-icon, which
+ * imports ha-icon-picker), so no extra element has to be guaranteed loaded.
+ * The chosen icon is also kept on the element's dataset, for stateless forms
+ * that read it at submit time. */
+export function renderIconField(
+  hass: Hass | undefined,
+  lang: string,
+  icon: string | undefined,
+  onChange: (icon: string | undefined) => void,
+): TemplateResult {
+  return html`<ha-form
+    class="icon-field"
+    .hass=${hass}
+    .data=${{ icon: icon ?? "" }}
+    .schema=${[{ name: "icon", selector: { icon: {} } }]}
+    .computeLabel=${() => t("editor.sensor_icon", lang)}
+    @value-changed=${(e: CustomEvent) => {
+      const el = e.currentTarget as HTMLElement;
+      const v = (e.detail as { value?: { icon?: string } }).value?.icon;
+      el.dataset.icon = v ?? "";
+      onChange(v || undefined);
+    }}
+  ></ha-form>`;
 }
 
 /** Styles the shared list needs; include them in the editor's styles. */
@@ -380,6 +402,10 @@ export const tileListStyles = css`
   .add-custom ha-entity-picker {
     flex: 1;
     min-width: 12em;
+  }
+  .icon-field {
+    flex: 1;
+    min-width: 9em;
   }
   .add-btn {
     font: inherit;

@@ -430,3 +430,131 @@ describe("long custom values", () => {
     expect(card.shadowRoot!.querySelector(".cval.custom")).toBeTruthy();
   });
 });
+
+describe("null entries stay allowed", () => {
+  it("accepts an empty compact slot and a null list row, rejects other types", () => {
+    const card = new SaunaCard();
+    expect(() =>
+      card.setConfig({
+        type: "custom:sauna-card",
+        dashboard_tiles: [null],
+        hero_items: [null],
+        compact_slots: { left: null },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", dashboard_tiles: [1] }),
+    ).toThrow();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", compact_slots: { left: 1 } }),
+    ).toThrow();
+    const badge = new SaunaBadge();
+    expect(() =>
+      badge.setConfig({ type: "custom:sauna-badge", items: [null] }),
+    ).not.toThrow();
+    expect(() =>
+      badge.setConfig({ type: "custom:sauna-badge", items: [1] }),
+    ).toThrow();
+  });
+
+  it("renders nothing for a null row", async () => {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      dashboard_tiles: [null, "status"],
+    } as unknown as SaunaCardConfig);
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = makeHass("number", false);
+    await card.updateComplete;
+    expect(card.shadowRoot!.querySelectorAll(".tile").length).toBe(1);
+  });
+});
+
+describe("badge tap target", () => {
+  const C1 = "sensor.c1";
+  const C2 = "sensor.c2";
+  const hassWithCustom = (): Hass => {
+    const hass = makeHass("number", false);
+    for (const id of [C1, C2]) {
+      hass.states[id] = {
+        entity_id: id,
+        state: "1",
+        attributes: { friendly_name: id },
+      };
+    }
+    return hass;
+  };
+
+  async function mountTapBadge(items: unknown[]): Promise<SaunaBadge> {
+    const badge = new SaunaBadge();
+    badge.setConfig({
+      type: "custom:sauna-badge",
+      content: "row",
+      items,
+    } as unknown as SaunaBadgeConfig);
+    document.body.appendChild(badge);
+    mounted.push(badge);
+    badge.hass = hassWithCustom();
+    await badge.updateComplete;
+    return badge;
+  }
+
+  const mixtures: Array<[string, unknown[], string]> = [
+    ["only custom", [{ entity: C1 }, { entity: C2 }], C1],
+    ["custom first", [{ entity: C1 }, "status"], "climate.thermostat"],
+    ["custom last", ["status", { entity: C1 }], "climate.thermostat"],
+    ["no custom", ["status", "current_temp"], "climate.thermostat"],
+  ];
+
+  it.each(mixtures)("%s opens %s on click", async (_label, items, expected) => {
+    const badge = await mountTapBadge(items);
+    const events: string[] = [];
+    badge.addEventListener("hass-more-info", (e) =>
+      events.push((e as CustomEvent).detail.entityId),
+    );
+    badge.shadowRoot!.querySelector<HTMLElement>(".b")!.click();
+    expect(events).toEqual([expected]);
+  });
+
+  it.each(mixtures)("%s opens %s on Enter", async (_label, items, expected) => {
+    const badge = await mountTapBadge(items);
+    const events: string[] = [];
+    badge.addEventListener("hass-more-info", (e) =>
+      events.push((e as CustomEvent).detail.entityId),
+    );
+    badge
+      .shadowRoot!.querySelector<HTMLElement>(".b")!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    expect(events).toEqual([expected]);
+  });
+
+  it("uses the sensor's name as the badge title for a single custom sensor", async () => {
+    const badge = new SaunaBadge();
+    badge.setConfig({
+      type: "custom:sauna-badge",
+      content: "single",
+      single_item: { entity: C1, name: "My sensor" },
+    } as unknown as SaunaBadgeConfig);
+    document.body.appendChild(badge);
+    mounted.push(badge);
+    badge.hass = hassWithCustom();
+    await badge.updateComplete;
+    const pill = badge.shadowRoot!.querySelector(".b")!;
+    expect(pill.getAttribute("aria-label")).toBe("My sensor");
+    expect(pill.getAttribute("title")).toBe("My sensor");
+    // An explicit badge name always wins.
+    badge.setConfig({
+      type: "custom:sauna-badge",
+      name: "Configured",
+      content: "single",
+      single_item: { entity: C1, name: "My sensor" },
+    } as unknown as SaunaBadgeConfig);
+    await badge.updateComplete;
+    expect(
+      badge.shadowRoot!.querySelector(".b")!.getAttribute("aria-label"),
+    ).toBe("Configured");
+  });
+});

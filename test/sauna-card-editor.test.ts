@@ -266,12 +266,62 @@ describe("sauna-card-editor", () => {
     expect(emitted).toHaveLength(0);
     picker.value = "sensor.x";
     (form.querySelector('input[name="name"]') as HTMLInputElement).value = "X";
-    (form.querySelector('input[name="icon"]') as HTMLInputElement).value =
-      "mdi:flash";
+    form.querySelector("ha-form.icon-field")!.dispatchEvent(
+      new CustomEvent("value-changed", {
+        detail: { value: { icon: "mdi:flash" } },
+      }),
+    );
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     expect(emitted.at(-1)!.dashboard_tiles).toEqual([
       { entity: "sensor.x", name: "X", icon: "mdi:flash" },
     ]);
+    document.body.removeChild(editor);
+  });
+
+  it("never saves an empty entity when a row's picker is cleared", async () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({
+      type: "custom:sauna-card",
+      dashboard_tiles: [{ entity: "sensor.x", name: "X" }],
+    });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const emitted: SaunaCardConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      emitted.push((e as CustomEvent).detail.config),
+    );
+    const picker = editor.shadowRoot!.querySelector(
+      ".row.custom ha-entity-picker",
+    ) as HTMLElement & { value?: string };
+    picker.dispatchEvent(
+      new CustomEvent("value-changed", { detail: { value: "" } }),
+    );
+    expect(emitted).toHaveLength(0);
+    expect(picker.value).toBe("sensor.x");
+    document.body.removeChild(editor);
+  });
+
+  it("uses Home Assistant's icon selector for the icon field", async () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({
+      type: "custom:sauna-card",
+      dashboard_tiles: [{ entity: "sensor.x" }],
+    });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const form = editor.shadowRoot!.querySelector(
+      ".row.custom ha-form",
+    ) as HTMLElement & { schema?: Array<{ name: string; selector?: unknown }> };
+    expect(form).toBeTruthy();
+    expect(form.schema).toEqual([{ name: "icon", selector: { icon: {} } }]);
     document.body.removeChild(editor);
   });
 

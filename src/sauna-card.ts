@@ -43,6 +43,7 @@ import {
   formatEntityState,
   iconTemplate,
   isCustomTile,
+  validateTileEntry,
   visibleEntityState,
 } from "./utils/tile-entries";
 import { pickIntegration } from "./adapter-registry";
@@ -285,18 +286,19 @@ export class SaunaCard extends LitElement {
       if (!Array.isArray(list)) {
         throw new Error(`sauna-card: "${key}" must be an array`);
       }
-      list.forEach((entry, i) =>
-        this._validateTileEntry(entry, `${key}[${i}]`),
-      );
+      list.forEach((entry, i) => {
+        // A null row has always meant "empty" and is skipped.
+        if (entry === null || entry === undefined) return;
+        validateTileEntry(entry, `${key}[${i}]`, "sauna-card");
+      });
     }
     if (config.compact_slots !== undefined) {
       if (!isPlainObject(config.compact_slots)) {
         throw new Error(`sauna-card: "compact_slots" must be an object`);
       }
       for (const [pos, entry] of Object.entries(config.compact_slots)) {
-        if (entry !== undefined) {
-          this._validateTileEntry(entry, `compact_slots.${pos}`);
-        }
+        if (entry === null || entry === undefined) continue;
+        validateTileEntry(entry, `compact_slots.${pos}`, "sauna-card");
       }
     }
     if (config.entity_map !== undefined && !isPlainObject(config.entity_map)) {
@@ -382,28 +384,6 @@ export class SaunaCard extends LitElement {
       logVersionBanner("Sauna Card");
       this._versionLogged = true;
     }
-  }
-
-  /** A tile list entry: a string key, or an object with an entity (and optional
-   * name/icon). Anything else is a clear config error. */
-  private _validateTileEntry(entry: unknown, where: string): void {
-    if (typeof entry === "string") return;
-    if (
-      isPlainObject(entry) &&
-      typeof entry.entity === "string" &&
-      entry.entity
-    ) {
-      for (const key of ["name", "icon"]) {
-        const v = entry[key];
-        if (v !== undefined && typeof v !== "string") {
-          throw new Error(`sauna-card: "${where}.${key}" must be a string`);
-        }
-      }
-      return;
-    }
-    throw new Error(
-      `sauna-card: "${where}" must be a string or an object with an entity`,
-    );
   }
 
   /** Layout for size hints — honours a compact remote-off override so the card

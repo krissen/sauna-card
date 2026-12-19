@@ -96,6 +96,43 @@ export function entityIcon(
   return "mdi:eye";
 }
 
+/** A plain object (not an array, class instance or null). */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Validate one configured entry, throwing a `<prefix>: "where" ...` error in
+ * the style of the other config errors. Callers first skip a null entry, which
+ * has always meant "empty"; anything else must be a string or an object with a
+ * non-empty entity and optional string name/icon.
+ */
+export function validateTileEntry(
+  entry: unknown,
+  where: string,
+  prefix: string,
+): void {
+  if (typeof entry === "string") return;
+  if (
+    isPlainObject(entry) &&
+    typeof entry.entity === "string" &&
+    entry.entity
+  ) {
+    for (const key of ["name", "icon"]) {
+      const v = entry[key];
+      if (v !== undefined && typeof v !== "string") {
+        throw new Error(`${prefix}: "${where}.${key}" must be a string`);
+      }
+    }
+    return;
+  }
+  throw new Error(
+    `${prefix}: "${where}" must be a string or an object with an entity`,
+  );
+}
+
 /** Render an icon string as an ha-icon; an HA icon element is passed through. */
 export function iconTemplate(icon: string | TemplateResult): TemplateResult {
   return typeof icon === "string"
