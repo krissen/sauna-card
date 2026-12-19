@@ -47,7 +47,8 @@ export interface Hass {
   config?: {
     unit_system?: { temperature?: string };
     currency?: string;
-    /** Home Assistant's time zone (IANA name), for calendar periods. */
+    /** Home Assistant's time zone (IANA name), for calendar periods and the dates
+     * shown in the card. */
     time_zone?: string;
   };
   callService?: (
@@ -85,6 +86,23 @@ export type CostKey =
  * from the total's recorder statistics. */
 export type CostEntities = Partial<Record<CostKey, string>>;
 
+/** The period keys an own-sensor map can hold for the statistics-backed item
+ * families (sessions, energy, time). `today` only exists for sessions. */
+export type PeriodicKey =
+  | "today"
+  | "total"
+  | "week"
+  | "month"
+  | "year"
+  | "7d"
+  | "30d"
+  | "365d";
+
+/** Own sensors by period, like CostEntities: a period without one is read from
+ * the total's recorder statistics, and the integration's source is the last
+ * fallback. */
+export type PeriodicEntities = Partial<Record<PeriodicKey, string>>;
+
 /** A formatted cost amount (currency already applied). */
 export interface CostDisplay {
   text: string;
@@ -95,6 +113,72 @@ export interface CostDisplay {
  * window, or the lifetime total. Today and this week come straight from the
  * integration's sensors. */
 export type SessionStatKey = "month" | "year" | "7d" | "30d" | "365d" | "total";
+
+/** A per-session average figure. */
+export type AverageKey = "length" | "energy" | "cost";
+
+/** The period an average is computed over; one choice per card. */
+export type AveragePeriod =
+  | "total"
+  | "week"
+  | "month"
+  | "year"
+  | "7d"
+  | "30d"
+  | "365d";
+
+/** The averages as the average layer resolves them. */
+export interface AverageSnapshot {
+  /** Average session length, in hours. */
+  length?: number;
+  /** Average session energy, in kWh. */
+  energy?: number;
+  /** Average session cost, formatted like the cost items. */
+  cost?: CostDisplay;
+  /** Per figure, the start of its common window (epoch ms) when it is later
+   * than the period's. */
+  since?: Partial<Record<AverageKey, number>>;
+}
+
+/** A field of the most recent session. */
+export type LastSessionField = "start" | "end" | "cost";
+
+/** The most recent session as the last-session layer resolves it. */
+export interface LastSessionSnapshot {
+  /** Start and end, epoch ms. */
+  start?: number;
+  end?: number;
+  /** The same times, formatted in the card's language and HA's time zone. */
+  startText?: string;
+  endText?: string;
+  /** True when the times come from the duration, not the history. */
+  approximate?: boolean;
+  /** Cost over the session window, formatted like the cost items. */
+  cost?: CostDisplay;
+}
+
+/** A statistics-derived energy figure: one calendar or rolling period, or the
+ * lifetime total. */
+export type EnergyStatKey =
+  | "week"
+  | "month"
+  | "year"
+  | "7d"
+  | "30d"
+  | "365d"
+  | "total";
+
+/** A statistics-derived sauna time figure: one calendar or rolling period, or
+ * the lifetime total. Values are in hours. */
+export type TimeStatKey =
+  | "today"
+  | "week"
+  | "month"
+  | "year"
+  | "7d"
+  | "30d"
+  | "365d"
+  | "total";
 
 /** Card layout, per ADR design directions (status-dashboard is the default). */
 export type SaunaLayout = "status-dashboard" | "thermostat-hero" | "compact";
@@ -188,6 +272,17 @@ export interface SaunaCardConfig {
   /** Cost sensors by figure. A period without its own sensor is read from the
    * total's recorder statistics. */
   cost_entities?: CostEntities;
+  /** Own sensors for the session counts, by period (like cost_entities). A
+   * period without one is read from the total's statistics; with no own total
+   * either, the integration's counters are used. */
+  session_entities?: PeriodicEntities;
+  /** Own sensors for the energy figures, by period (like cost_entities). */
+  energy_entities?: PeriodicEntities;
+  /** Own sensors for the sauna time figures, by period (like cost_entities). */
+  time_entities?: PeriodicEntities;
+  /** The period the average-session items cover (default "total", the whole
+   * range). One choice per card. */
+  average_period?: AveragePeriod;
   /** Show the cost of a session on the start button (default true). */
   show_start_cost?: boolean;
   /** Currency code or free text; unset or "auto" follows the source sensor's
@@ -248,6 +343,17 @@ export interface SaunaBadgeConfig {
   /** Cost sensors by figure. A period without its own sensor is read from the
    * total's recorder statistics. */
   cost_entities?: CostEntities;
+  /** Own sensors for the session counts, by period (like cost_entities). A
+   * period without one is read from the total's statistics; with no own total
+   * either, the integration's counters are used. */
+  session_entities?: PeriodicEntities;
+  /** Own sensors for the energy figures, by period (like cost_entities). */
+  energy_entities?: PeriodicEntities;
+  /** Own sensors for the sauna time figures, by period (like cost_entities). */
+  time_entities?: PeriodicEntities;
+  /** The period the average-session items cover (default "total", the whole
+   * range). One choice per card. */
+  average_period?: AveragePeriod;
   /** Currency code or free text; unset or "auto" follows the source sensor's
    * unit, then Home Assistant's currency. */
   cost_currency?: string;
@@ -308,6 +414,21 @@ export interface SaunaState {
    * by the session layer (see utils/sessions). A figure is present only when it
    * could be read, so a missing one hides rather than showing 0. */
   sessionStats?: Partial<Record<SessionStatKey, number>>;
+  /** The resolved lifetime session total the items show: an own total, else
+   * the integration's lifetime counter, else the statistics, else the records
+   * sensor. */
+  sessionsTotal?: number;
+  /** Energy per period from the energy sensor's recorder statistics, folded in
+   * by the energy layer (see utils/energy). Missing figures hide. */
+  energyStats?: Partial<Record<EnergyStatKey, number>>;
+  /** Sauna time per period, in hours, from the time layer (see utils/time). */
+  timeStats?: Partial<Record<TimeStatKey, number>>;
+  /** Average session figures, folded in by the average layer (see
+   * utils/averages). */
+  averages?: AverageSnapshot;
+  /** The most recent session, folded in by the last-session layer (see
+   * utils/last-session). */
+  lastSession?: LastSessionSnapshot;
   /** Energy used by the most recent session (kWh, v2.8.0). */
   lastSessionEnergy?: number;
   /** Lifetime session count and its hottest/longest records (v2.8.0). */

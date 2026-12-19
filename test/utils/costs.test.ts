@@ -4,13 +4,13 @@ import {
   COST_PERIODS,
   CostsController,
   costEntityKey,
-  entityUnit,
   formatCost,
   isCostKey,
   numericEntityState,
   withCosts,
 } from "../../src/utils/costs";
 import type { CostPeriodKey } from "../../src/utils/costs";
+import { entityUnit } from "../../src/utils/units";
 import type { Hass, SaunaState } from "../../src/types";
 import { NUMERIC_CASES } from "../numeric-cases";
 

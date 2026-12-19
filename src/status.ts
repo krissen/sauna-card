@@ -1,10 +1,18 @@
 // Status + item metadata shared by the card and the badge. Keeping the icon and
 // label maps here (rather than inline in the card) lets the badge render the
 // same status vocabulary without duplicating it.
-import type { CostKey, SaunaState, SaunaStatus } from "./types";
+import type {
+  CostKey,
+  EnergyStatKey,
+  SaunaState,
+  SaunaStatus,
+  TimeStatKey,
+} from "./types";
 import { fromCelsius } from "./utils/temperature";
 import { costEntityKey } from "./utils/costs";
 import { sessionEntityKey } from "./utils/sessions";
+import { energyEntityKey } from "./utils/energy";
+import { timeEntityKey } from "./utils/time";
 
 export const STATUS_ICON: Record<SaunaStatus, string> = {
   off: "mdi:power",
@@ -51,6 +59,13 @@ export type BadgeItemKey =
   | "session_length"
   | "power"
   | "energy"
+  | "energy_week"
+  | "energy_month"
+  | "energy_year"
+  | "energy_7d"
+  | "energy_30d"
+  | "energy_365d"
+  | "energy_total"
   | "cost_start"
   | "cost_total"
   | "cost_week"
@@ -67,6 +82,20 @@ export type BadgeItemKey =
   | "sessions_30d"
   | "sessions_365d"
   | "sessions_total"
+  | "time_today"
+  | "time_week"
+  | "time_month"
+  | "time_year"
+  | "time_7d"
+  | "time_30d"
+  | "time_365d"
+  | "time_total"
+  | "average_length"
+  | "average_energy"
+  | "average_cost"
+  | "last_session_start"
+  | "last_session_end"
+  | "last_session_cost"
   | "last_session_duration"
   | "last_session_max_temp"
   | "last_session_energy"
@@ -121,6 +150,13 @@ export const BADGE_ITEM_KEYS: BadgeItemKey[] = [
   "session_length",
   "power",
   "energy",
+  "energy_week",
+  "energy_month",
+  "energy_year",
+  "energy_7d",
+  "energy_30d",
+  "energy_365d",
+  "energy_total",
   "cost_start",
   "cost_total",
   "cost_week",
@@ -137,9 +173,23 @@ export const BADGE_ITEM_KEYS: BadgeItemKey[] = [
   "sessions_30d",
   "sessions_365d",
   "sessions_total",
+  "time_today",
+  "time_week",
+  "time_month",
+  "time_year",
+  "time_7d",
+  "time_30d",
+  "time_365d",
+  "time_total",
+  "average_length",
+  "average_energy",
+  "average_cost",
   "last_session_duration",
   "last_session_max_temp",
   "last_session_energy",
+  "last_session_start",
+  "last_session_end",
+  "last_session_cost",
   "record_max_temp",
   "record_duration",
   "aroma_level",
@@ -289,6 +339,91 @@ function costItem(key: CostKey, icon: string, labelKey: string): BadgeItemDef {
   };
 }
 
+/** A statistics-backed energy item: kWh with one decimal, hidden when the
+ * figure is unreadable. The total falls back to the live sensor value; the
+ * periods never do. */
+function energyStatItem(
+  key: EnergyStatKey,
+  icon: string,
+  labelKey: string,
+): BadgeItemDef {
+  return {
+    icon: () => icon,
+    labelKey,
+    value: numVal((s) => s.energyStats?.[key], "kWh", 1),
+    entityKey: energyEntityKey(key),
+  };
+}
+
+/** A duration in hours as "45 min" under an hour, else "4 h 30 min", in the
+ * card's language. */
+export function formatDuration(hours: number, tr: TFn): string {
+  const minutes = Math.round(hours * 60);
+  if (minutes < 60) return tr("common.duration_min", { minutes });
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0
+    ? tr("common.duration_h", { hours: h })
+    : tr("common.duration_h_min", { hours: h, minutes: m });
+}
+
+/**
+ * A session time in the card's language and Home Assistant's time zone: the
+ * clock time for today, otherwise a short date (month name) and the time.
+ */
+export function formatSessionTime(
+  t: number,
+  lang = "en",
+  timeZone?: string,
+): string {
+  // An unknown time zone must not throw: fall back to the browser's.
+  let tz = timeZone;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz }).format(0);
+  } catch {
+    tz = undefined;
+  }
+  const day = (v: number): string =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(v);
+  const sameDay = day(t) === day(Date.now());
+  const opts: Intl.DateTimeFormatOptions = {
+    timeZone: tz,
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(sameDay ? {} : { month: "short", day: "numeric" }),
+  };
+  try {
+    return new Intl.DateTimeFormat(lang, opts).format(t);
+  } catch {
+    return new Intl.DateTimeFormat("en", {
+      ...opts,
+      timeZone: undefined,
+    }).format(t);
+  }
+}
+
+/** A sauna time item: hours from the time layer, shown as a duration. */
+function timeItem(
+  key: TimeStatKey,
+  icon: string,
+  labelKey: string,
+): BadgeItemDef {
+  return {
+    icon: () => icon,
+    labelKey,
+    value: (s, tr) => {
+      const v = s.timeStats?.[key];
+      return v === undefined ? null : { text: formatDuration(v, tr) };
+    },
+    entityKey: timeEntityKey(key),
+  };
+}
+
 /** A short local clock time (HH:mm) from an ISO timestamp; null when absent or
  * unparseable. Uses the runtime locale, matching how HA renders nearby times. */
 function isoTimeVal(get: Get<string>): (s: SaunaState) => ItemValue | null {
@@ -308,9 +443,9 @@ function isoTimeVal(get: Get<string>): (s: SaunaState) => ItemValue | null {
 
 /** The lifetime session total, in order: the integration's lifetime counter
  * (Fenix), the statistics sum, the records sensor. undefined when none exists,
- * so the item hides instead of showing 0. */
+ * so the item hides instead of showing 0. Resolved by the session layer. */
 function sessionsTotalValue(s: SaunaState): ItemValue | null {
-  const v = s.totalSessions ?? s.sessionStats?.total ?? s.recordsTotal;
+  const v = s.sessionsTotal;
   return v === undefined ? null : { text: `${Math.round(v)}` };
 }
 
@@ -421,6 +556,25 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     value: numVal((s) => s.energy, "kWh", 1),
     entityKey: "energy",
   },
+  energy_week: energyStatItem("week", "mdi:calendar-week", "label.energy_week"),
+  energy_month: energyStatItem(
+    "month",
+    "mdi:calendar-month",
+    "label.energy_month",
+  ),
+  energy_year: energyStatItem("year", "mdi:calendar", "label.energy_year"),
+  energy_7d: energyStatItem("7d", "mdi:calendar-range", "label.energy_7d"),
+  energy_30d: energyStatItem("30d", "mdi:calendar-range", "label.energy_30d"),
+  energy_365d: energyStatItem(
+    "365d",
+    "mdi:calendar-range",
+    "label.energy_365d",
+  ),
+  energy_total: energyStatItem(
+    "total",
+    "mdi:lightning-bolt-outline",
+    "label.energy_total",
+  ),
   cost_start: costItem("start", "mdi:cash-clock", "label.cost_start"),
   cost_total: costItem("total", "mdi:cash-multiple", "label.cost_total"),
   cost_week: costItem("week", "mdi:calendar-week", "label.cost_week"),
@@ -477,6 +631,35 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     value: sessionsTotalValue,
     entityKey: sessionEntityKey("total"),
   },
+  time_today: timeItem("today", "mdi:timer-outline", "label.time_today"),
+  time_week: timeItem("week", "mdi:timer-outline", "label.time_week"),
+  time_month: timeItem("month", "mdi:timer-outline", "label.time_month"),
+  time_year: timeItem("year", "mdi:timer-outline", "label.time_year"),
+  time_7d: timeItem("7d", "mdi:timer-outline", "label.time_7d"),
+  time_30d: timeItem("30d", "mdi:timer-outline", "label.time_30d"),
+  time_365d: timeItem("365d", "mdi:timer-outline", "label.time_365d"),
+  time_total: timeItem("total", "mdi:clock-outline", "label.time_total"),
+  average_length: {
+    icon: () => "mdi:timer-outline",
+    labelKey: "label.average_length",
+    value: (s, tr) => {
+      const v = s.averages?.length;
+      return v === undefined ? null : { text: formatDuration(v, tr) };
+    },
+  },
+  average_energy: {
+    icon: () => "mdi:lightning-bolt-outline",
+    labelKey: "label.average_energy",
+    value: (s) => {
+      const v = s.averages?.energy;
+      return v === undefined ? null : { text: v.toFixed(1), unit: "kWh" };
+    },
+  },
+  average_cost: {
+    icon: () => "mdi:cash-multiple",
+    labelKey: "label.average_cost",
+    value: (s) => s.averages?.cost ?? null,
+  },
   last_session_duration: {
     icon: () => "mdi:history",
     labelKey: "label.last_session",
@@ -494,6 +677,31 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     labelKey: "label.last_session_energy",
     value: numVal((s) => s.lastSessionEnergy, "kWh", 1),
     entityKey: "lastSessionEnergy",
+  },
+  last_session_start: {
+    icon: () => "mdi:clock-start",
+    labelKey: "label.last_session_start",
+    value: (s) =>
+      s.lastSession?.startText === undefined
+        ? null
+        : {
+            text: `${s.lastSession.approximate ? "~" : ""}${s.lastSession.startText}`,
+          },
+  },
+  last_session_end: {
+    icon: () => "mdi:clock-end",
+    labelKey: "label.last_session_end",
+    value: (s) =>
+      s.lastSession?.endText === undefined
+        ? null
+        : {
+            text: `${s.lastSession.approximate ? "~" : ""}${s.lastSession.endText}`,
+          },
+  },
+  last_session_cost: {
+    icon: () => "mdi:cash-clock",
+    labelKey: "label.last_session_cost",
+    value: (s) => s.lastSession?.cost ?? null,
   },
   records: {
     icon: () => "mdi:trophy-outline",

@@ -51,6 +51,14 @@ jobs:
       - run: npm run test
       - run: npm run build
 
+      # The docs examples are Home Assistant YAML with Jinja templates; parse
+      # them with the real parsers so a template that only looks right fails
+      # here instead of in a live instance.
+      - name: Check the docs examples
+        run: |
+          python -m pip install --quiet jinja2 pyyaml
+          python scripts/check_examples.py
+
 # HACS plugin validation is enforced in release.yml, where the published release
 # asset exists for hacs/action to discover. Running it here would always fail
 # pre-release (dist/ is gitignored and we do not commit build artifacts), so it

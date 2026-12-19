@@ -53,6 +53,22 @@ describe("statisticRequest", () => {
       types: ["change"],
     });
   });
+
+  it("asks for a display unit by unit class when given one", () => {
+    expect(
+      statisticRequest(
+        "sensor.energy",
+        { calendar: "month" },
+        { energy: "kWh" },
+      ),
+    ).toEqual({
+      type: "recorder/statistic_during_period",
+      statistic_id: "sensor.energy",
+      types: ["change"],
+      units: { energy: "kWh" },
+      calendar: { period: "month" },
+    });
+  });
 });
 
 describe("fetchStatisticChange", () => {

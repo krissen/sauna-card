@@ -7,6 +7,7 @@ import type { Hass, SaunaState, SaunaStatus } from "../types";
 import { dlog } from "../log";
 import { entityTempUnit, hassTempUnit, toCelsius } from "../utils/temperature";
 import { toNumber } from "../utils/numeric";
+import { entityUnit, toKWh, toWatt } from "../utils/units";
 
 const UNAVAILABLE = new Set(["unavailable", "unknown", "none", ""]);
 
@@ -202,6 +203,7 @@ export function buildSaunaState(
       ? b("heating", e.heating)
       : climateHeating(hass, e.thermostat);
   const powerDraw = n("powerSensor", e.powerSensor);
+  const energyRaw = n("energy", e.energy);
   const ready = b("ready", e.ready);
   // A session started from the Harvia app does not flip switch.power, yet the
   // heater still signals it is running, so reading the switch alone shows such a
@@ -305,8 +307,14 @@ export function buildSaunaState(
     readyEtaMinutes,
     ready,
     readyAtIso: s("readyAt", e.readyAt),
-    power: powerDraw,
-    energy: n("energy", e.energy),
+    power:
+      powerDraw === undefined
+        ? undefined
+        : toWatt(powerDraw, entityUnit(hass, e.powerSensor)),
+    energy:
+      energyRaw === undefined
+        ? undefined
+        : toKWh(energyRaw, entityUnit(hass, e.energy)),
     sessionsToday: n("sessionsToday", e.sessionsToday),
     sessionsWeek: n("sessionsWeek", e.sessionsWeek),
     lastSessionEnergy: n("lastSessionEnergy", e.lastSessionEnergy),
