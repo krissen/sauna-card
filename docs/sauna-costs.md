@@ -26,13 +26,14 @@ The estimate is the average session's energy times the price. With 14 kWh per se
 
 The total is an accumulator. Every time the sauna's energy meter moves, the difference is priced and added to a helper, and a template sensor over that helper carries `state_class: total`. That state class is what makes Home Assistant keep long-term statistics for it, so the card can ask for a week, a month or a year of it.
 
-Two guards keep the accumulator honest when the energy meter misbehaves, for example after a restart:
+The accumulator has two guards against a misbehaving energy meter:
 
 - A decrease counts as zero. Nothing is ever subtracted.
-- An increase larger than the sauna could physically have drawn since the last reading is dropped. The cap is the sauna's maximum power times the hours elapsed, with a floor of a few seconds.
-- On Home Assistant start, the last reading is re-seeded from the meter, so a jump across the restart is never priced. The automation only runs while the meter reads a number, both as it was and as it became, so an unavailable meter is never stored as a last reading of 0.
+- An increase larger than the sauna could physically have drawn between the two readings is dropped. The cap is the sauna's maximum power times the hours between them, with a floor of a few seconds.
 
-The accumulator keeps four decimals and the visible sensor rounds to two, so small increments are not lost to rounding. The power fee from section 2 is added to the total once, together with the month's first priced consumption: `sensor.sauna_cost_month` is still zero at that moment and no longer zero afterwards, so a restart in the middle of the month cannot add it a second time (the utility meter restores its value). Set the power fee to 0 to leave the surcharge out entirely.
+The automation is triggered by the meter's own state change, which carries the old and the new reading with their timestamps, so no separate "last reading" helper is needed; it only runs when both readings are numbers. The consequence: consumption while Home Assistant is down, or while the meter is unavailable or unknown, is not counted. A queued mode makes sure an increase that arrives while the automation is still running is not lost.
+
+The accumulator keeps four decimals and the visible sensor rounds to two, so small increments are not lost to rounding. The power fee from section 2 is added to the total once, together with the month's first priced consumption: `sensor.sauna_cost_month` is still zero at that moment and no longer zero afterwards, so a restart in the middle of the month cannot add it a second time (the utility meter restores its value). The month sensor is `unknown` until the utility meter has seen its first change: an unknown counts as a month without cost, while an unavailable one does not. Set the power fee to 0 to leave the surcharge out entirely.
 
 In a real installation `sensor.sauna_energy_total` is your sauna's own energy sensor. The package defines it over a helper so it runs on any test system: move `input_number.sauna_energy_meter` to simulate consumption.
 
@@ -134,12 +135,6 @@ input_number:
     max: 1000000
     step: 0.001
     unit_of_measurement: "kWh"
-  sauna_energy_last:
-    name: Sauna energy, last reading
-    min: 0
-    max: 1000000
-    step: 0.001
-    unit_of_measurement: "kWh"
   sauna_cost_accumulator:
     name: Sauna cost accumulator
     min: 0
@@ -147,12 +142,6 @@ input_number:
     step: 0.0001
     mode: box
     unit_of_measurement: "SEK"
-
-input_datetime:
-  sauna_energy_last_seen:
-    name: Sauna energy, last seen
-    has_date: true
-    has_time: true
 
 template:
   - sensor:
@@ -196,7 +185,7 @@ utility_meter:
 automation:
   - id: sauna_cost_accumulate
     alias: "Sauna: accumulate cost from the energy meter"
-    mode: single
+    mode: queued
     triggers:
       - trigger: state
         entity_id: sensor.sauna_energy_total
@@ -204,60 +193,26 @@ automation:
         not_to: ["unavailable", "unknown"]
     conditions:
       - condition: template
-        value_template: "{{ states('sensor.sauna_energy_total') | is_number }}"
-      - condition: template
-        value_template: "{{ states('input_datetime.sauna_energy_last_seen') not in ['unknown', 'unavailable', 'none', ''] }}"
+        value_template: >-
+          {{ trigger.from_state.state | is_number
+             and trigger.to_state.state | is_number }}
     actions:
       - action: input_number.set_value
         target:
           entity_id: input_number.sauna_cost_accumulator
         data:
           value: >-
-            {% set energy = states('sensor.sauna_energy_total') | float(0) %}
-            {% set last = states('input_number.sauna_energy_last') | float(0) %}
-            {% set seen_ts = as_timestamp(states('input_datetime.sauna_energy_last_seen')) %}
-            {% set elapsed = [ (now().timestamp() - seen_ts) / 3600, 5 / 3600 ] | max %}
+            {% set old = trigger.from_state.state | float(0) %}
+            {% set new = trigger.to_state.state | float(0) %}
+            {% set elapsed = [ (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() / 3600, 5 / 3600 ] | max %}
             {% set plausible = states('input_number.sauna_max_power') | float(9) * elapsed %}
-            {% set d = energy - last %}
+            {% set d = new - old %}
             {% set delta = d if d > 0 and d <= plausible else 0 %}
             {% set price = states('sensor.electricity_price_per_kwh') | float(0) %}
-            {% set month_known = states('sensor.sauna_cost_month') | is_number %}
-            {% set first_session = month_known and states('sensor.sauna_cost_month') | float(0) <= 0 and delta > 0 %}
+            {% set month = states('sensor.sauna_cost_month') %}
+            {% set first_session = month != 'unavailable' and month | float(0) <= 0 and delta > 0 %}
             {% set surcharge = states('input_number.sauna_power_increase') | float(0) * states('input_number.sauna_power_fee') | float(0) if first_session else 0 %}
             {{ (states('input_number.sauna_cost_accumulator') | float(0) + delta * price + surcharge) | round(4) }}
-      - action: input_number.set_value
-        target:
-          entity_id: input_number.sauna_energy_last
-        data:
-          value: "{{ states('sensor.sauna_energy_total') | float(0) }}"
-      - action: input_datetime.set_datetime
-        target:
-          entity_id: input_datetime.sauna_energy_last_seen
-        data:
-          date: "{{ now().strftime('%Y-%m-%d') }}"
-          time: "{{ now().strftime('%H:%M:%S') }}"
-
-  - id: sauna_cost_reset_after_restart
-    alias: "Sauna: forget the energy jump across a restart"
-    triggers:
-      - trigger: homeassistant
-        event: start
-    actions:
-      - if:
-          - condition: template
-            value_template: "{{ states('sensor.sauna_energy_total') | is_number }}"
-        then:
-          - action: input_number.set_value
-            target:
-              entity_id: input_number.sauna_energy_last
-            data:
-              value: "{{ states('sensor.sauna_energy_total') | float(0) }}"
-          - action: input_datetime.set_datetime
-            target:
-              entity_id: input_datetime.sauna_energy_last_seen
-            data:
-              date: "{{ now().strftime('%Y-%m-%d') }}"
-              time: "{{ now().strftime('%H:%M:%S') }}"
 ```
 
 ## Good to know
@@ -273,6 +228,6 @@ automation:
 - [Packages](https://www.home-assistant.io/docs/configuration/packages/)
 - [Template integration](https://www.home-assistant.io/integrations/template/)
 - [Utility meter](https://www.home-assistant.io/integrations/utility_meter/)
-- [Input number](https://www.home-assistant.io/integrations/input_number/) and [input datetime](https://www.home-assistant.io/integrations/input_datetime/)
+- [Input number](https://www.home-assistant.io/integrations/input_number/)
 - [Automation YAML](https://www.home-assistant.io/docs/automation/yaml/)
 - [Card configuration](configuration.md#costs)
