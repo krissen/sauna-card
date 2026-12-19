@@ -2,7 +2,10 @@ import { describe, it, expect, vi } from "vitest";
 import {
   LastSessionController,
   lastSessionFieldOfItem,
+  resolveLastSession,
+  type LastSessionFacts,
 } from "../../src/utils/last-session";
+import type { SessionWindow } from "../../src/utils/last-session";
 import {
   BADGE_ITEMS,
   formatSessionDate,
@@ -1022,5 +1025,199 @@ describe("LastSessionController ties the counter hour to its key", () => {
     expect(c.snapshot.end).toBeUndefined();
     c.dispose();
     vi.restoreAllMocks();
+  });
+});
+
+describe("resolveLastSession", () => {
+  const H = 3600_000;
+  const base = Date.parse("2026-06-17T12:00:00Z");
+  const exact = (end: number, len = 30): SessionWindow => ({
+    start: end - len * 60_000,
+    end,
+    costStart: end - len * 60_000,
+    costEnd: end,
+    approximate: false,
+  });
+  const facts = (over: Partial<LastSessionFacts>): LastSessionFacts => ({
+    historySource: true,
+    historyAnswered: true,
+    duration: 30,
+    ...over,
+  });
+
+  // One row per reasonable cell; the expectation is written by hand.
+  const rows: Array<
+    [
+      string,
+      LastSessionFacts,
+      { window: "exact" | "counter" | "none"; needIncrease: boolean },
+    ]
+  > = [
+    [
+      "exact, right length, no increase seen",
+      facts({ exact: exact(base), exactFor: 30 }),
+      { window: "exact", needIncrease: false },
+    ],
+    [
+      "exact, other length",
+      facts({ exact: exact(base), exactFor: 45 }),
+      { window: "none", needIncrease: true },
+    ],
+    [
+      "exact, increase after the session",
+      facts({ exact: exact(base), exactFor: 30, increaseAt: base + H }),
+      { window: "none", needIncrease: true },
+    ],
+    [
+      "exact, overlapping increase",
+      facts({
+        exact: exact(base),
+        exactFor: 30,
+        increaseAt: base + 10 * 60_000,
+      }),
+      { window: "exact", needIncrease: false },
+    ],
+    [
+      "exact, no length: uses 2x the session",
+      facts({
+        exact: exact(base, 20),
+        exactFor: undefined,
+        duration: undefined,
+        increaseAt: base + 20 * 60_000,
+      }),
+      { window: "exact", needIncrease: false },
+    ],
+    [
+      "exact, no length, increase far after",
+      facts({
+        exact: exact(base, 20),
+        exactFor: undefined,
+        duration: undefined,
+        increaseAt: base + 3 * H,
+      }),
+      { window: "none", needIncrease: true },
+    ],
+    [
+      "no history source, hour and length",
+      facts({
+        historySource: false,
+        historyAnswered: false,
+        increaseHour: base,
+      }),
+      { window: "counter", needIncrease: false },
+    ],
+    [
+      "history pending, hour cached",
+      facts({ historyAnswered: false, increaseHour: base }),
+      { window: "none", needIncrease: false },
+    ],
+    [
+      "history answered, no hour",
+      facts({}),
+      { window: "none", needIncrease: true },
+    ],
+    [
+      "history answered, hour, no length value",
+      facts({ increaseHour: base, duration: undefined }),
+      { window: "none", needIncrease: false },
+    ],
+    [
+      "history answered, hour, no length at all (same)",
+      facts({ increaseHour: base, duration: undefined }),
+      { window: "none", needIncrease: false },
+    ],
+    [
+      "counter key stale: hour not passed",
+      facts({ increaseHour: undefined }),
+      { window: "none", needIncrease: true },
+    ],
+  ];
+
+  it.each(rows)("%s", (_label, f, expected) => {
+    const plan = resolveLastSession(f);
+    if (expected.window === "exact") expect(plan.window).toEqual(f.exact);
+    else if (expected.window === "counter") {
+      expect(plan.window?.approximate).toBe(true);
+      expect(plan.window?.end).toBe(f.increaseHour! + 30 * 60_000);
+    } else expect(plan.window).toBeUndefined();
+    expect(plan.needIncrease).toBe(expected.needIncrease);
+  });
+});
+
+describe("LastSessionController Codex cases", () => {
+  it("never shows a late history session that cannot be the counter's", async () => {
+    const H = 3600_000;
+    const todayHour = Date.now() - 20 * 60_000;
+    let resolveHistory: ((v: unknown) => void) | undefined;
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      if (msg.type === "history/history_during_period") {
+        return new Promise((r) => {
+          resolveHistory = r;
+        });
+      }
+      if (msg.type === "recorder/statistics_during_period") {
+        const id = (msg.statistic_ids as string[])[0];
+        return Promise.resolve({ [id]: [{ start: todayHour, change: 1 }] });
+      }
+      return Promise.resolve({ change: 1 });
+    });
+    const hass = {
+      states: {
+        [HEAT]: { entity_id: HEAT, state: "off", attributes: {} },
+        [DURATION]: {
+          entity_id: DURATION,
+          state: "30",
+          attributes: {},
+          last_updated: new Date(min(100)).toISOString(),
+        },
+        [COUNT]: { entity_id: COUNT, state: "5", attributes: {} },
+      },
+      callWS,
+    } as unknown as Hass;
+    const c = new LastSessionController(() => {});
+    const state = stateWith({
+      entities: {
+        heating: HEAT,
+        lastSessionDuration: DURATION,
+        records: COUNT,
+      },
+    });
+    const run = (): void =>
+      c.sync(hass, state, new Set(["start", "end"]), { lang: "en" });
+    run();
+    await flush();
+    // The counter increases, visibly to the card.
+    hass.states[COUNT].state = "6";
+    run();
+    await flush();
+    // The late history answers yesterday's session, with the same length.
+    const yOff = Date.now() - 24 * H;
+    resolveHistory!({
+      [HEAT]: [
+        { s: "on", lu: (yOff - 30 * 60_000) / 1000 },
+        { s: "off", lu: yOff / 1000 },
+      ],
+    });
+    await flush();
+    expect(c.snapshot.end).not.toBe(yOff);
+    // The counter's own window is shown instead.
+    expect(c.snapshot.end).toBe(todayHour + 30 * 60_000);
+    c.dispose();
+  });
+
+  it("uses the counter path when no history source is mapped", async () => {
+    const hour = Date.now() - 3 * 3600_000;
+    const ws = lastWS({ history: [], increaseHour: hour });
+    const state = stateWith({
+      entities: { lastSessionDuration: DURATION, records: COUNT },
+    });
+    const c = controller(makeHass(ws.callWS, min(100)), state, [
+      "start",
+      "end",
+    ]);
+    await flush();
+    expect(c.snapshot.end).toBe(hour + 30 * 60_000);
+    expect(c.snapshot.start).toBe(hour);
+    c.dispose();
   });
 });

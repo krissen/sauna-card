@@ -144,7 +144,7 @@ const windowOf = (s: SwitchSession): SessionWindow => ({
   approximate: false,
 });
 
-interface SessionWindow {
+export interface SessionWindow {
   /** The times shown to the user. */
   start: number;
   end: number;
@@ -153,6 +153,90 @@ interface SessionWindow {
   costEnd: number;
   /** True when the times are derived from the counter, not the history. */
   approximate: boolean;
+}
+
+/** What the controller knows, as plain facts for resolveLastSession. */
+export interface LastSessionFacts {
+  /** The history-matched window, and the length it was matched with. */
+  exact?: SessionWindow;
+  exactFor?: number;
+  /** Whether a history source (power or heating) is mapped at all. */
+  historySource: boolean;
+  /** Whether the current history key has been answered. */
+  historyAnswered: boolean;
+  /** The cached increase hour, only for the current counter key. */
+  increaseHour?: number;
+  /** The current session length in minutes, when it has a value. */
+  duration?: number;
+  /** When a real increase of the counter was seen. */
+  increaseAt?: number;
+}
+
+export interface LastSessionPlan {
+  /** What the fields may show, or nothing. */
+  window?: SessionWindow;
+  /** The history answer gave the session that can be shown. */
+  historyUsable: boolean;
+  /** The counter's increase lookup is what is missing. */
+  needIncrease: boolean;
+}
+
+/** Tolerance around the counter's increase, in minutes. */
+const INCREASE_TOL_MIN = HISTORY_TOL_MIN;
+
+/**
+ * Every rule for what the last-session fields may show, as one pure function
+ * (no hass, no timers, no calls):
+ *
+ * - a history session is usable only when it was matched with the current
+ *   length and it can be the session the counter counted: the integration's
+ *   session runs from about the increase minus the length to the increase, so
+ *   the session has to overlap that. The switch period may be as short as half
+ *   the length (the cooldown is part of the integration's session), so the
+ *   bound uses the length, or twice the session's own length when there is
+ *   none, plus the same tolerance as pickSession;
+ * - else, once the history has answered (or no history source is mapped at
+ *   all, which counts as an unusable history), the counter's hour and the
+ *   current length give an approximate window;
+ * - the counter lookup is what is missing when the history is settled, no
+ *   usable session came out of it, and no hour is cached for the counter key.
+ */
+export function resolveLastSession(f: LastSessionFacts): LastSessionPlan {
+  const length = f.duration;
+  const overlaps = (w: SessionWindow): boolean => {
+    if (f.increaseAt === undefined) return true;
+    const span =
+      length !== undefined ? length : (2 * (w.end - w.start)) / 60_000;
+    return w.end > f.increaseAt - (span + INCREASE_TOL_MIN) * 60_000;
+  };
+  const exactUsable =
+    f.exact !== undefined && f.exactFor === length && overlaps(f.exact);
+  if (exactUsable) {
+    return { window: f.exact, historyUsable: true, needIncrease: false };
+  }
+  // No mapped history source is an unusable history, not a pending one: the
+  // counter path runs directly.
+  const historySettled = f.historyAnswered || !f.historySource;
+  if (historySettled && f.increaseHour !== undefined && length !== undefined) {
+    const hour = f.increaseHour;
+    const end = hour + HOUR_MS / 2;
+    return {
+      window: {
+        start: end - length * 60_000,
+        end,
+        costStart: hour - length * 60_000,
+        costEnd: hour + HOUR_MS,
+        approximate: true,
+      },
+      historyUsable: false,
+      needIncrease: false,
+    };
+  }
+  return {
+    window: undefined,
+    historyUsable: false,
+    needIncrease: historySettled && f.increaseHour === undefined,
+  };
 }
 
 export interface LastSessionOptions {
@@ -289,28 +373,23 @@ export class LastSessionController {
     this._countSeen = count;
   }
 
-  /** The window: the history's when it has the session, else one derived from
-   * the counter's last increase hour and the length that is current now. The
-   * hour is all the server answered, so a changed length (or one that becomes
-   * unknown and back) moves the window without another request. */
-  private _window(): SessionWindow | undefined {
-    const duration = this._state?.lastSessionDuration;
-    const exact = this._exactFor === duration ? this._exact : undefined;
-    if (exact) return exact;
-    const hour = this._currentIncreaseHour();
-    if (hour === undefined || duration === undefined) {
-      return undefined;
-    }
-    // The session ended somewhere in the hour: show its middle, and read the
-    // cost from before the earliest possible start to the hour's end.
-    const end = hour + HOUR_MS / 2;
+  /** The facts the window rules read, gathered from the controller's fields. */
+  private _facts(): LastSessionFacts {
+    const state = this._state;
     return {
-      start: end - duration * 60_000,
-      end,
-      costStart: hour - duration * 60_000,
-      costEnd: hour + HOUR_MS,
-      approximate: true,
+      exact: this._exact,
+      exactFor: this._exactFor,
+      historySource: !!(state?.entities.power ?? state?.entities.heating),
+      historyAnswered: this._historyAnswered,
+      increaseHour: this._currentIncreaseHour(),
+      duration: state?.lastSessionDuration,
+      increaseAt: this._increaseAt,
     };
+  }
+
+  /** The window: all the rules live in resolveLastSession. */
+  private _window(): SessionWindow | undefined {
+    return resolveLastSession(this._facts()).window;
   }
 
   /** The cached hour, only while it answers for the current counter key: the
@@ -511,7 +590,8 @@ export class LastSessionController {
   private _maybeFetchFallback(): void {
     const hass = this._hass;
     const state = this._state;
-    if (!hass?.callWS || !this._historyAnswered || this._exact) return;
+    const plan = resolveLastSession(this._facts());
+    if (!hass?.callWS || !plan.needIncrease) return;
     const duration = state?.lastSessionDuration;
     const countId = state?.entities.records;
     if (duration === undefined || !countId) return;
