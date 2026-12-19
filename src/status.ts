@@ -13,6 +13,7 @@ import { costEntityKey } from "./utils/costs";
 import { sessionEntityKey } from "./utils/sessions";
 import { energyEntityKey } from "./utils/energy";
 import { timeEntityKey } from "./utils/time";
+import { validTimeZone } from "./utils/time-zone";
 
 export const STATUS_ICON: Record<SaunaStatus, string> = {
   off: "mdi:power",
@@ -377,12 +378,7 @@ export function formatSessionTime(
   timeZone?: string,
 ): string {
   // An unknown time zone must not throw: fall back to the browser's.
-  let tz = timeZone;
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: tz }).format(0);
-  } catch {
-    tz = undefined;
-  }
+  const tz = validTimeZone(timeZone);
   const day = (v: number): string =>
     new Intl.DateTimeFormat("en-CA", {
       timeZone: tz,

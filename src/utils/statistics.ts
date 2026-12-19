@@ -10,6 +10,7 @@
 // `{ change?: number | null, mean?, min?, max? }`.
 
 import type { Hass, HassWsMessage } from "../types";
+import { zonedParts, zonedTimeToUtc } from "./time-zone";
 
 /**
  * A period to aggregate over: a local calendar period, a rolling window, or the
@@ -127,7 +128,7 @@ export function periodKey(
   if ("days" in period) return `rolling:${period.days}`;
   if ("fixed" in period)
     return `fixed:${period.fixed.start}:${period.fixed.end ?? ""}`;
-  const { year, month, day } = zonedDate(now, timeZone);
+  const { year, month, day } = zonedParts(now, timeZone);
   if (period.calendar === "year") return `year:${year}`;
   // 0-based month, like Date.getMonth(), so the key format is unchanged.
   if (period.calendar === "month") return `month:${year}-${month - 1}`;
@@ -137,38 +138,6 @@ export function periodKey(
   const d = new Date(Date.UTC(year, month - 1, day));
   d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
   return `week:${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`;
-}
-
-/** The calendar date `now` has in a time zone (the browser's when absent or
- * invalid). */
-function zonedDate(
-  now: Date,
-  timeZone?: string,
-): { year: number; month: number; day: number } {
-  const opts: Intl.DateTimeFormatOptions = {
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-  };
-  let fmt: Intl.DateTimeFormat;
-  try {
-    fmt = new Intl.DateTimeFormat(
-      "en-US",
-      timeZone ? { ...opts, timeZone } : opts,
-    );
-  } catch {
-    // An invalid IANA name must not break the card: use the browser's zone.
-    fmt = new Intl.DateTimeFormat("en-US", opts);
-  }
-  const parts: Record<string, string> = {};
-  for (const p of fmt.formatToParts(now)) {
-    if (p.type !== "literal") parts[p.type] = p.value;
-  }
-  return {
-    year: Number(parts.year),
-    month: Number(parts.month),
-    day: Number(parts.day),
-  };
 }
 
 /** What one tracker slot should show. */
@@ -532,23 +501,33 @@ const HOUR_MS = 3600_000;
 export function periodStart(
   period: StatisticPeriod,
   now: number,
+  timeZone?: string,
 ): number | undefined {
   if ("all" in period) return undefined;
   if ("fixed" in period) return period.fixed.start;
   if ("days" in period) return now - period.days * 86_400_000;
-  const d = new Date(now);
+  const { year, month, day } = zonedParts(now, timeZone);
   if (period.calendar === "year") {
-    return new Date(d.getFullYear(), 0, 1).getTime();
+    return zonedTimeToUtc(year, 1, 1, 0, 0, 0, timeZone);
   }
   if (period.calendar === "month") {
-    return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+    return zonedTimeToUtc(year, month, 1, 0, 0, 0, timeZone);
   }
   if (period.calendar === "day") {
-    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    return zonedTimeToUtc(year, month, day, 0, 0, 0, timeZone);
   }
-  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  day.setDate(day.getDate() - ((day.getDay() + 6) % 7));
-  return day.getTime();
+  // Week: the Monday of the zoned calendar date.
+  const d = new Date(Date.UTC(year, month - 1, day));
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return zonedTimeToUtc(
+    d.getUTCFullYear(),
+    d.getUTCMonth() + 1,
+    d.getUTCDate(),
+    0,
+    0,
+    0,
+    timeZone,
+  );
 }
 
 /** One row lookup: its start, or whether the request failed. */

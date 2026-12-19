@@ -137,7 +137,9 @@ export class AverageController {
     this._visible = visible;
     this._opts = opts;
     const chosen = averageStatPeriod(opts.choice);
-    const start = chosen ? periodStart(chosen, now) : undefined;
+    const start = chosen
+      ? periodStart(chosen, now, hass?.config?.time_zone)
+      : undefined;
     const queries: Array<PeriodStatQuery<AverageSlot>> = [];
     const since: Partial<Record<AverageKey, number>> = {};
     for (const key of AVERAGE_KEYS) {
