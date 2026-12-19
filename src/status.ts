@@ -13,7 +13,7 @@ import { costEntityKey } from "./utils/costs";
 import { sessionEntityKey } from "./utils/sessions";
 import { energyEntityKey } from "./utils/energy";
 import { timeEntityKey } from "./utils/time";
-import { validTimeZone } from "./utils/time-zone";
+import { formatClock } from "./utils/datetime";
 
 export const STATUS_ICON: Record<SaunaStatus, string> = {
   off: "mdi:power",
@@ -380,69 +380,6 @@ export function formatDuration(hours: number, tr: TFn): string {
     : tr("common.duration_h_min", { hours: h, minutes: m });
 }
 
-/**
- * A session time in the card's language and Home Assistant's time zone: the
- * clock time for today, otherwise a short date (month name) and the time.
- */
-export function formatSessionTime(
-  t: number,
-  lang = "en",
-  timeZone?: string,
-): string {
-  // An unknown time zone must not throw: fall back to the browser's.
-  const tz = validTimeZone(timeZone);
-  const day = (v: number): string =>
-    new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(v);
-  const sameDay = day(t) === day(Date.now());
-  const opts: Intl.DateTimeFormatOptions = {
-    timeZone: tz,
-    hour: "2-digit",
-    minute: "2-digit",
-    ...(sameDay ? {} : { month: "short", day: "numeric" }),
-  };
-  try {
-    return new Intl.DateTimeFormat(lang, opts).format(t);
-  } catch {
-    return new Intl.DateTimeFormat("en", {
-      ...opts,
-      timeZone: undefined,
-    }).format(t);
-  }
-}
-
-/**
- * A date in the card's language and Home Assistant's time zone: the day and
- * month, plus the year when it is not the current one. No clock time.
- */
-export function formatSessionDate(
-  t: number,
-  lang = "en",
-  timeZone?: string,
-): string {
-  const tz = validTimeZone(timeZone);
-  const year = (v: number): string =>
-    new Intl.DateTimeFormat("en", { timeZone: tz, year: "numeric" }).format(v);
-  const opts: Intl.DateTimeFormatOptions = {
-    timeZone: tz,
-    day: "numeric",
-    month: "short",
-    ...(year(t) === year(Date.now()) ? {} : { year: "numeric" }),
-  };
-  try {
-    return new Intl.DateTimeFormat(lang, opts).format(t);
-  } catch {
-    return new Intl.DateTimeFormat("en", {
-      ...opts,
-      timeZone: undefined,
-    }).format(t);
-  }
-}
-
 /** A sauna time item: hours from the time layer, shown as a duration. */
 function timeItem(
   key: TimeStatKey,
@@ -460,20 +397,16 @@ function timeItem(
   };
 }
 
-/** A short local clock time (HH:mm) from an ISO timestamp; null when absent or
- * unparseable. Uses the runtime locale, matching how HA renders nearby times. */
+/** A short clock time from an ISO timestamp; null when absent or unparseable.
+ * Formatted with the display settings folded into the state (the user's 12/24
+ * hour choice and time zone). */
 function isoTimeVal(get: Get<string>): (s: SaunaState) => ItemValue | null {
   return (s) => {
     const iso = get(s);
     if (!iso) return null;
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return null;
-    return {
-      text: d.toLocaleTimeString(undefined, {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    };
+    return { text: formatClock(d.getTime(), s.timeDisplay ?? {}) };
   };
 }
 

@@ -1574,12 +1574,8 @@ describe("ready_at follows the same forecast", () => {
       });
       card.hass = hass;
       await card.updateComplete;
-      expect(readyAtTile(card)).toBe(
-        new Date("2026-12-19T20:00:00").toLocaleTimeString(undefined, {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-      );
+      // The card's language decides the clock (en: 12-hour), not the runtime's.
+      expect(readyAtTile(card)).toBe("8:00 PM");
       document.body.removeChild(card);
     } finally {
       vi.useRealTimers();

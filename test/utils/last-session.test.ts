@@ -6,11 +6,8 @@ import {
   type LastSessionFacts,
 } from "../../src/utils/last-session";
 import type { SessionWindow } from "../../src/utils/last-session";
-import {
-  BADGE_ITEMS,
-  formatSessionDate,
-  formatSessionTime,
-} from "../../src/status";
+import { BADGE_ITEMS } from "../../src/status";
+import { formatSessionDate, formatSessionTime } from "../../src/utils/datetime";
 import type {
   Hass,
   HassEntityState,
@@ -117,8 +114,12 @@ describe("formatSessionTime", () => {
     vi.setSystemTime(new Date("2026-12-19T18:00:00Z"));
     try {
       expect(
-        formatSessionTime(Date.parse("2026-12-19T14:05:00Z"), "en", "UTC"),
-      ).toBe("02:05 PM");
+        formatSessionTime(Date.parse("2026-12-19T14:05:00Z"), {
+          lang: "en",
+          amPm: false,
+          timeZone: "UTC",
+        }),
+      ).toBe("14:05");
     } finally {
       vi.useRealTimers();
     }
@@ -128,11 +129,10 @@ describe("formatSessionTime", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-19T18:00:00Z"));
     try {
-      const out = formatSessionTime(
-        Date.parse("2026-12-18T14:05:00Z"),
-        "en",
-        "UTC",
-      );
+      const out = formatSessionTime(Date.parse("2026-12-18T14:05:00Z"), {
+        lang: "en",
+        timeZone: "UTC",
+      });
       expect(out).toContain("Dec");
       expect(out).toContain("18");
       expect(out).toContain("05");
@@ -148,10 +148,16 @@ describe("formatSessionDate", () => {
     vi.setSystemTime(new Date("2026-12-19T18:00:00Z"));
     try {
       expect(
-        formatSessionDate(Date.parse("2026-06-14T12:00:00Z"), "en", "UTC"),
+        formatSessionDate(Date.parse("2026-06-14T12:00:00Z"), {
+          lang: "en",
+          timeZone: "UTC",
+        }),
       ).toBe("Jun 14");
       expect(
-        formatSessionDate(Date.parse("2025-06-14T12:00:00Z"), "en", "UTC"),
+        formatSessionDate(Date.parse("2025-06-14T12:00:00Z"), {
+          lang: "en",
+          timeZone: "UTC",
+        }),
       ).toBe("Jun 14, 2025");
     } finally {
       vi.useRealTimers();
