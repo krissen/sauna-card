@@ -12,9 +12,14 @@ import type {
 } from "../types";
 import { fetchSessionsAnswer, type SwitchSession } from "./history";
 import { formatCost, type CostOptions } from "./costs";
-import { StatisticTracker, lastIncreaseTime } from "./statistics";
+import {
+  StatisticTracker,
+  fetchStatisticChange,
+  lastIncreaseTime,
+} from "./statistics";
 import { entityUnit } from "./units";
 import { toNumber } from "./numeric";
+import { ENERGY_UNITS } from "./energy";
 import { formatSessionTime } from "../status";
 
 /** Every field, in catalog order. */
@@ -66,7 +71,8 @@ const COST_MARGIN_MS = 6 * 60_000;
 const HOUR_MS = 3600_000;
 
 /** Slack for the coordinator's polling: the integration can end a few minutes
- * after the switch turns off. */
+ * after the switch turns off. Also the shortest session the integration keeps
+ * (SESSION_MIN_DURATION_SEC). */
 export const HISTORY_TOL_MIN = 5;
 
 /** Merge on-periods separated by a short gap: the integration's session runs
@@ -99,10 +105,16 @@ export function pickSession(
   sessions: readonly SwitchSession[],
   durationMin: number | undefined,
 ): SwitchSession | undefined {
-  if (durationMin === undefined) return undefined;
   for (let i = sessions.length - 1; i >= 0; i--) {
     const length = (sessions[i].offTime - sessions[i].onTime) / 60_000;
-    if (length <= durationMin + HISTORY_TOL_MIN && length >= durationMin / 2) {
+    if (durationMin === undefined) {
+      // No length to compare with: the integration ignores sessions shorter
+      // than five minutes, so the most recent one at least that long is used.
+      if (length >= HISTORY_TOL_MIN) return sessions[i];
+    } else if (
+      length <= durationMin + HISTORY_TOL_MIN &&
+      length >= durationMin / 2
+    ) {
       return sessions[i];
     }
   }
@@ -137,8 +149,12 @@ export class LastSessionController {
   private _opts: LastSessionOptions = { lang: "en" };
   /** The window from the history, when it still has the session. */
   private _exact?: SessionWindow;
+  /** The length `_exact` was matched with, so a changed value hides it. */
+  private _exactFor?: number;
   /** The window from the counter's last increase, when the history is gone. */
   private _fallback?: SessionWindow;
+  /** The length `_fallback` was built with. */
+  private _fallbackFor?: number;
   /** The history request key already answered, and whether it has answered. */
   private _historyKey?: string;
   private _historyAnswered = false;
@@ -243,9 +259,15 @@ export class LastSessionController {
     this._countSeen = count;
   }
 
-  /** The window: the history's when it has the session, else the counter's. */
+  /** The window: the history's when it has the session, else the counter's.
+   * Only one built for the length that is current now: a value that just
+   * became unavailable (or arrived) never shows another session's times. */
   private _window(): SessionWindow | undefined {
-    return this._exact ?? this._fallback;
+    const duration = this._state?.lastSessionDuration;
+    return (
+      (this._exactFor === duration ? this._exact : undefined) ??
+      (this._fallbackFor === duration ? this._fallback : undefined)
+    );
   }
 
   /**
@@ -282,22 +304,65 @@ export class LastSessionController {
         // Only a session that can be the integration's last one is used; the
         // displayed length and energy are the integration's, so the times must
         // belong to the same session.
+        const duration = this._state?.lastSessionDuration;
+        // With the length entity present but no value right now (unavailable,
+        // unknown, not loaded), show nothing from history: the key changes
+        // when the value arrives and the lookup runs again.
         const match =
-          answer.status === "value"
-            ? pickSession(
-                mergeSessions(answer.value.sessions),
-                this._state?.lastSessionDuration,
-              )
+          answer.status === "value" &&
+          !(durId !== undefined && duration === undefined)
+            ? pickSession(mergeSessions(answer.value.sessions), duration)
             : undefined;
-        this._exact = match
-          ? {
-              start: match.onTime,
-              end: match.offTime,
-              costStart: match.onTime,
-              costEnd: match.offTime,
-              approximate: false,
+        const accept = (): void => {
+          if (!match) return;
+          this._exact = {
+            start: match.onTime,
+            end: match.offTime,
+            costStart: match.onTime,
+            costEnd: match.offTime,
+            approximate: false,
+          };
+          this._exactFor = duration;
+        };
+        this._exact = undefined;
+        const energyId = this._state?.entities.energy;
+        const wantEnergy = this._state?.lastSessionEnergy;
+        if (
+          match &&
+          durId === undefined &&
+          wantEnergy !== undefined &&
+          energyId === undefined
+        ) {
+          // Nothing to check the candidate against, and the energy shown is
+          // the integration's: rather no times than another session's.
+          return;
+        }
+        if (
+          match &&
+          durId === undefined &&
+          energyId !== undefined &&
+          wantEnergy !== undefined
+        ) {
+          // No length to compare with, but the energy still comes from the
+          // integration's last session: the candidate's own energy must agree
+          // before its times are shown.
+          void fetchStatisticChange(
+            hass,
+            energyId,
+            { fixed: { start: match.onTime, end: match.offTime } },
+            ENERGY_UNITS,
+          ).then((result) => {
+            const got = result.status === "value" ? result.value : undefined;
+            const slack = Math.max(1, wantEnergy * 0.2);
+            if (got !== undefined && Math.abs(got - wantEnergy) <= slack) {
+              accept();
+              this._resync?.();
+              this._onUpdate();
             }
-          : undefined;
+          });
+        } else {
+          accept();
+        }
       }
       this._resync?.();
       this._onUpdate();
@@ -367,6 +432,7 @@ export class LastSessionController {
           costEnd: hour + HOUR_MS,
           approximate: true,
         };
+        this._fallbackFor = duration;
       }
       this._resync?.();
       this._onUpdate();
