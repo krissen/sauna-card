@@ -3182,3 +3182,224 @@ describe("the learned estimate without a session start", () => {
         }
       });
 });
+
+describe("a moment without state is not a new pass", () => {
+  const IDS = {
+    power: "switch.power",
+    heat: "binary_sensor.heat",
+    cur: "sensor.cur",
+    tgt: "sensor.tgt",
+  };
+  const ALT = {
+    power: "switch.power2",
+    heat: "binary_sensor.heat2",
+    cur: "sensor.cur2",
+    tgt: "sensor.tgt2",
+  };
+  type Ids = typeof IDS;
+  interface Opts {
+    power?: "on" | "off";
+    cur?: number;
+    outage?: "null" | "unavailable";
+    ids?: Ids;
+  }
+
+  function world(minute: number, opts: Opts = {}): Hass {
+    const ids = opts.ids ?? IDS;
+    const states: Record<string, HassEntityState> = {};
+    if (opts.outage !== "null") {
+      const un = opts.outage === "unavailable";
+      states[ids.power] = {
+        entity_id: ids.power,
+        state: un ? "unavailable" : (opts.power ?? "on"),
+        attributes: {},
+      };
+      states[ids.heat] = {
+        entity_id: ids.heat,
+        state: un ? "unavailable" : opts.power === "off" ? "off" : "on",
+        attributes: {},
+      };
+      states[ids.cur] = {
+        entity_id: ids.cur,
+        state: un ? "unavailable" : String(opts.cur ?? 40 + minute),
+        attributes: { unit_of_measurement: "°C" },
+      };
+      states[ids.tgt] = {
+        entity_id: ids.tgt,
+        state: "72",
+        attributes: { unit_of_measurement: "°C" },
+      };
+    }
+    return {
+      states,
+      entities: {},
+      devices: { d1: { id: "d1", name: "Bastu" } },
+      config: { unit_system: { temperature: "°C" } },
+      callWS: vi.fn().mockResolvedValue({}),
+    } as unknown as Hass;
+  }
+
+  const configFor = (ids: Ids = IDS): Record<string, unknown> => ({
+    type: "custom:sauna-card",
+    integration: "manual",
+    entity_map: {
+      power: ids.power,
+      heating: ids.heat,
+      currentTemperature: ids.cur,
+      targetTemperature: ids.tgt,
+    },
+  });
+
+  interface Snap {
+    start?: number;
+    points: number;
+    anchor?: number;
+  }
+
+  async function run(
+    el: "card" | "badge",
+    kind: "heating" | "ready" | "cooling",
+    outage: "null" | "unavailable",
+    ret: "same" | "new" | "off",
+  ): Promise<{ during: Snap; after: Snap; afterOutage: Snap }> {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const ids = IDS;
+      const card = el === "card" ? mountCard(configFor(ids)) : undefined;
+      const badge =
+        el === "badge"
+          ? (() => {
+              const b = new SaunaBadge();
+              b.setConfig({
+                type: "custom:sauna-badge",
+                integration: "manual",
+                entity_map: configFor(ids).entity_map,
+                content: "single",
+                single_item: "eta",
+              });
+              document.body.appendChild(b);
+              return b;
+            })()
+          : undefined;
+      const all: Array<SaunaCard | SaunaBadge> = [card ?? badge!];
+      const set = async (
+        h: Hass,
+        cfg?: Record<string, unknown>,
+      ): Promise<void> => {
+        for (const x of all) {
+          if (cfg)
+            (x as unknown as { setConfig(c: unknown): void }).setConfig(cfg);
+          (x as unknown as { hass: Hass }).hass = h;
+          await x.updateComplete;
+          await flush();
+          await x.updateComplete;
+        }
+      };
+      const snap = (): Snap => {
+        const x = all[0] as unknown as {
+          _sessionStart: { start?: number };
+          _heatup?: { points: ReadonlyArray<unknown> };
+          _cooldownAnchor?: { startedAt: number };
+        };
+        return {
+          start: x._sessionStart.start,
+          points: x._heatup?.points.length ?? 0,
+          anchor: x._cooldownAnchor?.startedAt,
+        };
+      };
+
+      await set(world(0, { power: "off", cur: 25 }));
+      await set(world(0, { power: "on", cur: 40 }));
+      if (kind === "heating") {
+        vi.advanceTimersByTime(MIN);
+        await set(world(1, { cur: 42 }));
+        vi.advanceTimersByTime(MIN);
+        await set(world(2, { cur: 45 }));
+      } else if (kind === "ready") {
+        vi.advanceTimersByTime(MIN);
+        await set(world(1, { cur: 75 }));
+      } else {
+        vi.advanceTimersByTime(MIN);
+        await set(world(1, { cur: 60 }));
+        vi.advanceTimersByTime(MIN);
+        await set(world(2, { power: "off", cur: 70 }));
+      }
+      const during = snap();
+
+      // A while without state: several updates, nothing may change.
+      for (let i = 0; i < 5; i++) await set(world(2, { outage }));
+
+      if (ret === "same") {
+        await set(
+          world(3, {
+            power: kind === "cooling" ? "off" : "on",
+            cur: kind === "ready" ? 75 : kind === "cooling" ? 50 : 50,
+          }),
+        );
+      } else if (ret === "new") {
+        await set(
+          world(3, {
+            ids: ALT,
+            power: kind === "cooling" ? "off" : "on",
+            cur: 50,
+          }),
+          el === "card"
+            ? configFor(ALT)
+            : {
+                type: "custom:sauna-badge",
+                integration: "manual",
+                entity_map: configFor(ALT).entity_map,
+                content: "single",
+                single_item: "eta",
+              },
+        );
+      } else {
+        await set(world(3, { power: "off", cur: 70 }));
+      }
+      const afterOutage = snap();
+      // One more update so a refetch/reconstruct can settle.
+      await set(world(4, { cur: kind === "ready" ? 75 : 52 }));
+      const after = snap();
+      for (const x of all) (x as HTMLElement).remove();
+      return { during, after, afterOutage };
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  for (const el of ["card", "badge"] as const)
+    for (const kind of ["heating", "ready", "cooling"] as const)
+      for (const outage of ["null", "unavailable"] as const)
+        for (const ret of ["same", "new", "off"] as const) {
+          it(`${el} × ${kind} × ${outage} × ${ret}`, async () => {
+            const { during, afterOutage } = await run(el, kind, outage, ret);
+            // The outage itself changes nothing, whatever the state was.
+            expect(during.start).toBe(T0);
+            // After the return:
+            if (ret === "same") {
+              expect(afterOutage.start).toBe(T0);
+              if (el === "card") {
+                // Kept, never cleared: a new live sample may only add.
+                expect(afterOutage.points).toBeGreaterThanOrEqual(
+                  during.points,
+                );
+                expect(afterOutage.anchor).toBe(during.anchor);
+              }
+            } else if (ret === "new") {
+              expect(afterOutage.start).not.toBe(T0);
+              if (el === "card") {
+                // Only the new device's own first sample may exist.
+                expect(afterOutage.points).toBeLessThanOrEqual(1);
+                expect(afterOutage.anchor).toBeUndefined();
+              }
+            } else {
+              // Switched off: the pass is not shown as ongoing.
+              expect(afterOutage.start).toBe(T0);
+              if (el === "card" && kind !== "cooling") {
+                expect(afterOutage.anchor).toBeDefined();
+              }
+            }
+          });
+        }
+});

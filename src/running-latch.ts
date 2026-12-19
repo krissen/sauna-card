@@ -104,10 +104,11 @@ export class RunningLatch {
    * (before apply), so the decision isn't taken on an already-corrected value.
    */
   advance(s: SaunaState | null): void {
+    // A moment without state says nothing about the device or the pass: keep
+    // the latch (and its context) rather than disarming it.
+    if (!s) return;
     const now = Date.now();
-    const ctx = s
-      ? `${s.deviceId}|${controlledEntity(s)}|${s.targetTemp ?? ""}`
-      : undefined;
+    const ctx = `${s.deviceId}|${controlledEntity(s)}|${s.targetTemp ?? ""}`;
     if (ctx !== this.ctx) {
       this.ctx = ctx;
       this.until = undefined;
@@ -115,7 +116,7 @@ export class RunningLatch {
       this.prevSwitchPower = undefined;
     }
 
-    if (s) {
+    {
       const nearTarget =
         s.currentTemp !== undefined &&
         s.targetTemp !== undefined &&

@@ -1011,7 +1011,9 @@ export class SaunaCard extends LitElement {
       this._prevStartEntity = startEntity;
     }
     // The tracker owns the session boundaries (start, short pauses, end).
-    this._sessionStart.track(s?.deviceId, startEntity, s?.powerOn, now);
+    // A moment without state is no information at all: feeding it would look
+    // like a device change and end the pass. Only a real state is tracked.
+    if (s) this._sessionStart.track(s.deviceId, startEntity, s.powerOn, now);
     // The heat-up curve belongs to one pass. Its identity is everything that
     // decides which points belong there: device, temperature sensor, running
     // entity and the tracker's generation. A changed point starts a new
@@ -1181,7 +1183,10 @@ export class SaunaCard extends LitElement {
     if (s && this._needsSessionStart(s))
       this._sessionStart.maybeFetch(this.hass, now);
 
-    this._prevStatus = status;
+    // Keep the last real status across a moment without state (or an
+    // unavailable device, whose status is unknown), so a pass that ended
+    // meanwhile still shows its running -> off edge.
+    if (s && status !== "unknown") this._prevStatus = status;
   }
 
   /**
@@ -1361,7 +1366,9 @@ export class SaunaCard extends LitElement {
   // countdown. Records on a temperature change (or at most once a minute) and
   // keeps a trailing ~20-minute window; clears on a fresh heat-up / target.
   private _trackTemp(s: SaunaState | null): void {
-    if (!s || s.status !== "heating" || s.currentTemp === undefined) {
+    // No state is no information: keep the trend samples for when it returns.
+    if (!s) return;
+    if (s.status !== "heating" || s.currentTemp === undefined) {
       this._tempSamples = [];
       this._trendCtx = undefined;
       return;
