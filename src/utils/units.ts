@@ -20,6 +20,11 @@ const ENERGY_TO_KWH: Record<string, (v: number) => number> = {
   kJ: (v) => v / 3.6e3,
   MJ: (v) => v / 3.6,
   GJ: (v) => (v * 1e3) / 3.6,
+  // 1 cal = 4.184 J (HA: util/unit_conversion.py), so 1 kcal = 4.184 kJ.
+  cal: (v) => (v * 4.184) / 3.6e6,
+  kcal: (v) => (v * 4.184) / 3.6e3,
+  Mcal: (v) => (v * 4.184) / 3.6,
+  Gcal: (v) => (v * 4.184e3) / 3.6,
 };
 
 /** Power units, converted to W. */
@@ -30,12 +35,16 @@ const POWER_TO_W: Record<string, (v: number) => number> = {
   MW: (v) => v * 1e6,
   GW: (v) => v * 1e9,
   TW: (v) => v * 1e12,
+  // 1 BTU = 1055.05585262 J (HA: util/unit_conversion.py).
+  "BTU/h": (v) => (v * 1055.05585262) / 3600,
 };
 
 /** Duration units, converted to hours. Months and years are left out: they
  * have no fixed length, so they are never shown as hours. */
 const DURATION_TO_H: Record<string, (v: number) => number> = {
+  // Both spellings of micro: U+00B5 and U+03BC.
   µs: (v) => v / 3.6e9,
+  μs: (v) => v / 3.6e9,
   ms: (v) => v / 3.6e6,
   s: (v) => v / 3600,
   min: (v) => v / 60,

@@ -17,6 +17,11 @@ describe("unit conversion", () => {
     ["MWh", 0.5, 500],
     ["GWh", 0.25, 250_000],
     ["TWh", 1, 1e9],
+    // 1 cal = 4.184 J: 3.6e6 cal = 4.184 kWh.
+    ["cal", 3.6e6, 4.184],
+    ["kcal", 3600, 4.184],
+    ["Mcal", 3.6, 4.184],
+    ["Gcal", 0.0036, 4.184],
   ];
   for (const [unit, value, expected] of ENERGY) {
     it(`energy ${value} ${unit} = ${expected} kWh`, () => {
@@ -32,6 +37,8 @@ describe("unit conversion", () => {
     ["MW", 2, 2e6],
     ["GW", 0.3, 3e8],
     ["TW", 0.002, 2e9],
+    // 1 BTU = 1055.05585262 J: 3600 BTU/h = 1 BTU/s = 1055.05585262 W.
+    ["BTU/h", 3600, 1055.05585262],
   ];
   for (const [unit, value, expected] of POWER) {
     it(`power ${value} ${unit} = ${expected} W`, () => {
@@ -42,6 +49,7 @@ describe("unit conversion", () => {
   // 1 h = 3600 s = 3.6e6 ms = 3.6e9 µs.
   const TIME: Array<[string, number, number]> = [
     ["µs", 3.6e9, 1],
+    ["μs", 3.6e9, 1],
     ["ms", 3.6e6, 1],
     ["s", 7200, 2],
     ["min", 90, 1.5],
