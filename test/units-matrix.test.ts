@@ -11,8 +11,8 @@ import { BADGE_ITEMS, type TFn } from "../src/status";
 import { fetchHistory } from "../src/utils/history";
 import { graphPhase } from "../src/graph-phase";
 import { RunningLatch } from "../src/running-latch";
-import { SaunaCard } from "../src/sauna-card";
-import { fromCelsius, hassTempUnit } from "../src/utils/temperature";
+import { SaunaCard, pendingTargetSettled } from "../src/sauna-card";
+import { fromCelsius, hassTempUnit, toCelsius } from "../src/utils/temperature";
 
 type HaUnit = "°C" | "°F";
 type Source = "sensor °C" | "sensor °F" | "climate only";
@@ -36,11 +36,12 @@ function fixture(haUnit: HaUnit, source: Source): Fixture {
     "climate.bastu": {
       entity_id: "climate.bastu",
       state: "heat",
+      // Real Home Assistant rounds climate attributes to whole degrees.
       attributes: {
-        current_temperature: fromCelsius(PHYS_CUR, haUnit),
-        temperature: fromCelsius(PHYS_TGT, haUnit),
-        min_temp: fromCelsius(40, haUnit),
-        max_temp: fromCelsius(110, haUnit),
+        current_temperature: Math.round(fromCelsius(PHYS_CUR, haUnit)),
+        temperature: Math.round(fromCelsius(PHYS_TGT, haUnit)),
+        min_temp: Math.round(fromCelsius(40, haUnit)),
+        max_temp: Math.round(fromCelsius(110, haUnit)),
       },
     },
   };
@@ -81,7 +82,7 @@ interface CardPriv {
   _config: SaunaCardConfig;
   _pendingTarget?: number;
   _cooldownTargetC(): number | undefined;
-  _step(s: SaunaState, delta: number): void;
+  _step(s: SaunaState, dir: 1 | -1): void;
   updated(changed: Map<string, unknown>): void;
 }
 
@@ -122,7 +123,7 @@ describe("units invariant matrix", () => {
 
         it("steps about five displayed degrees, keeping whole °C", () => {
           const c = card(hass);
-          c._step(state, 5);
+          c._step(state, 1);
           const up = c._pendingTarget;
           expect(up).toBe(haUnit === "°F" ? 83 : 85);
           expect(resolvedC(last(calls)[2].temperature as number, haUnit)).toBe(
@@ -131,7 +132,7 @@ describe("units invariant matrix", () => {
 
           calls.length = 0;
           c._pendingTarget = undefined;
-          c._step(state, -5);
+          c._step(state, -1);
           const down = c._pendingTarget;
           expect(down).toBe(haUnit === "°F" ? 77 : 75);
           expect(resolvedC(last(calls)[2].temperature as number, haUnit)).toBe(
@@ -331,5 +332,218 @@ describe("°F edge cases (ORDER #4)", () => {
     expect(s.currentTemp).toBe(60);
     expect(s.targetTemp).toBe(80);
     expect(s.tempUnit).toBe("°C");
+  });
+});
+
+describe("rendered card display", () => {
+  const REG = {
+    "switch.power": {
+      entity_id: "switch.power",
+      platform: "harvia_sauna",
+      translation_key: "power",
+      device_id: "d1",
+    },
+    "binary_sensor.heat": {
+      entity_id: "binary_sensor.heat",
+      platform: "harvia_sauna",
+      translation_key: "heat_on",
+      device_id: "d1",
+    },
+    "sensor.cur": {
+      entity_id: "sensor.cur",
+      platform: "harvia_sauna",
+      translation_key: "current_temperature",
+      device_id: "d1",
+    },
+    "sensor.tgt": {
+      entity_id: "sensor.tgt",
+      platform: "harvia_sauna",
+      translation_key: "target_temperature",
+      device_id: "d1",
+    },
+  };
+
+  const renderedHass = (unit: HaUnit, curC: number, tgtC: number): Hass =>
+    ({
+      states: {
+        "switch.power": {
+          entity_id: "switch.power",
+          state: "on",
+          attributes: {},
+        },
+        "binary_sensor.heat": {
+          entity_id: "binary_sensor.heat",
+          state: "on",
+          attributes: {},
+        },
+        "sensor.cur": {
+          entity_id: "sensor.cur",
+          state: String(curC),
+          attributes: { unit_of_measurement: "°C" },
+        },
+        "sensor.tgt": {
+          entity_id: "sensor.tgt",
+          state: String(tgtC),
+          attributes: { unit_of_measurement: "°C" },
+        },
+      },
+      entities: REG,
+      devices: { d1: { id: "d1", name: "Bastu" } },
+      config: { unit_system: { temperature: unit } },
+    }) as unknown as Hass;
+
+  for (const unit of UNITS) {
+    it(`shows hero, target and graph aria in ${unit}`, async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(1_700_000_000_000));
+      try {
+        const card = new SaunaCard();
+        card.setConfig({
+          type: "custom:sauna-card",
+          layout: "thermostat-hero",
+        });
+        document.body.appendChild(card);
+
+        card.hass = renderedHass(unit, 60, 80);
+        await card.updateComplete;
+
+        const hero = card.shadowRoot!.querySelector(".cur")!.textContent!;
+        expect(hero).toContain(`${Math.round(fromCelsius(60, unit))}°`);
+        expect(hero).toContain(unit === "°F" ? "F" : "C");
+        expect(card.shadowRoot!.querySelector(".tval")!.textContent).toContain(
+          `${Math.round(fromCelsius(80, unit))}`,
+        );
+
+        vi.advanceTimersByTime(60_000);
+        card.hass = renderedHass(unit, 66, 80);
+        await card.updateComplete;
+        const fig = card.shadowRoot!.querySelector("figure.graph");
+        expect(fig).toBeTruthy();
+        const aria = fig!.getAttribute("aria-label")!;
+        expect(aria).toContain(`${Math.round(fromCelsius(66, unit))}`);
+        expect(aria).toContain(`${Math.round(fromCelsius(80, unit))}`);
+
+        document.body.removeChild(card);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
+});
+
+describe("trend unit", () => {
+  const trendHass = (unit: HaUnit): Hass =>
+    ({
+      states: {
+        "sensor.trend": {
+          entity_id: "sensor.trend",
+          state: "1.8",
+          attributes: { unit_of_measurement: "°F/min" },
+        },
+      },
+      config: { unit_system: { temperature: unit } },
+    }) as unknown as Hass;
+
+  it("normalizes a °F/min trend sensor to °C/min (adapter)", () => {
+    const s = buildSaunaState(trendHass("°F"), "manual", "m", {
+      tempTrend: "sensor.trend",
+    });
+    expect(s.tempTrend).toBeCloseTo(1, 6);
+  });
+
+  it("shows the trend in HA's unit in the badge", () => {
+    const inF = buildSaunaState(trendHass("°F"), "manual", "m", {
+      tempTrend: "sensor.trend",
+    });
+    expect(BADGE_ITEMS.temp_trend.value(inF, tr)).toEqual({
+      text: "+1.8",
+      unit: "°/min",
+    });
+    const inC = buildSaunaState(trendHass("°C"), "manual", "m", {
+      tempTrend: "sensor.trend",
+    });
+    expect(BADGE_ITEMS.temp_trend.value(inC, tr)).toEqual({
+      text: "+1.0",
+      unit: "°/min",
+    });
+  });
+});
+
+describe("auxiliary temperatures", () => {
+  it("converts lastSession/main/ext/panel from °F sensors", () => {
+    const hass = {
+      states: {
+        "sensor.last": {
+          entity_id: "sensor.last",
+          state: "140",
+          attributes: { unit_of_measurement: "°F" },
+        },
+        "sensor.main": {
+          entity_id: "sensor.main",
+          state: "176",
+          attributes: { unit_of_measurement: "°F" },
+        },
+        "sensor.ext": {
+          entity_id: "sensor.ext",
+          state: "158",
+          attributes: { unit_of_measurement: "°F" },
+        },
+        "sensor.panel": {
+          entity_id: "sensor.panel",
+          state: "122",
+          attributes: { unit_of_measurement: "°F" },
+        },
+      },
+      config: { unit_system: { temperature: "°C" } },
+    } as unknown as Hass;
+    const s = buildSaunaState(hass, "harvia_sauna", "d", {
+      lastSessionMaxTemp: "sensor.last",
+      mainSensorTemp: "sensor.main",
+      extSensorTemp: "sensor.ext",
+      panelTemp: "sensor.panel",
+    });
+    expect(s.lastSessionMaxTemp).toBeCloseTo(60, 6);
+    expect(s.mainSensorTemp).toBeCloseTo(80, 6);
+    expect(s.extSensorTemp).toBeCloseTo(70, 6);
+    expect(s.panelTemp).toBeCloseTo(50, 6);
+  });
+});
+
+describe("pending target release", () => {
+  it("releases for every whole °C 40–110 from HA's rounded °F attribute", () => {
+    for (let c = 40; c <= 110; c++) {
+      // Real HA rounds climate attributes to whole °F.
+      const reportedF = Math.round(fromCelsius(c, "°F"));
+      const reportedC = toCelsius(reportedF, "°F");
+      expect(pendingTargetSettled(c, reportedC)).toBe(true);
+      expect(pendingTargetSettled(c, reportedC + 1)).toBe(false);
+    }
+  });
+
+  it("releases the card's optimistic target from a rounded °F attribute", () => {
+    // 41 °C is 105.8 °F, which HA reports as 106 °F.
+    const hass = {
+      states: {
+        "climate.bastu": {
+          entity_id: "climate.bastu",
+          state: "heat",
+          attributes: { temperature: 106 },
+        },
+      },
+      config: { unit_system: { temperature: "°F" } },
+    } as unknown as Hass;
+    const c = card(hass);
+    c._config = {
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: { thermostat: "climate.bastu" },
+    };
+    c._pendingTarget = 41;
+    c.updated(new Map([["hass", true]]));
+    expect(c._pendingTarget).toBeUndefined();
+
+    c._pendingTarget = 42;
+    c.updated(new Map([["hass", true]]));
+    expect(c._pendingTarget).toBe(42);
   });
 });

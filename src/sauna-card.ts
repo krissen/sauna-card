@@ -648,7 +648,7 @@ export class SaunaCard extends LitElement {
     if (this.hass) cancelPreheat(this.hass, s, this._debug);
   }
 
-  private _step(s: SaunaState, delta: number): void {
+  private _step(s: SaunaState, dir: 1 | -1): void {
     if (!this.hass) return;
     const base = this._pendingTarget ?? s.targetTemp;
     if (base === undefined) return;
@@ -657,7 +657,7 @@ export class SaunaCard extends LitElement {
     const step = this._tempUnit() === "°F" ? TEMP_STEP_F : TEMP_STEP;
     const next = Math.max(
       MIN_TEMP,
-      Math.min(MAX_TEMP, Math.round(base + Math.sign(delta) * step)),
+      Math.min(MAX_TEMP, Math.round(base + dir * step)),
     );
     this._pendingTarget = next;
     setTargetTemperature(this.hass, s, next, this._debug);
@@ -1191,7 +1191,7 @@ export class SaunaCard extends LitElement {
         type="button"
         class="step"
         ?disabled=${disabled}
-        @click=${() => this._step(s, -TEMP_STEP)}
+        @click=${() => this._step(s, -1)}
         aria-label="${tt} −${TEMP_STEP}°"
       >
         −
@@ -1201,7 +1201,7 @@ export class SaunaCard extends LitElement {
         type="button"
         class="step"
         ?disabled=${disabled}
-        @click=${() => this._step(s, TEMP_STEP)}
+        @click=${() => this._step(s, 1)}
         aria-label="${tt} +${TEMP_STEP}°"
       >
         +

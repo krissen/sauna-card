@@ -117,10 +117,11 @@ export interface SaunaCardConfig {
   show_heatup_graph?: boolean;
   /** Show the falling temperature curve while cooling down (default on). */
   show_cooldown_graph?: boolean;
-  /** Temperature (°C) the cooldown tracks toward — roughly room temperature.
-   * An explicit value overrides the captured session-start (ambient) temp; when
-   * neither is known (e.g. after a page reload) the cooldown falls back to a
-   * generic default (DEFAULT_COOLDOWN_TARGET) so it still reconstructs. */
+  /** Temperature, in Home Assistant's unit (°C or °F), the cooldown tracks
+   * toward — roughly room temperature. An explicit value overrides the captured
+   * session-start (ambient) temp; when neither is known (e.g. after a page
+   * reload) the cooldown falls back to a generic default
+   * (DEFAULT_COOLDOWN_TARGET, 25 °C) so it still reconstructs. */
   cooldown_target_temp?: number;
   /** Extend the cooldown curve back over the heatup so it shows the whole session
    * arc — a two-tone curve (orange rising, blue falling). Default on. */

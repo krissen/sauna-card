@@ -3,7 +3,6 @@ import type { Hass, SaunaState } from "../src/types";
 import {
   toggleSwitch,
   setTargetTemperature,
-  stepTargetTemperature,
   setSession,
   setActive,
   setPresetMode,
@@ -62,12 +61,6 @@ describe("controls", () => {
     const { hass, calls } = mockHass();
     setTargetTemperature(hass, { ...state, entities: {} }, 80);
     expect(calls).toHaveLength(0);
-  });
-
-  it("steps the target temperature from the current target", () => {
-    const { hass, calls } = mockHass();
-    stepTargetTemperature(hass, state, 5);
-    expect(calls[0][2]).toMatchObject({ temperature: 85 });
   });
 
   it("set_session targets the device id with optional fields", () => {

@@ -76,17 +76,6 @@ export function setTargetTemperature(
   );
 }
 
-/** Nudge the target temperature by `delta` °C from the current target. */
-export function stepTargetTemperature(
-  hass: Hass,
-  state: SaunaState,
-  delta: number,
-  debug = false,
-): Promise<boolean> | undefined {
-  if (state.targetTemp === undefined) return undefined;
-  return setTargetTemperature(hass, state, state.targetTemp + delta, debug);
-}
-
 /**
  * Apply a climate preset (climate.set_preset_mode). The integration sets the
  * preset's target temperature and duration but does NOT start the heater.
