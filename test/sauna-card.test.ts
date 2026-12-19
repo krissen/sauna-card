@@ -940,7 +940,7 @@ describe("sauna-card", () => {
     document.body.removeChild(card);
   });
 
-  it("does not fetch recorder history for a disabled graph", async () => {
+  it("does not fetch the temperature history for a disabled graph", async () => {
     const callWS = vi.fn().mockResolvedValue({ "sensor.cur": [] });
     const card = new SaunaCard();
     card.setConfig({ type: "custom:sauna-card", show_heatup_graph: false });
@@ -948,7 +948,14 @@ describe("sauna-card", () => {
     card.hass = graphHass("on", "on", 60, { callWS });
     await card.updateComplete;
     await new Promise((r) => setTimeout(r, 0));
-    expect(callWS).not.toHaveBeenCalled();
+    // The header badge still shows the ready time, so its start lookup runs;
+    // no temperature rows are fetched for the hidden graph.
+    expect(
+      callWS.mock.calls.filter(
+        (c) =>
+          (c[0] as { entity_ids?: string[] }).entity_ids?.[0] === "sensor.cur",
+      ),
+    ).toHaveLength(0);
     document.body.removeChild(card);
   });
 
@@ -2710,7 +2717,7 @@ describe("show_main", () => {
     ).toThrow();
   });
 
-  it("does not fetch heatup history while the main area is hidden", async () => {
+  it("does not fetch the temperature history while the main area is hidden", async () => {
     const callWS = vi.fn().mockResolvedValue({ "sensor.cur": [] });
     const card = new SaunaCard();
     card.setConfig({ type: "custom:sauna-card", show_main: false });
@@ -2718,7 +2725,12 @@ describe("show_main", () => {
     card.hass = graphHass("on", "on", 60, { callWS });
     await card.updateComplete;
     await new Promise((r) => setTimeout(r, 0));
-    expect(callWS).not.toHaveBeenCalled();
+    expect(
+      callWS.mock.calls.filter(
+        (c) =>
+          (c[0] as { entity_ids?: string[] }).entity_ids?.[0] === "sensor.cur",
+      ),
+    ).toHaveLength(0);
     card.remove();
   });
 
@@ -2857,10 +2869,12 @@ describe("show_main", () => {
     return h;
   }
 
+  // Temperature history only: the session-start lookup is its own call.
   const historyCalls = (callWS: ReturnType<typeof vi.fn>): number =>
     callWS.mock.calls.filter(
       (c) =>
-        (c[0] as { type?: string }).type === "history/history_during_period",
+        (c[0] as { type?: string }).type === "history/history_during_period" &&
+        (c[0] as { entity_ids?: string[] }).entity_ids?.[0] === "sensor.cur",
     ).length;
 
   /** Change one config key on the mounted card, keeping the rest. */
@@ -2893,6 +2907,9 @@ describe("show_main", () => {
         deferred<Record<string, Array<{ s: string; lu: number }>>>();
       const second =
         deferred<Record<string, Array<{ s: string; lu: number }>>>();
+      // Rows inside the 2 h heat-up window: the axis starts at the last
+      // continuous warm-up, so older rows would fall outside the drawn curve.
+      const base = Math.round(Date.now() / 1000) - 600;
       const callWS = vi.fn().mockReturnValueOnce(first.promise);
       const card = await mount(
         "status-dashboard",
@@ -2904,7 +2921,7 @@ describe("show_main", () => {
 
       // The graph is turned off while the recorder answer is in flight.
       await reconfigure(card, { [flag]: false });
-      first.resolve({ "sensor.cur": [{ s: "40", lu: 1_699_999_600 }] });
+      first.resolve({ "sensor.cur": [{ s: "40", lu: base }] });
       await flushFetch();
       await card.updateComplete;
 
@@ -2918,7 +2935,7 @@ describe("show_main", () => {
 
       // The second answer lands in the drawn curve.
       const before = curvePoints(card);
-      second.resolve({ "sensor.cur": [{ s: "50", lu: 1_699_999_700 }] });
+      second.resolve({ "sensor.cur": [{ s: "50", lu: base + 60 }] });
       await flushFetch();
       await card.updateComplete;
       expect(curvePoints(card)).toBeGreaterThan(before);
@@ -2984,5 +3001,59 @@ describe("show_main", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("session start lookup gating", () => {
+  const startCalls = (callWS: ReturnType<typeof vi.fn>): number =>
+    callWS.mock.calls.filter(
+      (c) =>
+        (c[0] as { entity_ids?: string[] }).entity_ids?.[0] ===
+        "binary_sensor.heat",
+    ).length;
+
+  for (const showMain of [true, false]) {
+    for (const showStatus of [true, false]) {
+      for (const etaTile of [true, false]) {
+        it(`show_main ${showMain ? "on" : "off"} × show_status ${
+          showStatus ? "on" : "off"
+        } × eta tile ${etaTile ? "chosen" : "not chosen"}`, async () => {
+          const callWS = vi.fn().mockResolvedValue({ "sensor.cur": [] });
+          const card = new SaunaCard();
+          card.setConfig({
+            type: "custom:sauna-card",
+            show_main: showMain,
+            show_status: showStatus,
+            dashboard_tiles: etaTile ? ["eta"] : ["humidity"],
+          });
+          document.body.appendChild(card);
+          card.hass = graphHass("on", "on", 60, { callWS });
+          await card.updateComplete;
+          await new Promise((r) => setTimeout(r, 0));
+          // Any surface showing the ready time needs the start; none does not.
+          expect(startCalls(callWS)).toBe(
+            showMain || showStatus || etaTile ? 1 : 0,
+          );
+          card.remove();
+        });
+      }
+    }
+  }
+
+  it("looks the start up for a remaining tile without a countdown", async () => {
+    const callWS = vi.fn().mockResolvedValue({ "sensor.cur": [] });
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      show_main: false,
+      show_status: false,
+      dashboard_tiles: ["remaining"],
+    });
+    document.body.appendChild(card);
+    card.hass = graphHass("on", "on", 60, { callWS });
+    await card.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(startCalls(callWS)).toBe(1);
+    card.remove();
   });
 });

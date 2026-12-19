@@ -921,8 +921,8 @@ export class SaunaCard extends LitElement {
     // a disabled curve (show_*_graph: false) must not trigger history fetches.
     const shownPhase = s ? this._graphPhaseFor(s) : null;
     if (s && shownPhase) this._maybeFetchHistory(s, shownPhase, now);
-    // Only a heat-up graph that will actually be shown needs the session start.
-    if (s && shownPhase === "heatup") this._maybeFetchSessionStart(s, now);
+    // Only a surface that shows the ready time needs the session start.
+    if (s && this._needsSessionStart(s)) this._maybeFetchSessionStart(s, now);
 
     this._prevStatus = status;
   }
@@ -1101,6 +1101,37 @@ export class SaunaCard extends LitElement {
    * Runs once per session; without a hit the graph falls back to the last
    * continuous warm-up and draws no forecast.
    */
+  /**
+   * Whether anything on the card shows the ready time right now: the heat-up
+   * graph (main area), the header status badge, or an `eta` / `remaining`
+   * (without a real countdown) tile. Only then is the session start looked up.
+   */
+  private _needsSessionStart(s: SaunaState): boolean {
+    if (s.status !== "heating") return false;
+    if (this._showMain && this._graphPhaseFor(s) === "heatup") return true;
+    const layout = this._effectiveLayout(s);
+    if (layout !== "compact" && this._showStatus) return true;
+    const keys = this._shownItemKeys(layout);
+    if (keys.includes("eta")) return true;
+    return (
+      keys.includes("remaining") &&
+      !(s.remainingMinutes !== undefined && s.remainingMinutes > 0)
+    );
+  }
+
+  /** Item keys the current layout shows as tiles or slots. */
+  private _shownItemKeys(layout: SaunaLayout): BadgeItemKey[] {
+    if (layout === "compact") {
+      const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
+      return [slots.left, slots.mid, slots.right].filter(isBadgeItemKey);
+    }
+    const keys =
+      layout === "thermostat-hero"
+        ? this._config.hero_items
+        : (this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES);
+    return (keys ?? []).filter(isBadgeItemKey);
+  }
+
   private _maybeFetchSessionStart(s: SaunaState, now: number): void {
     const entityId =
       s.entities.heating ?? s.entities.power ?? s.entities.thermostat;
@@ -1182,10 +1213,13 @@ export class SaunaCard extends LitElement {
       : Math.max(1, Math.round((at - now) / 60000));
   }
 
-  /** The state items render from: the shared ready-time estimate replaces the
-   * integration's raw one, so every place that shows time-to-ready agrees. */
+  /** The state items render from: while heating, the shared ready-time
+   * estimate replaces the integration's raw one, so every place that shows
+   * time-to-ready agrees. */
   private _displayState(s: SaunaState): SaunaState {
-    return { ...s, readyEtaMinutes: this._etaMinutes(s, Date.now()) };
+    return s.status === "heating"
+      ? { ...s, readyEtaMinutes: this._etaMinutes(s, Date.now()) }
+      : s;
   }
 
   /** Wall-clock HH:mm in the card's locale. */
