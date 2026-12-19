@@ -1094,22 +1094,21 @@ export class SaunaCard extends LitElement {
   }
 
   /**
-   * Find when the running session started when the card did not see it start:
-   * a reload, or a session started from the app or the device panel. The
-   * running entity's history is the most direct evidence: heat_on is on
-   * whoever started it, the power switch/climate covers card-started sessions.
-   * Runs once per session; without a hit the graph falls back to the last
-   * continuous warm-up and draws no forecast.
-   */
-  /**
    * Whether anything on the card shows the ready time right now: the heat-up
-   * graph (main area), the header status badge, or an `eta` / `remaining`
-   * (without a real countdown) tile. Only then is the session start looked up.
+   * graph, the line under the progress bar, the header status badge, or an
+   * `eta` / `remaining` (without a real countdown) tile or slot. Only then is
+   * the session start looked up.
    */
   private _needsSessionStart(s: SaunaState): boolean {
     if (s.status !== "heating") return false;
-    if (this._showMain && this._graphPhaseFor(s) === "heatup") return true;
     const layout = this._effectiveLayout(s);
+    if (this._showMain) {
+      // Dashboard: the graph and the "ready at" line under the bar.
+      if (layout === "status-dashboard") return true;
+      // Hero: only the graph.
+      if (layout === "thermostat-hero" && this._graphPhaseFor(s) === "heatup")
+        return true;
+    }
     if (layout !== "compact" && this._showStatus) return true;
     const keys = this._shownItemKeys(layout);
     if (keys.includes("eta")) return true;
@@ -1132,6 +1131,14 @@ export class SaunaCard extends LitElement {
     return (keys ?? []).filter(isBadgeItemKey);
   }
 
+  /**
+   * Find when the running session started when the card did not see it start:
+   * a reload, or a session started from the app or the device panel. The
+   * running entity's history is the most direct evidence: heat_on is on
+   * whoever started it, the power switch/climate covers card-started sessions.
+   * Runs once per session; without a hit the graph falls back to the last
+   * continuous warm-up and draws no forecast.
+   */
   private _maybeFetchSessionStart(s: SaunaState, now: number): void {
     const entityId =
       s.entities.heating ?? s.entities.power ?? s.entities.thermostat;

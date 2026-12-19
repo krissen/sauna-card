@@ -3012,30 +3012,52 @@ describe("session start lookup gating", () => {
         "binary_sensor.heat",
     ).length;
 
-  for (const showMain of [true, false]) {
-    for (const showStatus of [true, false]) {
-      for (const etaTile of [true, false]) {
-        it(`show_main ${showMain ? "on" : "off"} × show_status ${
-          showStatus ? "on" : "off"
-        } × eta tile ${etaTile ? "chosen" : "not chosen"}`, async () => {
-          const callWS = vi.fn().mockResolvedValue({ "sensor.cur": [] });
-          const card = new SaunaCard();
-          card.setConfig({
-            type: "custom:sauna-card",
-            show_main: showMain,
-            show_status: showStatus,
-            dashboard_tiles: etaTile ? ["eta"] : ["humidity"],
-          });
-          document.body.appendChild(card);
-          card.hass = graphHass("on", "on", 60, { callWS });
-          await card.updateComplete;
-          await new Promise((r) => setTimeout(r, 0));
-          // Any surface showing the ready time needs the start; none does not.
-          expect(startCalls(callWS)).toBe(
-            showMain || showStatus || etaTile ? 1 : 0,
-          );
-          card.remove();
-        });
+  const LAYOUTS = ["status-dashboard", "thermostat-hero", "compact"] as const;
+
+  for (const layout of LAYOUTS) {
+    for (const showMain of [true, false]) {
+      for (const showGraph of [true, false]) {
+        for (const showStatus of [true, false]) {
+          for (const etaTile of [true, false]) {
+            // What the ready time is shown on, per layout:
+            // - dashboard: the graph and the "ready at" line under the bar
+            //   (both in the main area), the header badge, an eta tile.
+            // - hero: the graph (main area), the header badge, an eta tile.
+            // - compact: no main area and no header badge; only an eta slot.
+            const expected =
+              layout === "compact"
+                ? etaTile
+                : layout === "status-dashboard"
+                  ? showMain || showStatus || etaTile
+                  : (showMain && showGraph) || showStatus || etaTile;
+            it(`${layout} × show_main ${showMain ? "on" : "off"} × graph ${
+              showGraph ? "on" : "off"
+            } × show_status ${showStatus ? "on" : "off"} × eta ${
+              etaTile ? "chosen" : "not chosen"
+            } → lookup ${expected ? "yes" : "no"}`, async () => {
+              const callWS = vi.fn().mockResolvedValue({ "sensor.cur": [] });
+              const card = new SaunaCard();
+              card.setConfig({
+                type: "custom:sauna-card",
+                layout,
+                show_main: showMain,
+                show_heatup_graph: showGraph,
+                show_status: showStatus,
+                dashboard_tiles: etaTile ? ["eta"] : ["humidity"],
+                hero_items: etaTile ? ["eta"] : ["humidity"],
+                compact_slots: etaTile
+                  ? { left: "status", mid: "name", right: "eta" }
+                  : { left: "status", mid: "name", right: "current_temp" },
+              });
+              document.body.appendChild(card);
+              card.hass = graphHass("on", "on", 60, { callWS });
+              await card.updateComplete;
+              await new Promise((r) => setTimeout(r, 0));
+              expect(startCalls(callWS)).toBe(expected ? 1 : 0);
+              card.remove();
+            });
+          }
+        }
       }
     }
   }
