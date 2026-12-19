@@ -482,6 +482,52 @@ describe("cost items in the card", () => {
     expect(tileValues(card)).toEqual(["12 kr"]);
   });
 
+  it("removes a period's amount on an empty answer, and brings it back", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 5, 17, 12));
+    const ws = deferredWS({ "history/history_during_period": {} });
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      cost_entities: { total: TOTAL },
+      dashboard_tiles: ["cost_month"],
+    });
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = makeHass({
+      callWS: ws.callWS,
+      sensors: { [TOTAL]: { state: "100", unit: "SEK" } },
+    });
+    await card.updateComplete;
+    ws.resolve(0, { change: 7 });
+    await vi.advanceTimersByTimeAsync(0);
+    await card.updateComplete;
+    expect(tileValues(card)).toEqual(["7 kr"]);
+
+    // The total moves; the new answer is successful but has no amount.
+    card.hass = makeHass({
+      callWS: ws.callWS,
+      sensors: { [TOTAL]: { state: "120", unit: "SEK" } },
+    });
+    await card.updateComplete;
+    await vi.advanceTimersByTimeAsync(10_000); // request throttle
+    ws.resolve(1, { change: null });
+    await vi.advanceTimersByTimeAsync(0);
+    await card.updateComplete;
+    expect(tileValues(card)).toEqual([]); // never the old amount
+
+    card.hass = makeHass({
+      callWS: ws.callWS,
+      sensors: { [TOTAL]: { state: "130", unit: "SEK" } },
+    });
+    await card.updateComplete;
+    await vi.advanceTimersByTimeAsync(10_000);
+    ws.resolve(2, { change: 12 });
+    await vi.advanceTimersByTimeAsync(0);
+    await card.updateComplete;
+    expect(tileValues(card)).toEqual(["12 kr"]);
+  });
+
   it("hides a period when the month shifts, even if the refetch fails", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 5, 30, 23, 59, 30));

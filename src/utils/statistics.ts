@@ -35,26 +35,39 @@ export function statisticRequest(
 }
 
 /**
- * Fetch the change of one statistic over one period, or null when it cannot be
- * read (no websocket support, the statistic has no value, or the call fails).
- * Callers treat null as "no value", never as zero.
+ * The outcome of reading one statistic: a finite value, a successful answer
+ * without one, or a request that could not be made (transport error, or no
+ * websocket support). The three are kept apart in the return value so a caller
+ * can react differently: an error keeps the last amount, an empty answer
+ * removes it.
+ */
+export type StatisticChange =
+  | { status: "value"; value: number }
+  | { status: "empty" }
+  | { status: "error" };
+
+/**
+ * Fetch the change of one statistic over one period. Never throws: a failed
+ * request is `error`, a successful answer without a finite number is `empty`.
  */
 export async function fetchStatisticChange(
   hass: Hass | undefined,
   statisticId: string,
   period: StatisticPeriod,
-): Promise<number | null> {
-  if (!hass?.callWS) return null;
+): Promise<StatisticChange> {
+  if (!hass?.callWS) return { status: "error" };
   let res: { change?: number | null } | undefined;
   try {
     res = await hass.callWS<{ change?: number | null } | undefined>(
       statisticRequest(statisticId, period),
     );
   } catch {
-    return null;
+    return { status: "error" };
   }
   const change = res?.change;
-  return typeof change === "number" && Number.isFinite(change) ? change : null;
+  return typeof change === "number" && Number.isFinite(change)
+    ? { status: "value", value: change }
+    : { status: "empty" };
 }
 
 /**
@@ -202,7 +215,7 @@ export class StatisticTracker {
   ): void {
     if (this._disposed) return;
     this._hass = hass;
-    if (!query || !hass?.callWS) {
+    if (!query) {
       this._clear(slotId);
       return;
     }
@@ -275,6 +288,9 @@ export class StatisticTracker {
       if (had) this._onUpdate();
     }
     slot.desired = `${identity}|${slot.query.token ?? ""}`;
+    // Without websocket support there is nothing to fetch; the identity check
+    // above still dropped a value from an older period.
+    if (!this._hass?.callWS) return;
     if (slot.desired === slot.fired || slot.inflight !== undefined) return;
     const wait = this._minInterval - (now - slot.lastFetchAt);
     if (wait > 0) {
@@ -321,13 +337,20 @@ export class StatisticTracker {
         this._maybeFetch(slotId, slot, Date.now());
         return;
       }
-      if (v === null) {
-        // An error keeps the last known value for this period (never zero).
+      if (v.status === "error") {
+        // Transport error (or no websocket): keep the last known value.
         slot.failed = true;
       } else {
+        // The request succeeded: an empty answer is not a failure.
         slot.failed = false;
-        if (v !== slot.value) {
-          slot.value = v;
+        if (v.status === "empty") {
+          // No number to show: remove the amount and redraw.
+          if (slot.value !== undefined) {
+            slot.value = undefined;
+            this._onUpdate();
+          }
+        } else if (v.value !== slot.value) {
+          slot.value = v.value;
           this._onUpdate();
         }
       }

@@ -52,7 +52,7 @@ describe("fetchStatisticChange", () => {
       await fetchStatisticChange(hassWith(callWS), "sensor.cost_total", {
         calendar: "month",
       }),
-    ).toBe(12.5);
+    ).toEqual({ status: "value", value: 12.5 });
     expect(callWS).toHaveBeenCalledWith(
       statisticRequest("sensor.cost_total", { calendar: "month" }),
     );
@@ -62,31 +62,37 @@ describe("fetchStatisticChange", () => {
     const callWS = vi.fn().mockResolvedValue({ change: 0 });
     expect(
       await fetchStatisticChange(hassWith(callWS), "sensor.t", { days: 7 }),
-    ).toBe(0);
+    ).toEqual({ status: "value", value: 0 });
   });
 
-  it("returns null without websocket support", async () => {
+  it("reports an error without websocket support", async () => {
     expect(
       await fetchStatisticChange(undefined, "sensor.t", { days: 7 }),
-    ).toBeNull();
+    ).toEqual({ status: "error" });
     expect(
       await fetchStatisticChange(hassWith(), "sensor.t", { days: 7 }),
-    ).toBeNull();
+    ).toEqual({ status: "error" });
   });
 
-  it("returns null when the call rejects", async () => {
+  it("reports an error when the call rejects", async () => {
     const callWS = vi.fn().mockRejectedValue(new Error("boom"));
     expect(
       await fetchStatisticChange(hassWith(callWS), "sensor.t", { days: 7 }),
-    ).toBeNull();
+    ).toEqual({ status: "error" });
   });
 
-  it("returns null when the statistic has no change", async () => {
-    for (const res of [undefined, {}, { change: null }, { change: "x" }]) {
+  it("reports an empty answer when the statistic has no change", async () => {
+    for (const res of [
+      undefined,
+      {},
+      { change: null },
+      { change: "x" },
+      { change: NaN },
+    ]) {
       const callWS = vi.fn().mockResolvedValue(res);
       expect(
         await fetchStatisticChange(hassWith(callWS), "sensor.t", { days: 7 }),
-      ).toBeNull();
+      ).toEqual({ status: "empty" });
     }
   });
 });
@@ -787,7 +793,9 @@ describe("StatisticTracker period shift matrix", () => {
         expect(tr.value("s")).toBe(9);
       } else {
         // No shift: the answer applies, and an error keeps the last value.
-        expect(tr.value("s")).toBe(outcome === "value" ? 9 : 5);
+        expect(tr.value("s")).toBe(
+          outcome === "value" ? 9 : outcome === "error" ? 5 : undefined,
+        );
         expect(ws.calls()).toBe(2);
       }
       tr.dispose();
@@ -818,13 +826,131 @@ describe("StatisticTracker period shift matrix", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(tr.value("s")).toBe(outcome === "value" ? 9 : undefined);
     } else {
-      // A rolling window has no shift: the value stays while refetching and
-      // survives an error.
+      // A rolling window has no shift: the value stays while refetching, an
+      // empty answer removes it and an error keeps it.
       expect(tr.value("s")).toBe(5);
       answer(ws, 1, outcome);
       await vi.advanceTimersByTimeAsync(0);
-      expect(tr.value("s")).toBe(outcome === "value" ? 9 : 5);
+      expect(tr.value("s")).toBe(
+        outcome === "value" ? 9 : outcome === "error" ? 5 : undefined,
+      );
     }
     tr.dispose();
   });
+});
+
+// ---- answer kinds ----
+//
+// {previous value, none} x {number, 0, change null, change missing, undefined,
+// NaN, thrown error, no callWS} x {same period, after a period shift}: a finite
+// answer sets the amount, a successful answer without one removes it, a
+// transport error (or no websocket) keeps it, and every answered request
+// schedules the next refresh.
+
+type AnswerKind =
+  | "number"
+  | "zero"
+  | "null"
+  | "missing"
+  | "undefined"
+  | "nan"
+  | "throw"
+  | "noWS";
+
+const ANSWER_KINDS: AnswerKind[] = [
+  "number",
+  "zero",
+  "null",
+  "missing",
+  "undefined",
+  "nan",
+  "throw",
+  "noWS",
+];
+
+const ANSWER_CASES: Array<[boolean, AnswerKind, boolean]> = [];
+for (const prev of [true, false]) {
+  for (const kind of ANSWER_KINDS) {
+    for (const shift of [false, true]) ANSWER_CASES.push([prev, kind, shift]);
+  }
+}
+
+describe("StatisticTracker answer kinds", () => {
+  it.each(ANSWER_CASES)(
+    "previous %s, answer %s, shift %s",
+    async (prev, kind, shift) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 5, 17, 12));
+      const ws = deferredWS();
+      const updates: number[] = [];
+      const tr = new StatisticTracker(() => updates.push(1), {
+        minInterval: 0,
+        refreshInterval: 60_000,
+      });
+      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+      const q = {
+        statisticId: "sensor.total",
+        period: { calendar: "week" } as StatisticPeriod,
+      };
+      if (prev) {
+        tr.sync(hass, "s", q);
+        ws.resolve(0, { change: 5 });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(tr.value("s")).toBe(5);
+      }
+      if (shift) {
+        // Another week: a previous value is dropped and notifies once.
+        vi.setSystemTime(new Date(2026, 5, 24, 12));
+      }
+      updates.length = 0;
+      tr.sync(hass, "s", prev && !shift ? { ...q, token: "2" } : q);
+      const shiftUpdates = prev && shift ? 1 : 0;
+      expect(updates.length).toBe(shiftUpdates);
+      expect(tr.value("s")).toBe(prev && !shift ? 5 : undefined);
+
+      if (kind === "noWS") {
+        // No websocket: nothing to fetch, and a current value stays.
+        tr.sync(hassWith(undefined), "s", q);
+        expect(tr.value("s")).toBe(prev && !shift ? 5 : undefined);
+        expect(updates.length).toBe(shiftUpdates);
+        tr.dispose();
+        return;
+      }
+
+      const call = ws.calls() - 1;
+      if (kind === "throw") ws.reject(call, new Error("boom"));
+      else if (kind === "number") ws.resolve(call, { change: 9 });
+      else if (kind === "zero") ws.resolve(call, { change: 0 });
+      else if (kind === "null") ws.resolve(call, { change: null });
+      else if (kind === "missing") ws.resolve(call, {});
+      else if (kind === "undefined") ws.resolve(call, undefined);
+      else ws.resolve(call, { change: NaN });
+      await vi.advanceTimersByTimeAsync(0);
+
+      const expected =
+        kind === "number"
+          ? 9
+          : kind === "zero"
+            ? 0
+            : kind === "throw" && prev && !shift
+              ? 5
+              : undefined;
+      expect(tr.value("s")).toBe(expected);
+      const answerUpdates =
+        kind === "number" || kind === "zero"
+          ? 1
+          : kind === "throw"
+            ? 0
+            : prev && !shift
+              ? 1
+              : 0;
+      expect(updates.length).toBe(shiftUpdates + answerUpdates);
+
+      // The next refresh is scheduled: one more request after the interval.
+      const calls = ws.calls();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(ws.calls()).toBe(calls + 1);
+      tr.dispose();
+    },
+  );
 });
