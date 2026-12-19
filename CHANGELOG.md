@@ -10,6 +10,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **Smart preheat confirmation.** Choosing a date or time could start
   the preheat directly; now the Schedule button is required. Refs #42,
   thanks to @g33km4n for the report and the fix.
+- **Temperatures in Home Assistant's unit.** The card and badge now read every
+  temperature in the unit its source reports (a sensor's own unit, or Home
+  Assistant's for climate attributes and unit-less sensors) and keep the
+  internal state in °C, so thresholds, the hold latch and the graph compare
+  like with like. Values display in Home Assistant's unit (the hero
+  temperature shows C or F, the trend converts with 1.8, graph aria texts
+  included), the stepper keeps whole °C (3 °C ≈ 5 °F in a °F house), and
+  `climate.set_temperature` speaks the thermostat's unit while
+  `set_session`/`ready_at` keep whole °C. Starting a session with a target in
+  °F could previously request the wrong temperature. Refs #41, thanks to
+  @jcotney for the report.
+
+### Changed
+- **Heads-up for Fahrenheit users:** `cooldown_target_temp` is now interpreted
+  in Home Assistant's unit. If you have °F and set the value in °C, change it
+  (for example 25 becomes 77). °C users are unaffected.
 
 ## [0.4.1] - 2026-11-05
 
