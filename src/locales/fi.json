@@ -191,7 +191,7 @@
   "month_table.sessions": "Kerrat",
   "month_table.energy": "Kulutus",
   "month_table.cost": "Kustannus",
-  "month_table.cost_per_session": "Kustannus per saunomiskerta",
+  "month_table.cost_per_session": "Kustannus per kerta",
   "month_table.sauna_time": "Saunomisaika",
   "month_table.partial": "(toistaiseksi)",
   "editor.month_table": "Kuukausitaulukko",
