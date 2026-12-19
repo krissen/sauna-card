@@ -3,43 +3,71 @@ import { entityUnit, toHours, toKWh, toWatt } from "../../src/utils/units";
 import { buildSaunaState } from "../../src/adapters/build-state";
 import type { Hass } from "../../src/types";
 
-describe("toKWh", () => {
-  it("converts the Wh family to kWh", () => {
-    expect(toKWh(1234500, "Wh")).toBe(1234.5);
-    expect(toKWh(2, "MWh")).toBe(2000);
-    expect(toKWh(5, "kWh")).toBe(5);
-    expect(toKWh(3600, "kJ")).toBe(1);
+describe("unit conversion", () => {
+  // Every factor checked by hand from the definitions
+  // (1 kWh = 3.6 MJ = 3.6e6 J, 1 GJ = 1e9 J, 1 h = 3600 s = 3.6e6 ms).
+  const ENERGY: Array<[string, number, number]> = [
+    ["J", 3_600_000, 1],
+    ["kJ", 3600, 1],
+    ["MJ", 3.6, 1],
+    ["GJ", 3.6, 1000],
+    ["mWh", 1_000_000, 1],
+    ["Wh", 1000, 1],
+    ["kWh", 2, 2],
+    ["MWh", 0.5, 500],
+    ["GWh", 0.25, 250_000],
+    ["TWh", 1, 1e9],
+  ];
+  for (const [unit, value, expected] of ENERGY) {
+    it(`energy ${value} ${unit} = ${expected} kWh`, () => {
+      expect(toKWh(value, unit)).toBeCloseTo(expected, 9);
+    });
+  }
+
+  // 1 W = 1e3 mW = 1e-3 kW = 1e-6 MW = 1e-9 GW = 1e-12 TW.
+  const POWER: Array<[string, number, number]> = [
+    ["mW", 5000, 5],
+    ["W", 42, 42],
+    ["kW", 6.8, 6800],
+    ["MW", 2, 2e6],
+    ["GW", 0.3, 3e8],
+    ["TW", 0.002, 2e9],
+  ];
+  for (const [unit, value, expected] of POWER) {
+    it(`power ${value} ${unit} = ${expected} W`, () => {
+      expect(toWatt(value, unit)).toBeCloseTo(expected, 9);
+    });
+  }
+
+  // 1 h = 3600 s = 3.6e6 ms = 3.6e9 µs.
+  const TIME: Array<[string, number, number]> = [
+    ["µs", 3.6e9, 1],
+    ["ms", 3.6e6, 1],
+    ["s", 7200, 2],
+    ["min", 90, 1.5],
+    ["h", 2.5, 2.5],
+    ["d", 2, 48],
+    ["w", 1, 168],
+  ];
+  for (const [unit, value, expected] of TIME) {
+    it(`time ${value} ${unit} = ${expected} h`, () => {
+      expect(toHours(value, unit)).toBeCloseTo(expected, 9);
+    });
+  }
+
+  it("an unreadable unit is hidden, not shown as kWh, W or hours", () => {
+    expect(toKWh(5, "banan")).toBeUndefined();
+    expect(toWatt(5, "banan")).toBeUndefined();
+    expect(toHours(5, "banan")).toBeUndefined();
+    // A month or a year has no fixed length.
+    expect(toHours(1, "mo")).toBeUndefined();
+    expect(toHours(1, "y")).toBeUndefined();
   });
 
-  it("passes an unknown or absent unit through", () => {
+  it("an absent unit passes the value through", () => {
     expect(toKWh(5, undefined)).toBe(5);
-    expect(toKWh(5, "banan")).toBe(5);
-  });
-});
-
-describe("toWatt", () => {
-  it("converts power to W", () => {
-    expect(toWatt(6.8, "kW")).toBe(6800);
-    expect(toWatt(6800, "W")).toBe(6800);
-    expect(toWatt(2, "MW")).toBe(2_000_000);
-  });
-
-  it("passes an unknown or absent unit through", () => {
     expect(toWatt(5, undefined)).toBe(5);
-    expect(toWatt(5, "banan")).toBe(5);
-  });
-});
-
-describe("toHours", () => {
-  it("converts durations to hours", () => {
-    expect(toHours(90, "min")).toBe(1.5);
-    expect(toHours(3600, "s")).toBe(1);
-    expect(toHours(2, "h")).toBe(2);
-  });
-
-  it("passes an unknown or absent unit through", () => {
     expect(toHours(5, undefined)).toBe(5);
-    expect(toHours(5, "banan")).toBe(5);
   });
 });
 

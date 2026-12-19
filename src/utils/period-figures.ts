@@ -17,8 +17,9 @@ export interface FigureOptions<K extends string> {
   period: StatisticPeriod;
   /** Display units to request, keyed by unit class. */
   units?: Record<string, string>;
-  /** Convert a directly read sensor value into display units. */
-  convert?: (value: number, entityId: string) => number;
+  /** Convert a directly read sensor value into display units. Undefined hides
+   * the value (an unreadable unit). */
+  convert?: (value: number, entityId: string) => number | undefined;
   /** What the integration offers for this figure, used only when no own total
    * is chosen. `direct` is a fallback shown when no statistic answers. */
   fallback?: {
