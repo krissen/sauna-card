@@ -1221,3 +1221,225 @@ describe("LastSessionController Codex cases", () => {
     c.dispose();
   });
 });
+
+describe("a history answer the counter increase makes unusable", () => {
+  const H = 3600_000;
+  const T0 = Date.UTC(2026, 5, 17, 19, 10, 0);
+
+  // {answer before the increase, after} x {same length as yesterday, new}
+  // x {the recorder catches up at the next attempt, never}.
+  for (const order of [
+    "answer before the increase",
+    "answer after the increase",
+  ] as const)
+    for (const len of ["same length as yesterday", "new length"] as const)
+      for (const recorder of ["catches up", "never"] as const)
+        it(`${order}, ${len}, recorder ${recorder}`, async () => {
+          const c = new LastSessionController(() => {});
+          try {
+            let clock = T0;
+            vi.spyOn(Date, "now").mockImplementation(() => clock);
+            const duration = len === "same length as yesterday" ? 30 : 120;
+            // Yesterday's pass: 30 minutes, a day back. The new pass ends at
+            // the increase and is as long as the integration says.
+            const yOff = T0 - 24 * H;
+            const yOn = yOff - 30 * 60_000;
+            const newOn = T0 - duration * 60_000;
+            let rows = [
+              { s: "on", lu: yOn / 1000 },
+              { s: "off", lu: yOff / 1000 },
+            ];
+            let held: ((v: unknown) => void) | undefined;
+            let hold = true;
+            const callWS = vi.fn((msg: HassWsMessage) => {
+              if (msg.type === "history/history_during_period") {
+                const answer = { [HEAT]: [...rows] };
+                if (hold) {
+                  hold = false;
+                  return new Promise((r) => {
+                    held = r;
+                  });
+                }
+                return Promise.resolve(answer);
+              }
+              return Promise.resolve({});
+            });
+            const hass = {
+              states: {
+                [HEAT]: { entity_id: HEAT, state: "off", attributes: {} },
+                [DURATION]: {
+                  entity_id: DURATION,
+                  state: String(duration),
+                  attributes: {},
+                  // Fixed: only a retry can explain a second ask.
+                  last_updated: new Date(T0 - 3 * H).toISOString(),
+                },
+                [COUNT]: { entity_id: COUNT, state: "5", attributes: {} },
+              },
+              callWS,
+            } as unknown as Hass;
+            const state = stateWith({
+              lastSessionDuration: duration,
+              entities: {
+                heating: HEAT,
+                lastSessionDuration: DURATION,
+                records: COUNT,
+              },
+            });
+            const run = (): void =>
+              c.sync(hass, state, new Set(["start", "end"]), { lang: "en" });
+            const asks = (): number =>
+              callWS.mock.calls.filter(
+                (m) =>
+                  (m[0] as HassWsMessage).type ===
+                  "history/history_during_period",
+              ).length;
+            const settle = async (): Promise<void> => {
+              for (let i = 0; i < 5; i++) await flush();
+            };
+            run();
+            await flush();
+            const increase = async (): Promise<void> => {
+              (hass.states[COUNT] as { state: string }).state = "6";
+              run();
+              await settle();
+            };
+            if (order === "answer before the increase") {
+              held!({ [HEAT]: [...rows] });
+              await settle();
+              await increase();
+            } else {
+              await increase();
+              held!({ [HEAT]: [...rows] });
+              await settle();
+            }
+            // The previous pass is never shown once the increase is known.
+            expect(c.snapshot.start).not.toBe(yOn);
+            const atIncrease = asks();
+            if (recorder === "catches up") {
+              rows = [
+                ...rows,
+                { s: "on", lu: newOn / 1000 },
+                { s: "off", lu: T0 / 1000 },
+              ];
+            }
+            const counts: number[] = [];
+            for (let step = 1; step <= 36; step++) {
+              clock += 5 * 60_000;
+              run();
+              await settle();
+              expect(c.snapshot.start).not.toBe(yOn);
+              if (step % 12 === 0) counts.push(asks());
+            }
+            if (recorder === "catches up") {
+              // Exact times, in the same controller: no reload.
+              expect(c.snapshot.start).toBe(newOn);
+              expect(c.snapshot.end).toBe(T0);
+              expect(c.snapshot.approximate).toBe(false);
+            } else {
+              // Bounded like an empty answer: it stops, and it did retry.
+              expect(counts[2]).toBe(counts[1]);
+              expect(counts[2]).toBeLessThanOrEqual(16);
+              expect(counts[2]).toBeGreaterThan(atIncrease);
+            }
+          } finally {
+            c.dispose();
+            vi.restoreAllMocks();
+          }
+        });
+});
+
+describe("resolveLastSession: every combination", () => {
+  const H = 3600_000;
+  const base = Date.parse("2026-06-17T12:00:00Z");
+  const windowEndingAt = (end: number, len = 30): SessionWindow => ({
+    start: end - len * 60_000,
+    end,
+    costStart: end - len * 60_000,
+    costEnd: end,
+    approximate: false,
+  });
+
+  const exactKinds = ["missing", "right", "yesterday's"] as const;
+  const exactForKinds = ["same", "other"] as const;
+  const sourceKinds = ["mapped", "none"] as const;
+  const answeredKinds = ["answered", "unanswered"] as const;
+  const hourKinds = ["hour", "no hour"] as const;
+  const lengthKinds = ["length", "no length"] as const;
+  const increaseKinds = ["increase seen", "no increase"] as const;
+
+  for (const exactKind of exactKinds)
+    for (const exactForKind of exactForKinds)
+      for (const sourceKind of sourceKinds)
+        for (const answeredKind of answeredKinds)
+          for (const hourKind of hourKinds)
+            for (const lengthKind of lengthKinds)
+              for (const increaseKind of increaseKinds)
+                it(`exact ${exactKind}, exactFor ${exactForKind}, source ${sourceKind}, ${answeredKind}, ${hourKind}, ${lengthKind}, ${increaseKind}`, () => {
+                  const duration = lengthKind === "length" ? 30 : undefined;
+                  const increaseAt =
+                    increaseKind === "increase seen" ? base : undefined;
+                  // Right: the pass the counter counted, ending at the
+                  // increase. Yesterday's: five hours earlier, 30 minutes.
+                  const exact =
+                    exactKind === "missing"
+                      ? undefined
+                      : exactKind === "right"
+                        ? windowEndingAt(base + 10 * 60_000)
+                        : windowEndingAt(base - 5 * H);
+                  const f: LastSessionFacts = {
+                    exact,
+                    exactFor: exactForKind === "same" ? duration : 45,
+                    historySource: sourceKind === "mapped",
+                    historyAnswered: answeredKind === "answered",
+                    increaseHour: hourKind === "hour" ? base - H : undefined,
+                    duration,
+                    increaseAt,
+                  };
+
+                  // The rule, on its own: the exact window shows only when
+                  // it was matched with the current length and it cannot end
+                  // before the increase (the pass runs back from it by at
+                  // least the length, or twice its own span without one,
+                  // plus five minutes). Else, once the history is settled
+                  // (answered, or no source at all), a known hour and length
+                  // give the approximate window. Else nothing shows, and the
+                  // increase lookup is needed exactly when the history is
+                  // settled and no hour is known.
+                  const exactShown =
+                    exact !== undefined &&
+                    f.exactFor === duration &&
+                    (increaseAt === undefined ||
+                      exact.end >
+                        increaseAt -
+                          ((duration ??
+                            (2 * (exact.end - exact.start)) / 60_000) +
+                            5) *
+                            60_000);
+                  const settled = f.historyAnswered || !f.historySource;
+                  const counterShown =
+                    !exactShown &&
+                    settled &&
+                    f.increaseHour !== undefined &&
+                    duration !== undefined;
+
+                  const plan = resolveLastSession(f);
+                  expect(plan.historyUsable).toBe(exactShown);
+                  expect(plan.needIncrease).toBe(
+                    !exactShown &&
+                      !counterShown &&
+                      settled &&
+                      f.increaseHour === undefined,
+                  );
+                  if (exactShown) expect(plan.window).toEqual(exact);
+                  else if (counterShown) {
+                    expect(plan.window?.approximate).toBe(true);
+                    expect(plan.window?.end).toBe(
+                      f.increaseHour! + 30 * 60_000,
+                    );
+                    expect(plan.window?.start).toBe(
+                      f.increaseHour! + 30 * 60_000 - duration! * 60_000,
+                    );
+                  } else expect(plan.window).toBeUndefined();
+                });
+});

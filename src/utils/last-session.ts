@@ -367,8 +367,12 @@ export class LastSessionController {
       count > this._countSeen
     ) {
       this._increaseAt = this._now;
-      // Everything held was for the session that just ended.
+      // Everything held was for the session that just ended, and the retry
+      // horizon starts over from here.
       this._exact = undefined;
+      this._emptySince = undefined;
+      // The answered key may have shown the previous session: settle it again.
+      if (this._historyKey === this._currentHistoryKey()) this._settleHistory();
     }
     this._countSeen = count;
   }
@@ -466,12 +470,6 @@ export class LastSessionController {
           answer.status === "value" && !waitingForLength
             ? pickSession(mergeSessions(answer.value.sessions), duration)
             : undefined;
-        if (
-          !waitingForLength &&
-          (answer.status === "empty" || match === undefined)
-        ) {
-          this._retryUnusable(key);
-        }
         const energyId = this._state?.entities.energy;
         const wantEnergy = this._state?.lastSessionEnergy;
         if (match && durId === undefined && wantEnergy !== undefined) {
@@ -494,6 +492,7 @@ export class LastSessionController {
           this._exact = windowOf(match);
           this._exactFor = duration;
         }
+        this._settleHistory(match);
       }
       this._resync?.();
       this._onUpdate();
@@ -512,6 +511,38 @@ export class LastSessionController {
       this._now - this._emptySince > EMPTY_RETRY_HORIZON_MS
         ? { key, retryAt: Infinity }
         : { key, retryAt: this._now + RETRY_MS };
+  }
+
+  /**
+   * Decide what an answered history key is worth, at the two events that can
+   * change it: a history answer and a counter increase (never on an ordinary
+   * sync). A usable session, or one still waiting on something (the energy
+   * check, the length value, or a pass with nothing to check it against) is
+   * settled; anything else gets the bounded retry.
+   */
+  private _settleHistory(match?: SwitchSession): void {
+    // Only the key that was answered: a newer one is fetched normally.
+    const key = this._historyKey;
+    if (key === undefined || key !== this._currentHistoryKey()) return;
+    if (resolveLastSession(this._facts()).historyUsable) {
+      this._historyAttempt = { key, retryAt: Infinity };
+      return;
+    }
+    const state = this._state;
+    const waitingForLength =
+      state?.entities.lastSessionDuration !== undefined &&
+      state?.lastSessionDuration === undefined;
+    const cannotCheck =
+      this._candidate !== undefined ||
+      (match !== undefined &&
+        state?.entities.lastSessionDuration === undefined &&
+        state?.lastSessionEnergy !== undefined &&
+        state?.entities.energy === undefined);
+    if (waitingForLength || cannotCheck) {
+      this._historyAttempt = { key, retryAt: Infinity };
+      return;
+    }
+    this._retryUnusable(key);
   }
 
   /**
@@ -571,10 +602,8 @@ export class LastSessionController {
         cand.tries += 1;
         if (cand.tries >= MAX_INCREASE_TRIES) {
           this._candidate = undefined;
-          // Nothing usable from this history answer: the same bounded
-          // retry as an empty one.
-          const key = this._currentHistoryKey();
-          if (key !== undefined) this._retryUnusable(key);
+          // Nothing usable from this history answer: settle it again.
+          this._settleHistory();
         } else cand.retryAt = this._now + RETRY_MS;
       }
       this._resync?.();
