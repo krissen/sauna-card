@@ -2728,4 +2728,96 @@ describe("show_main", () => {
     expect(callWS).not.toHaveBeenCalled();
     card.remove();
   });
+
+  // ---- show_status: the header badge, independent of show_main ----
+
+  for (const layout of LAYOUTS) {
+    for (const showMain of [false, true]) {
+      for (const showStatus of [undefined, true, false] as const) {
+        const statusName =
+          showStatus === undefined ? "omitted" : showStatus ? "on" : "off";
+        it(`show_status matrix: ${layout} × show_main ${showMain ? "on" : "off"} × show_status ${statusName}`, async () => {
+          const extra: Record<string, unknown> = {
+            dashboard_tiles: ["current_temp"],
+            hero_items: ["current_temp"],
+          };
+          if (showStatus !== undefined) extra.show_status = showStatus;
+          const card = await mount(layout, showMain, fullHass(), extra);
+          if (layout === "compact") {
+            // Compact has no header badge (status is a slot): no effect here.
+            expect(q(card, ".head")).toBeNull();
+            expect(q(card, ".badge")).toBeNull();
+          } else {
+            expect(q(card, ".head .title")).toBeTruthy();
+            if (showStatus === false) expect(q(card, ".badge")).toBeNull();
+            else expect(q(card, ".badge")).toBeTruthy();
+          }
+          card.remove();
+        });
+      }
+    }
+  }
+
+  it("keeps the status tile when the header badge is hidden", async () => {
+    const dash = await mount("status-dashboard", true, fullHass(), {
+      show_status: false,
+      dashboard_tiles: ["status"],
+    });
+    expect(q(dash, ".badge")).toBeNull();
+    expect(q(dash, ".tiles")?.textContent).toContain("Status");
+    dash.remove();
+
+    const hero = await mount("thermostat-hero", true, fullHass(), {
+      show_status: false,
+      hero_items: ["status"],
+    });
+    expect(q(hero, ".badge")).toBeNull();
+    expect(q(hero, ".tiles")?.textContent).toContain("Status");
+    hero.remove();
+  });
+
+  it("keeps the remote-off behaviour when the header badge is hidden", async () => {
+    // A compact action still reshapes the card.
+    const compact = await mount(
+      "status-dashboard",
+      true,
+      fullHass({ remote: "off" }),
+      { show_status: false, remote_off_action: "compact" },
+    );
+    expect(q(compact, ".compact")).toBeTruthy();
+    compact.remove();
+
+    // disable_start still disables the start button.
+    const blocked = await mount(
+      "status-dashboard",
+      true,
+      fullHass({ remote: "off" }),
+      { show_status: false, remote_off_action: "disable_start" },
+    );
+    expect(q(blocked, ".badge")).toBeNull();
+    expect(
+      (q(blocked, ".cta button") as HTMLButtonElement | null)?.disabled,
+    ).toBe(true);
+    blocked.remove();
+
+    // The door warning still shows.
+    const door = await mount(
+      "status-dashboard",
+      true,
+      fullHass({ climate: "heat", door: "on" }),
+      { show_status: false },
+    );
+    expect(q(door, ".warn")).toBeTruthy();
+    door.remove();
+  });
+
+  it("accepts a boolean show_status and rejects other types", () => {
+    const card = new SaunaCard();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", show_status: false }),
+    ).not.toThrow();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", show_status: "no" }),
+    ).toThrow();
+  });
 });

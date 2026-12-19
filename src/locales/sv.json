@@ -91,6 +91,7 @@
   "editor.name": "Namn",
   "editor.layout": "Layout",
   "editor.show_main": "Visa huvudtemperatur och kontroller",
+  "editor.show_status": "Visa statusmärke",
   "editor.language": "Språk",
   "editor.device": "Enhet",
   "editor.auto": "Automatiskt",

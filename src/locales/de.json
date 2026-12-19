@@ -91,6 +91,7 @@
   "editor.name": "Name",
   "editor.layout": "Layout",
   "editor.show_main": "Haupttemperatur und Bedienelemente anzeigen",
+  "editor.show_status": "Statusanzeige anzeigen",
   "editor.language": "Sprache",
   "editor.device": "Gerät",
   "editor.auto": "Automatisch",

@@ -266,7 +266,7 @@ describe("sauna-card-editor tile list", () => {
   });
 });
 
-describe("sauna-card-editor show_main", () => {
+describe("sauna-card-editor main-area options", () => {
   interface Field {
     name: string;
     selector: Record<string, unknown>;
@@ -376,6 +376,68 @@ describe("sauna-card-editor show_main", () => {
     for (const lang of ["en", "sv", "fi", "de"]) {
       const v = t("editor.show_main", lang);
       expect(v).not.toBe("editor.show_main");
+      expect(v.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("sauna-card-editor show_status", () => {
+  interface Field {
+    name: string;
+    selector: Record<string, unknown>;
+  }
+  const schema = (editor: SaunaCardEditor): Field[] =>
+    (editor as unknown as { _schema(): Field[] })._schema();
+  const names = (editor: SaunaCardEditor): string[] =>
+    schema(editor).map((f) => f.name);
+
+  it("sits directly after show_main", () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card" });
+    const list = schema(editor);
+    const i = list.findIndex((f) => f.name === "show_status");
+    expect(i).toBeGreaterThan(0);
+    expect(list[i - 1].name).toBe("show_main");
+    expect(list[i].selector).toHaveProperty("boolean");
+  });
+
+  it("is hidden in the compact layout", () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card", layout: "compact" });
+    expect(names(editor)).not.toContain("show_status");
+  });
+
+  it("stays when show_main is off (independent settings)", () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card", show_main: false });
+    expect(names(editor)).toContain("show_status");
+  });
+
+  it("keeps show_status out of the config when left on, but saves it when off", () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card" });
+    const received: SaunaCardConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      received.push((e as CustomEvent).detail.config),
+    );
+    const change = (value: Record<string, unknown>): void =>
+      (
+        editor as unknown as { _valueChanged(e: CustomEvent): void }
+      )._valueChanged(
+        new CustomEvent("value-changed", {
+          detail: { value: { type: "custom:sauna-card", ...value } },
+        }),
+      );
+    change({ show_status: true });
+    expect("show_status" in (received.at(-1)! as object)).toBe(false);
+    change({ show_status: false });
+    expect(received.at(-1)!.show_status).toBe(false);
+  });
+
+  it("is translated in all four locales", () => {
+    for (const lang of ["en", "sv", "fi", "de"]) {
+      const v = t("editor.show_status", lang);
+      expect(v).not.toBe("editor.show_status");
       expect(v.length).toBeGreaterThan(0);
     }
   });

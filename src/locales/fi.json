@@ -91,6 +91,7 @@
   "editor.name": "Nimi",
   "editor.layout": "Asettelu",
   "editor.show_main": "Näytä päälämpötila ja säätimet",
+  "editor.show_status": "Näytä tilamerkki",
   "editor.language": "Kieli",
   "editor.device": "Laite",
   "editor.auto": "Automaattinen",

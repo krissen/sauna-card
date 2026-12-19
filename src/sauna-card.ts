@@ -288,6 +288,7 @@ export class SaunaCard extends LitElement {
     }
     for (const key of [
       "show_main",
+      "show_status",
       "show_heatup_graph",
       "show_cooldown_graph",
       "cooldown_include_heatup",
@@ -361,6 +362,12 @@ export class SaunaCard extends LitElement {
    * one; compact renders none regardless and is unaffected. */
   private get _showMain(): boolean {
     return this._config.show_main !== false;
+  }
+
+  /** Whether the header status badge is shown. Compact has no header badge
+   * (its status is a slot), so this only affects the dashboard and hero. */
+  private get _showStatus(): boolean {
+    return this._config.show_status !== false;
   }
 
   private get _showPresets(): boolean {
@@ -1721,7 +1728,7 @@ export class SaunaCard extends LitElement {
     return html`<ha-card>
       <div class="head">
         <span class="title">${this._configName(s)}</span>
-        ${this._statusBadge(s)}
+        ${this._showStatus ? this._statusBadge(s) : nothing}
       </div>
       <div class="body">
         ${this._showMain
@@ -1767,7 +1774,7 @@ export class SaunaCard extends LitElement {
     return html`<ha-card>
       <div class="head">
         <span class="title">${this._configName(s)}</span>
-        ${this._statusBadge(s)}
+        ${this._showStatus ? this._statusBadge(s) : nothing}
       </div>
       <div class="body">
         ${this._showMain
@@ -1914,6 +1921,10 @@ export class SaunaCard extends LitElement {
     .title {
       font-weight: 600;
       font-size: 1.05rem;
+      /* Fill the header row so a long name uses the full width, and nothing is
+         left over when the status badge is hidden. */
+      flex: 1;
+      min-width: 0;
     }
     .head .badge {
       margin-left: auto;

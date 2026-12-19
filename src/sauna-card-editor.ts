@@ -26,6 +26,7 @@ const LABEL_KEY: Record<string, string> = {
   device_id: "editor.device",
   layout: "editor.layout",
   show_main: "editor.show_main",
+  show_status: "editor.show_status",
   controls: "editor.controls",
   show_presets: "editor.show_presets",
   show_preheat: "editor.show_preheat",
@@ -43,6 +44,7 @@ const LABEL_KEY: Record<string, string> = {
 // baked into the config (see _valueChanged).
 const DEFAULT_ON_BOOLEANS = [
   "show_main",
+  "show_status",
   "show_presets",
   "show_heatup_graph",
   "show_cooldown_graph",
@@ -174,10 +176,14 @@ export class SaunaCardEditor extends LitElement {
           },
         },
       },
-      // The main-area switch sits before the settings it governs.
+      // The main-area switch sits before the settings it governs; the status
+      // badge switch follows it and is likewise irrelevant in compact.
       ...(layout === "compact"
         ? []
-        : [{ name: "show_main", selector: { boolean: {} } }]),
+        : [
+            { name: "show_main", selector: { boolean: {} } },
+            { name: "show_status", selector: { boolean: {} } },
+          ]),
       ...(mainHidden
         ? []
         : [
@@ -631,6 +637,7 @@ export class SaunaCardEditor extends LitElement {
       // Reflect the real (on) defaults so a fresh card's toggles aren't shown
       // off just because the keys are absent (ha-form renders undefined as off).
       show_main: this._config.show_main ?? true,
+      show_status: this._config.show_status ?? true,
       show_presets: this._config.show_presets ?? true,
       show_heatup_graph: this._config.show_heatup_graph ?? true,
       show_cooldown_graph: this._config.show_cooldown_graph ?? true,
