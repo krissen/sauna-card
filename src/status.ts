@@ -235,6 +235,18 @@ function numVal(
 const minutesVal = (get: Get<number>): ((s: SaunaState) => ItemValue | null) =>
   numVal(get, "min");
 
+/** A pass length: whole minutes, marked "~" when the heat-up was taken off. */
+const passLengthVal =
+  (get: Get<number>): ((s: SaunaState) => ItemValue | null) =>
+  (s) => {
+    const v = get(s);
+    if (v === undefined) return null;
+    return {
+      text: `${s.passLengthApprox ? "~" : ""}${Math.round(v)}`,
+      unit: "min",
+    };
+  };
+
 /** On/off value from a boolean field, localized; null when absent. */
 function boolVal(
   get: Get<boolean>,
@@ -480,7 +492,7 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   last_session_duration: {
     icon: () => "mdi:history",
     labelKey: "label.last_session",
-    value: minutesVal((s) => s.lastSessionDuration),
+    value: passLengthVal((s) => s.lastSessionDuration),
     entityKey: "lastSessionDuration",
   },
   last_session_max_temp: {
@@ -512,7 +524,7 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   record_duration: {
     icon: () => "mdi:timer-star-outline",
     labelKey: "label.record_duration",
-    value: minutesVal((s) => s.recordDurationMin),
+    value: passLengthVal((s) => s.recordDurationMin),
     entityKey: "records",
   },
   aroma_level: {

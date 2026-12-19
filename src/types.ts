@@ -196,6 +196,10 @@ export interface SaunaCardConfig {
   /** Extend the cooldown curve back over the heatup so it shows the whole session
    * arc — a two-tone curve (orange rising, blue falling). Default on. */
   cooldown_include_heatup?: boolean;
+  /** Count the heat-up in the shown pass lengths (last session and record).
+   * Default on; off subtracts heat_up_time, never below zero, and marks the
+   * value "~". */
+  include_heat_up?: boolean;
   /** Make read-only value displays tap-to-open HA's more-info dialog for the
    * underlying entity. Default on. */
   tap_more_info?: boolean;
@@ -281,6 +285,10 @@ export interface SaunaBadgeConfig {
   show_cost_currency?: boolean;
   /** Decimals on cost values (default 0). */
   cost_decimals?: number;
+  /** Count the heat-up in the shown pass lengths (last session and record).
+   * Default on; off subtracts heat_up_time, never below zero, and marks the
+   * value "~". */
+  include_heat_up?: boolean;
 }
 
 /**
@@ -359,6 +367,9 @@ export interface SaunaState {
   /** The integration's learned estimate of minutes from now to the target
    * (estimated_heat_up_time). Counts down while heating; unused when off. */
   estimatedHeatUpMinutes?: number;
+  /** A shown pass length had the heat-up taken off, so it is approximate and
+   * drawn with a leading "~" (see withPassLengths). */
+  passLengthApprox?: boolean;
   /** Previous session's duration (minutes). */
   lastSessionDuration?: number;
   /** Previous session's peak temperature (°C). */
