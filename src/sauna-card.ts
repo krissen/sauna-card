@@ -46,6 +46,7 @@ import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
 import {
   DEFAULT_MONTH_TABLE_MONTHS,
   MONTH_COLUMNS,
+  monthTableColumns,
   MonthTableController,
   formatMonthValue,
   monthCostOptions,
@@ -2333,8 +2334,8 @@ export class SaunaCard extends LitElement {
     const rows = this._monthTable.rows;
     if (!rows.length) return nothing;
     const lang = this._lang;
-    const columns = (this._config.month_table_columns ?? MONTH_COLUMNS).filter(
-      (c) => rows.some((r) => r.values[c] !== undefined),
+    const columns = monthTableColumns(this._config).filter((c) =>
+      rows.some((r) => r.values[c] !== undefined),
     );
     if (!columns.length) return nothing;
     const timeZone = this.hass?.config?.time_zone;
@@ -3564,7 +3565,6 @@ export class SaunaCard extends LitElement {
        the month may not. */
     .month-table th {
       white-space: normal;
-      overflow-wrap: anywhere;
     }
     .month-table td,
     .month-table tbody th {

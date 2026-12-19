@@ -11,7 +11,11 @@ import type {
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
 import { isBadgeItemKey, type BadgeItemKey } from "./status";
 import { DEFAULT_DASHBOARD_TILES, DEFAULT_COMPACT_SLOTS } from "./sauna-card";
-import { DEFAULT_MONTH_TABLE_MONTHS, MONTH_COLUMNS } from "./utils/month-table";
+import {
+  DEFAULT_MONTH_TABLE_COLUMNS,
+  DEFAULT_MONTH_TABLE_MONTHS,
+  MONTH_COLUMNS,
+} from "./utils/month-table";
 import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
 import {
@@ -275,24 +279,29 @@ export class SaunaCardEditor extends LitElement {
         ? []
         : [
             { name: "month_table", selector: { boolean: {} } },
-            {
-              name: "month_table_months",
-              selector: {
-                number: { min: 1, max: 36, step: 1, mode: "box" },
-              },
-            },
-            {
-              name: "month_table_columns",
-              selector: {
-                select: {
-                  multiple: true,
-                  options: MONTH_COLUMNS.map((c) => ({
-                    value: c,
-                    label: t(`month_table.${c}`, lang),
-                  })),
-                },
-              },
-            },
+            ...(this._config.month_table === true
+              ? [
+                  {
+                    name: "month_table_months",
+                    selector: {
+                      number: { min: 1, max: 36, step: 1, mode: "box" },
+                    },
+                  },
+                  {
+                    name: "month_table_columns",
+                    selector: {
+                      select: {
+                        multiple: true,
+                        reorder: true,
+                        options: MONTH_COLUMNS.map((c) => ({
+                          value: c,
+                          label: t(`month_table.${c}`, lang),
+                        })),
+                      },
+                    },
+                  },
+                ]
+              : []),
           ]),
       { name: "tap_more_info", selector: { boolean: {} } },
       ...(this._hasAverageItem()
@@ -403,9 +412,20 @@ export class SaunaCardEditor extends LitElement {
     for (const key of DEFAULT_ON_BOOLEANS) {
       if (patchRec[key] === true) patchRec[key] = undefined;
     }
-    // The months field shows its default; an unchanged value is not baked in.
+    // The months and columns fields show their defaults; an unchanged value
+    // is not baked in.
     if (patchRec.month_table_months === DEFAULT_MONTH_TABLE_MONTHS) {
       patchRec.month_table_months = undefined;
+    }
+    if (
+      Array.isArray(patchRec.month_table_columns) &&
+      patchRec.month_table_columns.length ===
+        DEFAULT_MONTH_TABLE_COLUMNS.length &&
+      patchRec.month_table_columns.every(
+        (c, i) => c === DEFAULT_MONTH_TABLE_COLUMNS[i],
+      )
+    ) {
+      patchRec.month_table_columns = undefined;
     }
     const was = this._config.integration;
     if (value.integration === "manual" && was !== "manual") {
@@ -738,6 +758,9 @@ export class SaunaCardEditor extends LitElement {
       show_start_cost: this._config.show_start_cost ?? true,
       month_table_months:
         this._config.month_table_months ?? DEFAULT_MONTH_TABLE_MONTHS,
+      month_table_columns: this._config.month_table_columns?.length
+        ? this._config.month_table_columns
+        : [...DEFAULT_MONTH_TABLE_COLUMNS],
       show_cost_currency: this._config.show_cost_currency ?? true,
     };
     // Split the form at the source picker so the manual entity-map section can

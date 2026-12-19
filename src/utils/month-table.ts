@@ -34,6 +34,13 @@ export type MonthColumnKey = MonthTableColumn;
 /** Months the table shows when the card does not say (the card allows 1-36). */
 export const DEFAULT_MONTH_TABLE_MONTHS = 5;
 
+/** Columns shown when the card does not say; an empty list means these too. */
+export const DEFAULT_MONTH_TABLE_COLUMNS: readonly MonthColumnKey[] = [
+  "sessions",
+  "energy",
+  "cost",
+];
+
 export const MONTH_COLUMNS: readonly MonthColumnKey[] = [
   "sessions",
   "energy",
@@ -391,4 +398,13 @@ export function formatMonthValue(
   if (col === "energy") return `${formatEnergy(v)} kWh`;
   if (col === "sauna_time") return formatDuration(v, o.tr);
   return formatCost(v, o.cost).text;
+}
+
+/** The configured columns, in order: the default when unset or emptied. */
+export function monthTableColumns(config: {
+  month_table_columns?: readonly MonthTableColumn[];
+}): readonly MonthTableColumn[] {
+  return config.month_table_columns?.length
+    ? config.month_table_columns
+    : DEFAULT_MONTH_TABLE_COLUMNS;
 }

@@ -9,6 +9,7 @@ import {
   buildMonthRows,
   formatMonthValue,
   monthSources,
+  monthTableColumns,
   monthWindowStart,
   type MonthSources,
 } from "../src/utils/month-table";
@@ -410,7 +411,7 @@ describe("the month table in the card", () => {
       [...table.querySelectorAll("thead th")].map((th) =>
         th.textContent!.trim(),
       ),
-    ).toEqual(["Month", "Sessions", "Cost", "Cost per session"]);
+    ).toEqual(["Month", "Sessions", "Cost"]);
     const rows = table.querySelectorAll("tbody tr");
     expect(rows.length).toBe(2);
     expect(rows[0].querySelector("th .partial")).toBeTruthy();
@@ -448,6 +449,18 @@ describe("the month table in the card", () => {
     expect(ws.calls()).toBe(0);
     expect(card.shadowRoot!.querySelector(".month-table")).toBeNull();
     document.body.removeChild(card);
+  });
+
+  it("treats an empty column list as the default, not an empty table", () => {
+    expect(monthTableColumns({})).toEqual(["sessions", "energy", "cost"]);
+    expect(monthTableColumns({ month_table_columns: [] })).toEqual([
+      "sessions",
+      "energy",
+      "cost",
+    ]);
+    expect(monthTableColumns({ month_table_columns: ["cost"] })).toEqual([
+      "cost",
+    ]);
   });
 
   it("shows five months by default", () => {
