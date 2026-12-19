@@ -360,6 +360,113 @@ describe("clock labels", () => {
   });
 });
 
+describe("one estimate everywhere", () => {
+  const runTo = async (card: SaunaCard, minute: number): Promise<void> => {
+    for (let m = 0; m <= minute; m++) {
+      if (m > 0) vi.advanceTimersByTime(MIN);
+      card.hass = hassAt(m);
+      await card.updateComplete;
+    }
+  };
+  const tileValue = (card: SaunaCard, label: string): string | undefined => {
+    const tiles = [
+      ...(card.shadowRoot?.querySelectorAll(".tile") ?? []),
+    ] as HTMLElement[];
+    return tiles
+      .find((el) => el.querySelector(".k")?.textContent === label)
+      ?.querySelector(".v")
+      ?.textContent?.trim();
+  };
+
+  it("shows the shared estimate in the ready-in and remaining tiles", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard({
+        ...CONFIG,
+        dashboard_tiles: ["eta", "remaining"],
+      });
+      card.hass = hassAt(0, { power: "off" });
+      await card.updateComplete;
+      await runTo(card, 10);
+      // The raw integration ETA at minute 10 is 280; the shared rule says 80.
+      expect(tileValue(card, "Ready in")).toBe("80 min");
+      expect(tileValue(card, "Remaining time")).toBe("80 min");
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a real session countdown ahead of the estimate", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard({
+        ...CONFIG,
+        entity_map: { ...MAP, remainingTime: "sensor.remaining" },
+        dashboard_tiles: ["remaining"],
+      });
+      card.hass = hassAt(0, { power: "off" });
+      await card.updateComplete;
+      for (let m = 1; m <= 10; m++) {
+        vi.advanceTimersByTime(MIN);
+        const h = hassAt(m);
+        h.states["sensor.remaining"] = {
+          entity_id: "sensor.remaining",
+          state: "30",
+          attributes: { unit_of_measurement: "min" },
+        };
+        card.hass = h;
+        await card.updateComplete;
+      }
+      expect(tileValue(card, "Remaining time")).toBe("30 min");
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("puts the graph's clock time under the progress bar", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard();
+      card.hass = hassAt(0, { power: "off" });
+      await card.updateComplete;
+      await runTo(card, 10);
+      const eta = card.shadowRoot?.querySelector(".eta")?.textContent ?? "";
+      const right = axisLabels(card).at(-1);
+      expect(eta).toContain("Ready at");
+      expect(right).toBeDefined();
+      expect(eta).toContain(right!);
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves the line empty while there is no estimate", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const card = mountCard();
+      card.hass = hassAt(0, { power: "off", withoutHeatUp: true });
+      await card.updateComplete;
+      for (let m = 1; m <= 5; m++) {
+        vi.advanceTimersByTime(MIN);
+        card.hass = hassAt(m, { withoutHeatUp: true });
+        await card.updateComplete;
+      }
+      const eta = card.shadowRoot?.querySelector(".eta")?.textContent ?? "";
+      expect(eta.replace(/\u00a0/g, "").trim()).toBe("");
+      document.body.removeChild(card);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("session start after a reload or an app start", () => {
   const mountMidSession = async (
     minute: number,

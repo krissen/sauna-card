@@ -1186,6 +1186,20 @@ export class SaunaCard extends LitElement {
       : Math.max(1, Math.round((at - now) / 60000));
   }
 
+  /** The state items render from: the shared ready-time estimate replaces the
+   * integration's raw one, so every place that shows time-to-ready agrees. */
+  private _displayState(s: SaunaState): SaunaState {
+    return { ...s, readyEtaMinutes: this._etaMinutes(s, Date.now()) };
+  }
+
+  /** Wall-clock HH:mm in the card's locale. */
+  private _timeLabel(t: number): string {
+    return new Date(t).toLocaleTimeString(this._lang, {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
   /** Ready-ETA derived from our own observed temperature samples. */
   private _localEta(s: SaunaState): number | undefined {
     if (
@@ -1576,7 +1590,7 @@ export class SaunaCard extends LitElement {
     key: BadgeItemKey,
   ): TemplateResult | typeof nothing {
     const def = BADGE_ITEMS[key];
-    const v = def.value(s, this._t);
+    const v = def.value(this._displayState(s), this._t);
     if (!v) return nothing;
     return this._tile(
       def.labelKey,
@@ -1607,8 +1621,8 @@ export class SaunaCard extends LitElement {
   private _heatProgress(s: SaunaState, progress: number): TemplateResult {
     const heating = s.status === "heating";
     const width = heating ? (progress * 100).toFixed(0) : "0";
-    const etaMin = heating ? this._etaMinutes(s, Date.now()) : undefined;
-    const showEta = etaMin !== undefined;
+    const readyAt = heating ? this._forecastReadyAt(s, Date.now()) : undefined;
+    const showEta = readyAt !== undefined;
     // A start failure / "can't start" notice takes over the reserved ETA slot,
     // so a blocked start shows here instead of silently blinking off.
     const notice = this._startNotice();
@@ -1624,9 +1638,8 @@ export class SaunaCard extends LitElement {
       >
         ${notice
           ? this._t(notice.key)
-          : showEta
-            ? html`${this._t("state.ready")}:
-              ${this._t("common.minutes", { count: etaMin! })}`
+          : readyAt !== undefined
+            ? html`${this._t("label.ready_at")} ${this._timeLabel(readyAt)}`
             : html`&nbsp;`}
       </div>`;
   }
@@ -1816,11 +1829,7 @@ export class SaunaCard extends LitElement {
     // neighbour (judged on the 300 px reference width). The rightmost label is
     // the ready time the forecast ends at, not the rounded axis end. Cooldown
     // keeps start / middle / end. Card locale.
-    const fmtTime = (t: number): string =>
-      new Date(t).toLocaleTimeString(this._lang, {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
+    const fmtTime = (t: number): string => this._timeLabel(t);
     // Clock text is digits and a colon at 0.68rem: ~6.5 px each.
     const labelPx = (text: string): number => text.length * 6.5;
     const AXIS_W = 300;
@@ -2026,7 +2035,7 @@ export class SaunaCard extends LitElement {
     }
     if (!isBadgeItemKey(value)) return nothing;
     const def = BADGE_ITEMS[value];
-    const v = def.value(s, this._t);
+    const v = def.value(this._displayState(s), this._t);
     if (!v) return nothing;
     const cls = def.statusTinted ? `status-${s.status}` : "";
     // Remote-off cue in compact: the status slot's icon becomes a lock.
