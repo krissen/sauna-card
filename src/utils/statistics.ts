@@ -654,6 +654,11 @@ export async function lastIncreaseTime(
     return { failed: true };
   }
   if (day === undefined) return { failed: false };
+  // The day's end is the next local midnight, not day + 24 h: a DST day is 23
+  // or 25 hours long, and the next day's first hour must never be read.
+  const timeZone = hass.config?.time_zone;
+  const p = zonedParts(day, timeZone);
+  const dayEnd = zonedTimeToUtc(p.year, p.month, p.day + 1, 0, 0, 0, timeZone);
   try {
     const res = await callWS<
       | Record<
@@ -664,7 +669,7 @@ export async function lastIncreaseTime(
     >({
       type: "recorder/statistics_during_period",
       start_time: new Date(day).toISOString(),
-      end_time: new Date(day + 86_400_000).toISOString(),
+      end_time: new Date(dayEnd).toISOString(),
       statistic_ids: [statisticId],
       period: "hour",
       types: ["change"],

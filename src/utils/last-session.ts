@@ -46,6 +46,14 @@ const HISTORY_DAYS = 10;
 const RETRY_MS = 5 * 60_000;
 
 /**
+ * How many times an empty increase answer is retried while the counter is
+ * above zero. Statistics compile every 5 minutes and aggregate per hour, so a
+ * session that just ended shows within the hour plus one compile; 12 tries of
+ * 5 minutes cover that. A counter that never moved stops at once.
+ */
+const MAX_INCREASE_TRIES = 12;
+
+/**
  * A fixed-period change ending at `end` is complete once the 5 minute
  * short-term statistics covering it are compiled. The recorder writes them
  * every 5 minutes (StatisticsShortTerm.duration in
@@ -89,12 +97,13 @@ export class LastSessionController {
   /** The history request key already answered, and whether it has answered. */
   private _historyKey?: string;
   private _historyAnswered = false;
-  private _historyAttemptKey?: string;
-  private _historyRetryAt = 0;
+  /** The history request in flight or waiting to be retried, per key: at
+   * most one is out. */
+  private _historyAttempt?: { key: string; retryAt: number };
   /** The counter key already answered, and the hour it last moved in. */
   private _increaseKey?: string;
-  private _increaseAttemptKey?: string;
-  private _increaseRetryAt = 0;
+  /** The increase request in flight or waiting to be retried, per key. */
+  private _increaseAttempt?: { key: string; retryAt: number; tries: number };
   private _lastIncreaseHour?: number;
   private _fetchingIncrease = false;
   /** Bumped per history request, so an older answer never overwrites a newer. */
@@ -183,10 +192,11 @@ export class LastSessionController {
     // length, but the running entity's last change does.
     const key = `${entityId}|${hass.states[entityId]?.last_changed ?? ""}|${durId ? (hass.states[durId]?.last_updated ?? "") : ""}`;
     if (key === this._historyKey) return;
-    if (key === this._historyAttemptKey && this._now < this._historyRetryAt) {
-      return;
-    }
-    this._historyAttemptKey = key;
+    const attempt = this._historyAttempt;
+    if (attempt && attempt.key === key && this._now < attempt.retryAt) return;
+    // One request per key at a time; a new key asks at once and a bumped
+    // sequence drops the old key's answer.
+    this._historyAttempt = { key, retryAt: Infinity };
     const seq = ++this._seq;
     const end = new Date(this._now);
     const start = new Date(end.getTime() - HISTORY_DAYS * 86_400_000);
@@ -194,7 +204,7 @@ export class LastSessionController {
       if (seq !== this._seq) return; // a newer request is out
       if (answer.status === "error") {
         // Not "no session": retry at the tracker's pace.
-        this._historyRetryAt = this._now + RETRY_MS;
+        this._historyAttempt = { key, retryAt: this._now + RETRY_MS };
       } else {
         this._historyKey = key;
         this._historyAnswered = true;
@@ -228,32 +238,42 @@ export class LastSessionController {
     if (duration === undefined || !countId) return;
     const key = `${countId}|${hass.states[countId]?.state ?? ""}`;
     if (key === this._increaseKey || this._fetchingIncrease) return;
-    if (key === this._increaseAttemptKey && this._now < this._increaseRetryAt) {
-      return;
-    }
-    this._increaseAttemptKey = key;
+    const attempt = this._increaseAttempt;
+    if (attempt && attempt.key === key && this._now < attempt.retryAt) return;
+    const tries = attempt && attempt.key === key ? attempt.tries + 1 : 0;
+    this._increaseAttempt = { key, retryAt: Infinity, tries };
     this._fetchingIncrease = true;
     void lastIncreaseTime(hass, countId, this._now).then((answer) => {
       this._fetchingIncrease = false;
       if (answer.failed) {
-        this._increaseRetryAt = this._now + RETRY_MS;
+        this._increaseAttempt = { key, retryAt: this._now + RETRY_MS, tries };
+      } else if (answer.at === undefined) {
+        // Never keep a previous session's window under a new counter value.
+        this._lastIncreaseHour = undefined;
+        this._fallback = undefined;
+        const count = Number.parseFloat(hass.states[countId]?.state ?? "0");
+        const more =
+          Number.isFinite(count) && count > 0 && tries < MAX_INCREASE_TRIES;
+        if (more) {
+          this._increaseAttempt = { key, retryAt: this._now + RETRY_MS, tries };
+        } else {
+          // Nothing to wait for any more: stop asking for this key.
+          this._increaseKey = key;
+        }
       } else {
         this._increaseKey = key;
-        this._lastIncreaseHour =
-          answer.at === undefined ? undefined : answer.at - HOUR_MS;
+        this._lastIncreaseHour = answer.at - HOUR_MS;
         const hour = this._lastIncreaseHour;
-        if (hour !== undefined) {
-          // The session ended somewhere in the hour: show its middle, and read
-          // the cost from before the earliest possible start to the hour's end.
-          const end = hour + HOUR_MS / 2;
-          this._fallback = {
-            start: end - duration * 60_000,
-            end,
-            costStart: hour - duration * 60_000,
-            costEnd: hour + HOUR_MS,
-            approximate: true,
-          };
-        }
+        // The session ended somewhere in the hour: show its middle, and read
+        // the cost from before the earliest possible start to the hour's end.
+        const end = hour + HOUR_MS / 2;
+        this._fallback = {
+          start: end - duration * 60_000,
+          end,
+          costStart: hour - duration * 60_000,
+          costEnd: hour + HOUR_MS,
+          approximate: true,
+        };
       }
       this._resync?.();
       this._onUpdate();

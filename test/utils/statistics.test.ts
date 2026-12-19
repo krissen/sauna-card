@@ -2,11 +2,12 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   StatisticTracker,
   fetchStatisticChange,
+  lastIncreaseTime,
   periodKey,
   statisticRequest,
   type StatisticPeriod,
 } from "../../src/utils/statistics";
-import type { Hass } from "../../src/types";
+import type { Hass, HassWsMessage } from "../../src/types";
 
 const hassWith = (callWS?: Hass["callWS"]): Hass =>
   ({ states: {}, callWS }) as unknown as Hass;
@@ -120,6 +121,41 @@ describe("fetchStatisticChange", () => {
         await fetchStatisticChange(hassWith(callWS), "sensor.t", { days: 7 }),
       ).toEqual({ status: "empty" });
     }
+  });
+});
+
+describe("lastIncreaseTime", () => {
+  it("covers a whole DST day when narrowing to the hour", async () => {
+    // 2026-10-25 is the autumn shift in Stockholm: 25 hours long.
+    const messages: HassWsMessage[] = [];
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      messages.push(msg);
+      const id = (msg.statistic_ids as string[])[0];
+      if (msg.period === "day") {
+        return Promise.resolve({
+          [id]: [{ start: Date.parse("2026-10-25T00:00:00+02:00"), change: 1 }],
+        });
+      }
+      return Promise.resolve({
+        [id]: [{ start: Date.parse("2026-10-25T10:00:00+01:00"), change: 1 }],
+      });
+    });
+    const hass = {
+      states: {},
+      config: { time_zone: "Europe/Stockholm" },
+      callWS,
+    } as unknown as Hass;
+    const answer = await lastIncreaseTime(
+      hass,
+      "sensor.records",
+      Date.parse("2026-10-27T12:00:00Z"),
+    );
+    expect(answer.at).toBe(Date.parse("2026-10-25T11:00:00+01:00"));
+    const hour = messages.find((m) => m.period === "hour")!;
+    // The next local midnight, 25 hours after the day began.
+    expect(Date.parse(hour.end_time as string)).toBe(
+      Date.parse("2026-10-26T00:00:00+01:00"),
+    );
   });
 });
 
