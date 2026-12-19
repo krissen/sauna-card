@@ -272,6 +272,9 @@ export interface SaunaState {
   /** The heater's own warm-up estimate (minutes, heat_up_time). A static
    * device value, not a countdown; used only as an early forecast horizon. */
   heatUpMinutes?: number;
+  /** The integration's learned estimate of minutes from now to the target
+   * (estimated_heat_up_time). Counts down while heating; unused when off. */
+  estimatedHeatUpMinutes?: number;
   /** Previous session's duration (minutes). */
   lastSessionDuration?: number;
   /** Previous session's peak temperature (°C). */

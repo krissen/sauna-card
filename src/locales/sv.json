@@ -10,6 +10,7 @@
   "label.humidity": "Luftfuktighet",
   "label.target_humidity": "Mål-luftfuktighet",
   "label.remaining_time": "Återstående tid",
+  "label.estimated_heat_up_time": "Uppskattad tid till klar",
   "label.session_length": "Sessionslängd",
   "label.power": "Effekt",
   "label.energy": "Energiförbrukning",

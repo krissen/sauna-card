@@ -10,6 +10,7 @@
   "label.humidity": "Luftfeuchtigkeit",
   "label.target_humidity": "Ziel-Luftfeuchtigkeit",
   "label.remaining_time": "Verbleibende Zeit",
+  "label.estimated_heat_up_time": "Geschätzte Zeit bis bereit",
   "label.session_length": "Sitzungsdauer",
   "label.power": "Leistung",
   "label.energy": "Energieverbrauch",

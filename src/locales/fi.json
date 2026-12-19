@@ -10,6 +10,7 @@
   "label.humidity": "Kosteus",
   "label.target_humidity": "Tavoitekosteus",
   "label.remaining_time": "Jäljellä oleva aika",
+  "label.estimated_heat_up_time": "Arvioitu aika valmiiksi",
   "label.session_length": "Saunomisaika",
   "label.power": "Teho",
   "label.energy": "Energiankulutus",

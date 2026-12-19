@@ -79,8 +79,10 @@ options above:
   clock times and a dashed straight forecast line. Early in a session (the first
   quarter of the heater's `heat_up_time`) the heater's own warm-up time is used,
   afterwards the live ETA; without `heat_up_time` there is no forecast for the
-  first 20 minutes. The card text and the graph use the same rule. `heat_up_time`
-  is a static device value, not a countdown.
+  first 20 minutes. When the integration's learned `estimated_heat_up_time` sensor
+  has a value while the sauna heats, it wins outright: the forecast is now plus
+  its minutes, from the first minute. The card text and the graph use the same
+  rule. `heat_up_time` is a static device value, not a countdown.
 - **Cool-down** (`show_cooldown_graph`, `cooldown_target_temp`) — a falling curve
   toward room temperature after the session ends.
 - **Whole session** (`cooldown_include_heatup`) — one two-tone arc: the orange

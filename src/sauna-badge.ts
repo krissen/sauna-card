@@ -304,6 +304,7 @@ export class SaunaBadge extends LitElement {
       heatUpMin: s.heatUpMinutes,
       etaMin: s.readyEtaMinutes,
       readyAtMs: Number.isFinite(clock) ? clock : undefined,
+      learnedMin: s.status === "heating" ? s.estimatedHeatUpMinutes : undefined,
     });
   }
 

@@ -10,6 +10,7 @@
   "label.humidity": "Humidity",
   "label.target_humidity": "Target humidity",
   "label.remaining_time": "Remaining time",
+  "label.estimated_heat_up_time": "Estimated time to ready",
   "label.session_length": "Session length",
   "label.power": "Power",
   "label.energy": "Energy",

@@ -1218,6 +1218,7 @@ export class SaunaCard extends LitElement {
       heatUpMin: s.heatUpMinutes,
       etaMin: this._eta(s),
       readyAtMs: Number.isFinite(clock) ? clock : undefined,
+      learnedMin: s.status === "heating" ? s.estimatedHeatUpMinutes : undefined,
     });
   }
 

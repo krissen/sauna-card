@@ -2745,3 +2745,126 @@ describe("one start lookup per anchor", () => {
     }
   });
 });
+
+describe("the learned heat-up estimate", () => {
+  const NOW = T0 + 120 * MIN;
+  type When = "off" | "minute 2" | "minute 40" | "at target";
+  type Sensor = "exists" | "missing" | "unavailable" | "0";
+  const SENSOR: Record<Sensor, number | undefined> = {
+    exists: 25,
+    missing: undefined,
+    unavailable: undefined,
+    "0": 0,
+  };
+
+  const stateFor = (when: When, sensor: Sensor): SaunaState =>
+    ({
+      integration: "manual",
+      deviceId: "d1",
+      serviceDeviceId: "d1",
+      available: true,
+      status:
+        when === "off" ? "off" : when === "at target" ? "ready" : "heating",
+      currentTemp: when === "at target" ? 75 : 40,
+      targetTemp: 72,
+      heatUpMinutes: 90,
+      readyEtaMinutes: 50,
+      readyAtIso: new Date(NOW + 50 * MIN).toISOString(),
+      estimatedHeatUpMinutes: SENSOR[sensor],
+      entities: {},
+    }) as unknown as SaunaState;
+
+  const startFor = (when: When): number | undefined =>
+    when === "minute 2"
+      ? NOW - 2 * MIN
+      : when === "minute 40" || when === "at target"
+        ? NOW - 40 * MIN
+        : undefined;
+
+  /** The shared rule: the learned value wins while heating; otherwise the old
+   * rule (quarter horizon, then the ETA); off and ready keep the raw state. */
+  const expectedAt = (when: When, sensor: Sensor): number | undefined => {
+    if (when === "off" || when === "at target") return undefined;
+    const learned = SENSOR[sensor];
+    if (learned !== undefined) return NOW + learned * MIN;
+    return when === "minute 2" ? NOW - 2 * MIN + 90 * MIN : NOW + 50 * MIN;
+  };
+
+  for (const when of ["off", "minute 2", "minute 40", "at target"] as const)
+    for (const sensor of ["exists", "missing", "unavailable", "0"] as const)
+      for (const el of ["card", "badge"] as const)
+        it(`${when} × sensor ${sensor} × ${el}`, () => {
+          vi.useFakeTimers();
+          vi.setSystemTime(new Date(NOW));
+          try {
+            const widget = el === "card" ? new SaunaCard() : new SaunaBadge();
+            const priv = widget as unknown as {
+              hass: Hass;
+              _sessionStart: { _start?: number };
+              _displayState(x: SaunaState): SaunaState;
+            };
+            priv.hass = {
+              states: {},
+              config: { unit_system: { temperature: "°C" } },
+            } as unknown as Hass;
+            priv._sessionStart._start = startFor(when);
+            const ds = priv._displayState(stateFor(when, sensor));
+            const at = expectedAt(when, sensor);
+            if (at === undefined) {
+              // Not applied: the raw integration values pass through.
+              expect(ds.readyAtIso).toBe(
+                new Date(NOW + 50 * MIN).toISOString(),
+              );
+              expect(ds.readyEtaMinutes).toBe(50);
+            } else {
+              expect(ds.readyAtIso).toBe(new Date(at).toISOString());
+              expect(ds.readyEtaMinutes).toBe(
+                Math.max(1, Math.round((at - NOW) / MIN)),
+              );
+            }
+          } finally {
+            vi.useRealTimers();
+          }
+        });
+
+  /** The clock on the card's ready-at line (exact, not the rounded axis). */
+  const etaMinutes = (card: SaunaCard): number | undefined => {
+    const text = card.shadowRoot?.querySelector(".eta")?.textContent ?? "";
+    const m = text.match(/(\d{1,2}:\d{2})/);
+    return m ? minutesOf(m[1]) : undefined;
+  };
+
+  for (const sensor of ["exists", "missing", "unavailable", "0"] as const)
+    it(`reads the mapped sensor: ${sensor}`, async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(T0));
+      try {
+        const card = mountCard({
+          ...CONFIG,
+          entity_map: { ...MAP, estimatedHeatUpTime: "sensor.est" },
+        });
+        card.hass = hassAt(0, { power: "off" });
+        await card.updateComplete;
+        for (const m of [1, 2]) {
+          vi.advanceTimersByTime(MIN);
+          const h = hassAt(m);
+          h.states["sensor.est"] = {
+            entity_id: "sensor.est",
+            state: sensor === "exists" ? "25" : sensor === "0" ? "0" : sensor,
+            attributes: { unit_of_measurement: "min" },
+          };
+          card.hass = h;
+          await card.updateComplete;
+        }
+        // The session started at minute 1 (the first on edge), now is minute 2.
+        const at = sensor === "exists" ? 2 + 25 : sensor === "0" ? 2 : 1 + 90;
+        expect(etaMinutes(card)).toBe(at);
+        // The graph uses the same value (its axis is rounded to 5 minutes).
+        const axisEnd = minutesOf(axisLabels(card).at(-1)!);
+        expect(Math.abs(axisEnd - at)).toBeLessThanOrEqual(5);
+        document.body.removeChild(card);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+});

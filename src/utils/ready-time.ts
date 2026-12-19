@@ -24,8 +24,16 @@ export function forecastReadyAt(opts: {
   /** The integration's clock time, used only when there is no minute estimate
    * and it is a valid time in the future. */
   readyAtMs?: number;
+  /** The integration's learned minutes-to-target estimate. Only passed while
+   * the sauna is heating. When present it wins outright: it counts down from
+   * the first minute, so neither the quarter rule nor a zero needs special
+   * handling (zero means now, never a future clock time). */
+  learnedMin?: number;
 }): number | undefined {
   const { now, start, heatUpMin } = opts;
+  if (opts.learnedMin !== undefined && opts.learnedMin >= 0) {
+    return now + opts.learnedMin * 60000;
+  }
   const etaMin =
     opts.etaMin ??
     (opts.readyAtMs !== undefined && opts.readyAtMs > now

@@ -340,6 +340,7 @@ export function buildSaunaState(
     aromaLevel: n("aromaLevelSet", e.aromaLevelSet),
     sessionLength: n("sessionLength", e.sessionLength),
     heatUpMinutes: n("heatUpTime", e.heatUpTime),
+    estimatedHeatUpMinutes: n("estimatedHeatUpTime", e.estimatedHeatUpTime),
     lastSessionDuration: n("lastSessionDuration", e.lastSessionDuration),
     lastSessionMaxTemp: temp("lastSessionMaxTemp", e.lastSessionMaxTemp),
     heaterPowerActual: n("heaterPowerActual", e.heaterPowerActual),
