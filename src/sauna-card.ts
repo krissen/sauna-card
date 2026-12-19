@@ -946,6 +946,7 @@ export class SaunaCard extends LitElement {
     this._prevStatus = undefined;
     this._tempSamples = [];
     this._trendCtx = undefined;
+    this._trendTarget = undefined;
     this._pendingTarget = undefined;
     this._startFailed = undefined;
     this._clearStartTimer();

@@ -281,6 +281,8 @@ export class LastSessionController {
   private _countSeen?: number;
   private _increaseAt?: number;
   private _fetchingIncrease = false;
+  /** The sauna and entities shown when the memory was built (see _identity). */
+  private _identityKey?: string;
   /** Bumped per history request, so an older answer never overwrites a newer. */
   private _seq = 0;
   private _now = 0;
@@ -328,6 +330,7 @@ export class LastSessionController {
     this._visible = visible;
     this._opts = opts;
     this._now = now;
+    this._trackIdentity(state);
     if (!visible.size) {
       this._tracker.sync(hass, "cost", undefined, now);
       this._snapshot = {};
@@ -352,6 +355,50 @@ export class LastSessionController {
       now,
     );
     this._recompute();
+  }
+
+  /** The shown sauna and the entities this controller reads. Values and
+   * availability are not part of it: only a real re-point changes it. */
+  private _identity(s: SaunaState): string {
+    return [
+      s.deviceId,
+      s.entities.records ?? "",
+      s.entities.power ?? s.entities.heating ?? "",
+      s.entities.lastSessionDuration ?? "",
+      s.entities.energy ?? "",
+    ].join("|");
+  }
+
+  /**
+   * Drop every piece of memory when the shown sauna changes: a higher counter
+   * on the new one must not look like a pass that just ended, and an answer
+   * still on its way for the old one must not land. A missing state is no
+   * information, so it never counts as a change (an unavailable sensor is
+   * still the same sauna).
+   */
+  private _trackIdentity(s: SaunaState | null): void {
+    if (!s) return;
+    const id = this._identity(s);
+    if (this._identityKey !== undefined && id !== this._identityKey) {
+      this._exact = undefined;
+      this._exactFor = undefined;
+      this._historyKey = undefined;
+      this._historyAnswered = false;
+      this._historyAttempt = undefined;
+      this._emptySince = undefined;
+      this._candidate = undefined;
+      // An answer on its way must not land: a new request sequence, and no
+      // increase request that an old answer could be taken for.
+      this._seq++;
+      this._increaseKey = undefined;
+      this._increaseAttempt = undefined;
+      this._increaseAnswer = undefined;
+      this._fetchingIncrease = false;
+      this._countSeen = undefined;
+      this._increaseAt = undefined;
+      this._tracker.sync(this._hass, "cost", undefined, this._now);
+    }
+    this._identityKey = id;
   }
 
   /** Notice a real-time increase of the counter (not one that appears at
