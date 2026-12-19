@@ -40,6 +40,11 @@ export interface Hass {
   devices?: Record<string, HassDevice>;
   locale?: { language?: string };
   language?: string;
+  /** The frontend config subset the card reads. `unit_system.temperature` is
+   * Home Assistant's display unit (e.g. "°C" or "°F"); absent in older stubs. */
+  config?: {
+    unit_system?: { temperature?: string };
+  };
   callService?: (
     domain: string,
     service: string,
@@ -51,6 +56,10 @@ export interface Hass {
 
 /** Logical, model-agnostic sauna status. */
 export type SaunaStatus = "off" | "heating" | "ready" | "idle" | "unknown";
+
+/** A temperature unit. Every temperature inside SaunaState is °C; `TempUnit`
+ * is Home Assistant's display unit (or the unit a sensor reports in). */
+export type TempUnit = "°C" | "°F";
 
 /** Card layout, per ADR design directions (status-dashboard is the default). */
 export type SaunaLayout = "status-dashboard" | "thermostat-hero" | "compact";
@@ -108,10 +117,11 @@ export interface SaunaCardConfig {
   show_heatup_graph?: boolean;
   /** Show the falling temperature curve while cooling down (default on). */
   show_cooldown_graph?: boolean;
-  /** Temperature (°C) the cooldown tracks toward — roughly room temperature.
-   * An explicit value overrides the captured session-start (ambient) temp; when
-   * neither is known (e.g. after a page reload) the cooldown falls back to a
-   * generic default (DEFAULT_COOLDOWN_TARGET) so it still reconstructs. */
+  /** Temperature, in Home Assistant's unit (°C or °F), the cooldown tracks
+   * toward — roughly room temperature. An explicit value overrides the captured
+   * session-start (ambient) temp; when neither is known (e.g. after a page
+   * reload) the cooldown falls back to a generic default
+   * (DEFAULT_COOLDOWN_TARGET, 25 °C) so it still reconstructs. */
   cooldown_target_temp?: number;
   /** Extend the cooldown curve back over the heatup so it shows the whole session
    * arc — a two-tone curve (orange rising, blue falling). Default on. */
@@ -206,6 +216,9 @@ export interface SaunaState {
    * hold-phase latch to the app-started case (a switch-controlled session has an
    * authoritative off and must not be latched). undefined when none is mapped. */
   switchPower?: boolean;
+  /** Home Assistant's temperature unit for display. Every temperature below is
+   * °C regardless; convert only when showing or sending. Defaults to °C. */
+  tempUnit?: TempUnit;
   currentTemp?: number;
   targetTemp?: number;
   humidity?: number;

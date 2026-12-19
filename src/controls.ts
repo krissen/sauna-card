@@ -1,5 +1,6 @@
 import { dlog } from "./log";
 import type { Hass, SaunaState } from "./types";
+import { hassTempUnit, toServiceTemperature } from "./utils/temperature";
 
 export const MIN_TEMP = 40;
 export const MAX_TEMP = 110;
@@ -65,21 +66,14 @@ export function setTargetTemperature(
     "set_temperature",
     {
       entity_id: entityId,
-      temperature: clampTemp(temperature),
+      // Clamp in °C first (the Harvia range), then speak the thermostat's unit.
+      temperature: toServiceTemperature(
+        clampTemp(temperature),
+        hassTempUnit(hass),
+      ),
     },
     debug,
   );
-}
-
-/** Nudge the target temperature by `delta` °C from the current target. */
-export function stepTargetTemperature(
-  hass: Hass,
-  state: SaunaState,
-  delta: number,
-  debug = false,
-): Promise<boolean> | undefined {
-  if (state.targetTemp === undefined) return undefined;
-  return setTargetTemperature(hass, state, state.targetTemp + delta, debug);
 }
 
 /**

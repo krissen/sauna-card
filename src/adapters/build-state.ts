@@ -5,6 +5,7 @@
 // renders identically to a Harvia one — for whatever entities are present.
 import type { Hass, SaunaState, SaunaStatus } from "../types";
 import { dlog } from "../log";
+import { entityTempUnit, hassTempUnit, toCelsius } from "../utils/temperature";
 
 const UNAVAILABLE = new Set(["unavailable", "unknown", "none", ""]);
 
@@ -175,14 +176,32 @@ export function buildSaunaState(
     return v;
   };
 
+  // Temperatures enter SaunaState in °C: a sensor's own unit decides how its
+  // state reads (it may stay °C in a °F house), while climate attributes and
+  // unit-less sensors follow Home Assistant's unit. Thresholds, comparisons and
+  // service payloads then all work in one unit.
+  const haTempUnit = hassTempUnit(hass);
+  const temp = (key: string, id?: string): number | undefined => {
+    const v = n(key, id);
+    return v === undefined ? undefined : toCelsius(v, entityTempUnit(hass, id));
+  };
+  const tempAttr = (
+    key: string,
+    id: string | undefined,
+    name: string,
+  ): number | undefined => {
+    const v = attr(key, id, name);
+    return v === undefined ? undefined : toCelsius(v, haTempUnit);
+  };
+
   const currentTemp =
     e.currentTemperature !== undefined
-      ? n("currentTemperature", e.currentTemperature)
-      : attr("currentTemperature", e.thermostat, "current_temperature");
+      ? temp("currentTemperature", e.currentTemperature)
+      : tempAttr("currentTemperature", e.thermostat, "current_temperature");
   const targetTemp =
     e.targetTemperature !== undefined
-      ? n("targetTemperature", e.targetTemperature)
-      : attr("targetTemperature", e.thermostat, "temperature");
+      ? temp("targetTemperature", e.targetTemperature)
+      : tempAttr("targetTemperature", e.thermostat, "temperature");
   const heatingActive =
     e.heating !== undefined
       ? b("heating", e.heating)
@@ -207,7 +226,18 @@ export function buildSaunaState(
     ready === true ||
     (powerDraw !== undefined && powerDraw > POWER_DRAW_ON_W);
   const powerOn = runningSignal ? true : switchPower;
-  const tempTrend = n("tempTrend", e.tempTrend);
+  // The trend sensor reports its own rate unit and HA does not convert it; the
+  // internal rate is °C/min, so only a sensor whose unit says °F/min is scaled.
+  const trendUnit = e.tempTrend
+    ? hass.states[e.tempTrend]?.attributes?.unit_of_measurement
+    : undefined;
+  const trendRaw = n("tempTrend", e.tempTrend);
+  const tempTrend =
+    trendRaw !== undefined &&
+    typeof trendUnit === "string" &&
+    trendUnit.includes("F")
+      ? trendRaw / 1.8
+      : trendRaw;
 
   // Ready ETA. Prefer the integration's live `time_to_ready` sensor (v2.7.0): a
   // genuine countdown that decreases as the sauna heats. We still do NOT use
@@ -274,6 +304,7 @@ export function buildSaunaState(
     ),
     currentTemp,
     targetTemp,
+    tempUnit: haTempUnit,
     humidity: n("humidity", e.humidity),
     remainingMinutes: n("remainingTime", e.remainingTime),
     readyEtaMinutes,
@@ -309,11 +340,11 @@ export function buildSaunaState(
     aromaLevel: n("aromaLevelSet", e.aromaLevelSet),
     sessionLength: n("sessionLength", e.sessionLength),
     lastSessionDuration: n("lastSessionDuration", e.lastSessionDuration),
-    lastSessionMaxTemp: n("lastSessionMaxTemp", e.lastSessionMaxTemp),
+    lastSessionMaxTemp: temp("lastSessionMaxTemp", e.lastSessionMaxTemp),
     heaterPowerActual: n("heaterPowerActual", e.heaterPowerActual),
-    mainSensorTemp: n("mainSensorTemp", e.mainSensorTemp),
-    extSensorTemp: n("extSensorTemp", e.extSensorTemp),
-    panelTemp: n("panelTemp", e.panelTemp),
+    mainSensorTemp: temp("mainSensorTemp", e.mainSensorTemp),
+    extSensorTemp: temp("extSensorTemp", e.extSensorTemp),
+    panelTemp: temp("panelTemp", e.panelTemp),
     statusCodes: s("statusCodes", e.statusCodes),
     activeProfile: s("activeProfile", e.activeProfile),
     heatOnCounter: n("heatOnCounter", e.heatOnCounter),

@@ -113,7 +113,7 @@
   "editor.remote_off_compact_locked": "Compact, säätimet lukittu",
   "editor.show_heatup_graph": "Lämpenemiskäyrä",
   "editor.show_cooldown_graph": "Jäähtymiskäyrä",
-  "editor.cooldown_target_temp": "Jäähtymistavoite (°C)",
+  "editor.cooldown_target_temp": "Jäähtymistavoite",
   "editor.cooldown_include_heatup": "Sisällytä lämmitys jäähtymiseen",
   "editor.tap_more_info": "Näytä lisätiedot napauttamalla arvoja",
   "a11y.more_info": "Näytä lisätiedot: {name}",
