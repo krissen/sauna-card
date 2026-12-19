@@ -583,7 +583,7 @@ export class SaunaCard extends LitElement {
     // selection to an unambiguous timestamp and revalidate at submission time.
     const d = new Date(input.value);
     if (Number.isNaN(d.getTime()) || d.getTime() <= Date.now()) {
-      input.setCustomValidity("Choose a future date and time.");
+      input.setCustomValidity(this._t("preheat.invalid"));
       input.reportValidity();
       return;
     }

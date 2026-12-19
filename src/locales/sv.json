@@ -73,6 +73,7 @@
   "label.preheat_starts": "Startar",
   "label.preheat_calibrating": "Lär in uppvärmningstakt",
   "preheat.title": "Smart förvärmning",
+  "preheat.invalid": "Välj ett framtidigt datum och tidpunkt.",
   "door.open": "Öppen",
   "door.closed": "Stängd",
   "warn.cannot_start_door": "Kan inte starta – dörren är öppen",

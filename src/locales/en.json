@@ -73,6 +73,7 @@
   "label.preheat_starts": "Starts",
   "label.preheat_calibrating": "Learning heat-up rate",
   "preheat.title": "Smart preheat",
+  "preheat.invalid": "Choose a future date and time.",
   "door.open": "Open",
   "door.closed": "Closed",
   "warn.cannot_start_door": "Can't start — the door is open",
