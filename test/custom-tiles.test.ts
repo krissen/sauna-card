@@ -370,3 +370,28 @@ describe("custom entry configuration", () => {
     ).not.toThrow();
   });
 });
+
+describe("a card without a sauna", () => {
+  it("shows the no-device message, not custom sensors, when no sauna is found", async () => {
+    // Today a card needs a sauna (or a manual mapping) to render its body; a
+    // custom-only card without one is not supported and says so.
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      dashboard_tiles: [{ entity: ENTITY }],
+    } as unknown as SaunaCardConfig);
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = {
+      states: { [ENTITY]: CUSTOM_STATES.number },
+      entities: {},
+      devices: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    await card.updateComplete;
+    expect(card.shadowRoot!.querySelector(".empty")?.textContent).toContain(
+      "No sauna device found",
+    );
+    expect(card.shadowRoot!.querySelectorAll(".tile").length).toBe(0);
+  });
+});
