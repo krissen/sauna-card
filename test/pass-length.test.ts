@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { passLength } from "../src/utils/duration";
 import { SaunaCard } from "../src/sauna-card";
 import { SaunaBadge } from "../src/sauna-badge";
 import { BADGE_ITEMS } from "../src/status";
@@ -91,6 +92,10 @@ describe("pass lengths and the heat-up", () => {
             expect(ds.totalBathingHours).toBe(3);
           });
         }
+
+  it("treats a heat-up time of 0 as missing: whole length, unmarked", () => {
+    expect(passLength(120, 0, false)).toEqual({ minutes: 120, approx: false });
+  });
 
   it("shows the marked number in the card tile and the badge value", async () => {
     const states = {

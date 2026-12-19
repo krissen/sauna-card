@@ -7,7 +7,7 @@ import type { SaunaState } from "../types";
  * estimate is taken off (never below zero) and the value is approximate, shown
  * with a leading "~". estimated_heat_up_time is deliberately NOT used here: it
  * counts from now to the target, not the warm-up of the pass that ended.
- * Without heat_up_time the whole length is shown, unmarked.
+ * Without heat_up_time (or with 0) the whole length is shown, unmarked.
  */
 export function passLength(
   minutes: number | undefined,
@@ -15,7 +15,7 @@ export function passLength(
   includeHeatUp: boolean,
 ): { minutes: number; approx: boolean } | undefined {
   if (minutes === undefined) return undefined;
-  if (includeHeatUp || heatUpMinutes === undefined) {
+  if (includeHeatUp || !heatUpMinutes) {
     return { minutes, approx: false };
   }
   return { minutes: Math.max(0, minutes - heatUpMinutes), approx: true };

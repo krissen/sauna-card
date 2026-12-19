@@ -134,7 +134,7 @@
   "editor.show_cooldown_graph": "Cooldown graph",
   "editor.cooldown_target_temp": "Cooldown target temp",
   "editor.cooldown_include_heatup": "Include heatup in cooldown",
-  "editor.include_heat_up": "Count heat-up in pass lengths",
+  "editor.include_heat_up": "Count heat-up in session length",
   "editor.tap_more_info": "Tap values for more info",
   "editor.show_start_cost": "Show cost on the start button",
   "editor.cost_entities": "Cost sensors",
