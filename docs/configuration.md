@@ -164,8 +164,10 @@ The integration's **smart preheat** (v2.8.0+) starts the heater so the sauna is
 ready by a time you choose, using a learned heat-up model. Set
 `show_preheat: true` to add the scheduling control:
 
-- **Not scheduled** — a "ready by" time picker. Picking a time schedules the
-  preheat (`harvia_sauna.ready_at`).
+- **Not scheduled** — a "ready by" time picker with a **Schedule** button.
+  Editing the picker does not schedule the preheat; the chosen time is sent
+  to the integration (`harvia_sauna.ready_at`) only when the Schedule
+  button is used, and a past or incomplete selection is rejected.
 - **Scheduled** — the target time, the computed heater start, a note while the
   heating model is still learning, and a **Cancel** button
   (`harvia_sauna.cancel_preheat`).

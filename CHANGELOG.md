@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+- **Smart preheat confirmation.** Editing the "ready by" time picker no
+  longer schedules the preheat: the chosen time is sent to the integration
+  (`harvia_sauna.ready_at`) only when the Schedule button is used, and a
+  past or incomplete selection is rejected. Thanks to @g33km4n for the
+  confirmation design and tests.
+
+### Fixed
+- **Smart preheat draft preservation.** A partially edited time picker
+  (a cleared segment reports an empty value) no longer clobbers the
+  draft, so a re-render no longer clears the whole selection.
+- **Preheat date validity message.** The "Choose a future date and
+  time." message is translated (en, sv, fi, de) instead of being
+  hardcoded in English.
+
 ## [0.4.1] - 2026-11-05
 
 ### Fixed
