@@ -713,7 +713,6 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   },
 };
 
-/** Type guard for a badge item key, safe against prototype keys (toString …). */
 /**
  * The item keys an editor offers for a saved selection: the catalog order
  * plus every saved key that is no longer offered (the legacy `records`, the
@@ -731,6 +730,7 @@ export function offeredItemKeys(
   return out;
 }
 
+/** Type guard for a badge item key, safe against prototype keys (toString …). */
 export function isBadgeItemKey(k: unknown): k is BadgeItemKey {
   return (
     typeof k === "string" &&
