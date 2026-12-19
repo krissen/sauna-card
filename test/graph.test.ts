@@ -4,6 +4,7 @@ import {
   cooldownAnchorOnStop,
   isCooldownExpired,
   mergeHistory,
+  lastOnClusterStart,
   COOLDOWN_MAX_MS,
   type CooldownAnchor,
   type TempSample,
@@ -189,5 +190,79 @@ describe("mergeHistory", () => {
       { t: 20, temp: 60 },
     ];
     expect(mergeHistory(live, [])).toEqual(live);
+  });
+});
+
+describe("lastOnClusterStart", () => {
+  const MIN = 60000;
+  const rows = (states: Array<[number, string]>) =>
+    states.map(([min, state]) => ({ t: min * MIN, state }));
+
+  it("keeps one cluster across a short off period after a long on period", () => {
+    // on 0, off 45, on 47: only two minutes off.
+    expect(
+      lastOnClusterStart(
+        rows([
+          [0, "on"],
+          [45, "off"],
+          [47, "on"],
+        ]),
+        30 * MIN,
+      ),
+    ).toBe(0);
+  });
+
+  it("starts a new cluster after a long off period", () => {
+    expect(
+      lastOnClusterStart(
+        rows([
+          [0, "on"],
+          [45, "off"],
+          [80, "on"],
+        ]),
+        30 * MIN,
+      ),
+    ).toBe(80 * MIN);
+  });
+
+  it("keeps one cluster across several short off periods", () => {
+    expect(
+      lastOnClusterStart(
+        rows([
+          [0, "on"],
+          [20, "off"],
+          [22, "on"],
+          [40, "off"],
+          [42, "on"],
+        ]),
+        30 * MIN,
+      ),
+    ).toBe(0);
+  });
+
+  it("uses the first on flank when there is no off flank", () => {
+    expect(
+      lastOnClusterStart(
+        rows([
+          [0, "on"],
+          [10, "on"],
+          [20, "on"],
+        ]),
+        30 * MIN,
+      ),
+    ).toBe(0);
+  });
+
+  it("ignores unavailable rows instead of treating them as off", () => {
+    expect(
+      lastOnClusterStart(
+        rows([
+          [0, "on"],
+          [10, "unavailable"],
+          [20, "on"],
+        ]),
+        30 * MIN,
+      ),
+    ).toBe(0);
   });
 });

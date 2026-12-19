@@ -44,23 +44,32 @@ function isOnState(state: string): boolean {
   );
 }
 
+/** A state that means "off": the heater is not running. */
+function isOffState(state: string): boolean {
+  return state === "off" || state === "none";
+}
+
 /**
  * Start of the last continuous on-cluster in an on/off history: an on edge
- * after at least `gapMs` without being on. The heater PID-cycles during a
- * session (gaps of minutes), so this finds the session start, not a pulse.
+ * that follows more than `gapMs` of being off. The gap is measured from the
+ * off flank to the next on flank, not between on flanks: a brief off period
+ * inside one session (a PID pause, or a thermostat cycle) must not split it.
+ * Rows that are neither on nor off (unavailable) are ignored.
  */
 export function lastOnClusterStart(
   rows: readonly StateSample[],
   gapMs: number = SESSION_GAP_MS,
 ): number | undefined {
   let start: number | undefined;
-  let lastOn: number | undefined;
+  let offAt: number | undefined;
   for (const r of rows) {
-    if (!isOnState(r.state)) continue;
-    if (start === undefined || lastOn === undefined || r.t - lastOn > gapMs) {
-      start = r.t;
+    if (isOnState(r.state)) {
+      if (start === undefined || (offAt !== undefined && r.t - offAt > gapMs)) {
+        start = r.t;
+      }
+    } else if (isOffState(r.state)) {
+      offAt = r.t;
     }
-    lastOn = r.t;
   }
   return start;
 }
