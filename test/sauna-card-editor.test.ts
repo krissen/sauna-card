@@ -528,3 +528,78 @@ describe("sauna-card-editor show_status", () => {
     }
   });
 });
+
+describe("saved legacy items in the card editor", () => {
+  const LABEL = "Sessions in total";
+  const CASES = [
+    ["records"],
+    ["sessions_total"],
+    ["records", "sessions_total"],
+  ] as const;
+
+  for (const saved of CASES) {
+    it(`compact slots offer and keep ${saved.join("+")}`, async () => {
+      const { editor, api, emitted } = makeEditor({
+        layout: "compact",
+        compact_slots: {
+          left: saved[0],
+          mid: "name",
+          right: saved[1] ?? "status",
+        },
+      });
+      editor.hass = {
+        states: {},
+        locale: { language: "en" },
+      } as unknown as Hass;
+      document.body.appendChild(editor);
+      await editor.updateComplete;
+      // The slot selects are the ones that offer "name".
+      const select = [...editor.shadowRoot!.querySelectorAll("select")].find(
+        (sel) => [...sel.options].some((o) => o.value === "name"),
+      )!;
+      const opts = [...select.options].map((o) => [
+        o.value,
+        o.textContent?.trim(),
+      ]);
+      for (const k of saved) expect(opts).toContainEqual([k, LABEL]);
+      // Change another slot: the saved one stays.
+      api._setSlot("mid", "status");
+      expect(emitted.at(-1)!.compact_slots!.left).toBe(saved[0]);
+      // Remove it: the other stays.
+      api._setSlot("left", "none");
+      expect(emitted.at(-1)!.compact_slots!.left).toBe("none");
+      expect(emitted.at(-1)!.compact_slots!.right).toBe(saved[1] ?? "status");
+      document.body.removeChild(editor);
+    });
+  }
+
+  for (const layout of ["status-dashboard", "thermostat-hero"] as const)
+    for (const saved of CASES) {
+      it(`${layout} list keeps and removes ${saved.join("+")} one by one`, () => {
+        const key =
+          layout === "status-dashboard" ? "dashboard_tiles" : "hero_items";
+        const { api, emitted } = makeEditor({ layout, [key]: [...saved] });
+        const spec = api._activeSpec!;
+        expect(api._list(spec)).toEqual(saved);
+        api._add(spec, "status");
+        expect(emitted.at(-1)![key]).toEqual([...saved, "status"]);
+        api._remove(spec, 0);
+        expect(emitted.at(-1)![key]).toEqual([...saved.slice(1), "status"]);
+      });
+    }
+
+  it("renders a saved records with the total's label", async () => {
+    const { editor } = makeEditor({ dashboard_tiles: ["records"] });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const names = [...editor.shadowRoot!.querySelectorAll(".row .name")].map(
+      (el) => el.textContent?.trim(),
+    );
+    expect(names).toEqual([LABEL]);
+    document.body.removeChild(editor);
+  });
+});

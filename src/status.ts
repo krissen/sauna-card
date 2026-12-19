@@ -714,6 +714,23 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
 };
 
 /** Type guard for a badge item key, safe against prototype keys (toString …). */
+/**
+ * The item keys an editor offers for a saved selection: the catalog order
+ * plus every saved key that is no longer offered (the legacy `records`, the
+ * old name of `sessions_total`). A saved value then shows its real label
+ * instead of blank and can still be removed; a legacy key stays its own
+ * option, so a list holding both shows and removes them separately.
+ */
+export function offeredItemKeys(
+  saved: Iterable<string | undefined | null>,
+): BadgeItemKey[] {
+  const out = [...BADGE_ITEM_KEYS];
+  for (const k of saved) {
+    if (k && isBadgeItemKey(k) && !out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
 export function isBadgeItemKey(k: unknown): k is BadgeItemKey {
   return (
     typeof k === "string" &&

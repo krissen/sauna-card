@@ -129,6 +129,18 @@ function cardConfig(
   };
 }
 
+/** The badge config for a source: the same source mapping as the card, so a
+ * "manual" case really runs the manual adapter. */
+function badgeConfig(
+  world: World,
+  extra: Partial<SaunaBadgeConfig> = {},
+): Partial<SaunaBadgeConfig> {
+  return {
+    ...(cardConfig(world) as Partial<SaunaBadgeConfig>),
+    ...extra,
+  };
+}
+
 /** A callWS that answers the statistics requests from `answers` (mutable, so a
  * test can change the numbers between updates) and records every message. */
 function statsWS(answers: Stats): {
@@ -497,7 +509,11 @@ describe("session counts in the badge", () => {
       const ws = statsWS({ total: 150 });
       const world = worldFor(source, "exists");
       const badge = await mountBadge(
-        { content: "single", single_item: "sessions_total" },
+        {
+          content: "single",
+          single_item: "sessions_total",
+          ...badgeConfig(world),
+        },
         makeHass(world, ws.callWS),
       );
       expect(badgeValues(badge), source).toEqual([expected]);
@@ -507,7 +523,11 @@ describe("session counts in the badge", () => {
   it("manual with only a lifetime counter shows it", async () => {
     const world: World = { model: "manual", lifetime: "100" };
     const badge = await mountBadge(
-      { content: "single", single_item: "sessions_total" },
+      {
+        content: "single",
+        single_item: "sessions_total",
+        ...badgeConfig(world),
+      },
       makeHass(world),
     );
     expect(badgeValues(badge)).toEqual(["100"]);
