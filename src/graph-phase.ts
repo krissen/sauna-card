@@ -67,8 +67,13 @@ export function lastOnClusterStart(
       if (start === undefined || (offAt !== undefined && r.t - offAt > gapMs)) {
         start = r.t;
       }
+      // Each off period is a boundary candidate exactly once: the on row
+      // consumes it, so a later unavailable gap cannot reuse it.
+      offAt = undefined;
     } else if (isOffState(r.state)) {
-      offAt = r.t;
+      // The first off row starts the off period; a later off row (e.g. after an
+      // unavailable blip) must not shorten the measured gap.
+      offAt ??= r.t;
     }
   }
   return start;

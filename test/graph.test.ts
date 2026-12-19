@@ -266,3 +266,68 @@ describe("lastOnClusterStart", () => {
     ).toBe(0);
   });
 });
+
+describe("lastOnClusterStart against a reference", () => {
+  const MIN = 60000;
+  const GAP = 30 * MIN;
+  // Each symbol is a row at the current time, then time advances by `after`.
+  const SYMBOLS = [
+    { state: "on", after: 5 * MIN },
+    { state: "off", after: 10 * MIN }, // short off
+    { state: "off", after: 40 * MIN }, // long off
+    { state: "unavailable", after: 10 * MIN },
+  ] as const;
+
+  /** Every sequence of the symbols up to `maxLen` long. */
+  function sequences(maxLen: number): Array<Array<(typeof SYMBOLS)[number]>> {
+    const out: Array<Array<(typeof SYMBOLS)[number]>> = [[]];
+    for (let len = 1; len <= maxLen; len++) {
+      for (const prev of sequences(len - 1)) {
+        for (const sym of SYMBOLS) out.push([...prev, sym]);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Obvious reference: take the last on row, then walk back over the earlier on
+   * rows while the off period between them is at most the gap.
+   */
+  function reference(
+    rows: ReadonlyArray<{ t: number; state: string }>,
+    gapMs: number,
+  ): number | undefined {
+    const onIdx = rows
+      .map((r, i) => (r.state === "on" ? i : -1))
+      .filter((i) => i >= 0);
+    if (!onIdx.length) return undefined;
+    let start = rows[onIdx[onIdx.length - 1]].t;
+    for (let k = onIdx.length - 2; k >= 0; k--) {
+      const a = rows[onIdx[k]];
+      const b = rows[onIdx[k + 1]];
+      const off = rows.find(
+        (r) => r.t >= a.t && r.t < b.t && r.state === "off",
+      );
+      // Only a long off separates the two on rows into different sessions;
+      // no off at all (or an unavailable blip) is the same session.
+      if (off && b.t - off.t > gapMs) break;
+      start = a.t;
+    }
+    return start;
+  }
+
+  it("matches the reference for every sequence up to length 5", () => {
+    for (const seq of sequences(5)) {
+      let t = 0;
+      const rows = seq.map((sym) => {
+        const row = { t, state: sym.state };
+        t += sym.after;
+        return row;
+      });
+      const name = seq
+        .map((sym) => `${sym.state}/${sym.after / MIN}`)
+        .join(",");
+      expect(lastOnClusterStart(rows, GAP), name).toBe(reference(rows, GAP));
+    }
+  });
+});

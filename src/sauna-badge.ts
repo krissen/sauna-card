@@ -254,14 +254,17 @@ export class SaunaBadge extends LitElement {
     this._runningLatch.advance(this._rawState());
     const s = this._state();
     if (!s) return;
+    const now = Date.now();
     this._sessionStart.track(
       s.deviceId,
       s.entities.heating ?? s.entities.power ?? s.entities.thermostat,
+      s.powerOn,
+      now,
     );
     // Only an item that shows time-to-ready needs the start, and only while
     // the sauna heats: one history call per session, never per update.
     if (s.status === "heating" && this._needsEstimate(s)) {
-      this._sessionStart.maybeFetch(this.hass, Date.now());
+      this._sessionStart.maybeFetch(this.hass, now);
     }
   }
 
@@ -309,9 +312,12 @@ export class SaunaBadge extends LitElement {
       : Math.max(1, Math.round((at - now) / 60000));
   }
 
-  /** The state items render from, with the shared estimate. */
+  /** The state items render from: while heating, the shared estimate replaces
+   * the raw one (the card does the same). */
   private _displayState(s: SaunaState): SaunaState {
-    return { ...s, readyEtaMinutes: this._etaMinutes(s, Date.now()) };
+    return s.status === "heating"
+      ? { ...s, readyEtaMinutes: this._etaMinutes(s, Date.now()) }
+      : s;
   }
 
   // Raw derived state, straight from the adapter (no hold-phase latch).

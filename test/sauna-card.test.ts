@@ -691,8 +691,9 @@ describe("sauna-card", () => {
       card.hass = graphHass("off", "off", 20, ws);
       await card.updateComplete;
 
-      // Session 2, same target — must get its own backfill, not the cached one.
-      const t2 = new Date(1_700_000_400_000);
+      // Session 2, same target, separated by more than the session gap
+      // (a short pause is one session now) — must get its own backfill.
+      const t2 = new Date(1_700_003_000_000);
       vi.setSystemTime(t2);
       card.hass = graphHass("on", "on", 22, ws);
       await card.updateComplete;

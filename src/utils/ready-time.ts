@@ -32,12 +32,16 @@ export function forecastReadyAt(opts: {
 }
 
 /**
- * One element's session start. It is either observed live (an off → running
- * edge) or recovered once per session from the running entity's history
- * (heat_on, then switch/climate), so a reload or an app/panel start still
- * anchors the graph and the estimate. One instance per element; `track` keeps
- * it pointed at what the element shows and drops a late reply for anything
- * else.
+ * One element's session start. The tracker owns the session boundaries: fed
+ * the derived on/off of the running entity once per update, it decides when a
+ * session begins and ends. A short off period (a thermostat pause, shorter
+ * than SESSION_GAP_MS) keeps the session; a longer one ends it, so the next
+ * session looks its start up afresh. An unavailable or unknown state never
+ * ends a session. The start itself is observed live on an on edge or recovered
+ * from the running entity's history (heat_on, then switch/climate), so a
+ * reload or an app/panel start still anchors the graph and the estimate.
+ * One instance per element; `track` keeps it pointed at what the element
+ * shows and drops a late reply for anything else.
  */
 export class SessionStartTracker {
   private _start?: number;
@@ -45,6 +49,10 @@ export class SessionStartTracker {
   private _entityId?: string;
   private _fetchedKey?: string;
   private _resolved = false;
+  private _offSince?: number;
+  // The element has seen this entity off at least once; only then can an on
+  // edge be read as a start (a first sighting may be mid-session).
+  private _sawOff = false;
 
   constructor(private readonly onFound: () => void) {}
 
@@ -58,41 +66,60 @@ export class SessionStartTracker {
     return this._resolved;
   }
 
-  /** Record a start observed live. */
-  observe(start: number): void {
-    this._start = start;
-    this._resolved = true;
-  }
-
   /** Forget the start and the lookup (the element was re-pointed or removed). */
   reset(): void {
-    this._start = undefined;
     this._key = undefined;
     this._entityId = undefined;
-    this._fetchedKey = undefined;
-    this._resolved = false;
+    this._offSince = undefined;
+    this._clearSession();
   }
 
-  /** Point the tracker at the device and running entity currently shown. A
-   * change drops the previous start and any reply still in flight. */
-  track(deviceId: string | undefined, entityId: string | undefined): void {
+  /**
+   * Feed the running entity's derived on/off once per update. `deviceId` and
+   * `entityId` identify what is shown; a change drops the previous session.
+   * `on` is `powerOn` from SaunaState: true running, false off, undefined
+   * unknown (which never ends a session).
+   */
+  track(
+    deviceId: string | undefined,
+    entityId: string | undefined,
+    on: boolean | undefined,
+    now: number,
+  ): void {
     const key = `${deviceId ?? ""}|${entityId ?? ""}`;
-    if (key === this._key) return;
-    const known = this._key !== undefined;
-    this._key = key;
-    this._entityId = entityId;
-    // The first sighting only adopts the key; a later change drops the start.
-    if (!known) return;
-    this._start = undefined;
-    this._fetchedKey = undefined;
-    this._resolved = false;
+    if (key !== this._key) {
+      this._key = key;
+      this._entityId = entityId;
+      this._offSince = undefined;
+      this._sawOff = false;
+      this._clearSession();
+    }
+    if (on === undefined) return;
+    if (on) {
+      // An on edge after a long off starts a new session; after a short one
+      // (a thermostat pause) the same session continues.
+      if (
+        this._offSince !== undefined &&
+        now - this._offSince > SESSION_GAP_MS
+      ) {
+        this._clearSession();
+      }
+      // A first sighting may be mid-session, so seed a start only after an
+      // observed off; history corrects the rest.
+      if (this._sawOff && this._start === undefined) this._start = now;
+      this._offSince = undefined;
+    } else {
+      this._sawOff = true;
+      this._offSince ??= now;
+      if (now - this._offSince > SESSION_GAP_MS) this._clearSession();
+    }
   }
 
   /** Look the start up from history, once per session. */
   maybeFetch(hass: Hass | undefined, now: number): void {
     const entityId = this._entityId;
     const key = this._key;
-    if (this._start !== undefined || !hass?.callWS || !entityId || !key) return;
+    if (!hass?.callWS || !entityId || !key) return;
     if (this._fetchedKey === key) return;
     this._fetchedKey = key;
     fetchStateHistory(
@@ -102,9 +129,11 @@ export class SessionStartTracker {
       new Date(now),
     )
       .then((rows) => {
-        if (this._key !== key || this._start !== undefined) return;
+        if (this._key !== key) return;
         this._resolved = true;
         const start = lastOnClusterStart(rows, SESSION_GAP_MS);
+        // The recorded cluster start is exact; keep a live one if history has
+        // nothing (recorder gap, entity not recorded).
         if (start !== undefined) {
           this._start = start;
           this.onFound();
@@ -113,5 +142,11 @@ export class SessionStartTracker {
       .catch(() => {
         if (this._key === key) this._resolved = true;
       });
+  }
+
+  private _clearSession(): void {
+    this._start = undefined;
+    this._fetchedKey = undefined;
+    this._resolved = false;
   }
 }

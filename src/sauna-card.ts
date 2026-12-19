@@ -781,13 +781,14 @@ export class SaunaCard extends LitElement {
     const startEntity = s
       ? (s.entities.heating ?? s.entities.power ?? s.entities.thermostat)
       : undefined;
+    // The tracker owns the session boundaries (start, short pauses, end).
+    this._sessionStart.track(s?.deviceId, startEntity, s?.powerOn, now);
     if (
       s?.deviceId !== this._prevDeviceId ||
       startEntity !== this._prevStartEntity
     ) {
       this._prevDeviceId = s?.deviceId;
       this._prevStartEntity = startEntity;
-      this._sessionStart.reset();
       this._graphCtx = undefined;
       this._heatupSamples = [];
       this._prevStatus = undefined;
@@ -807,7 +808,6 @@ export class SaunaCard extends LitElement {
       s?.currentTemp !== undefined
     ) {
       this._sessionStartTemp = s.currentTemp;
-      this._sessionStart.observe(now);
       dlog(this._debug, "session start captured", {
         startTemp: this._sessionStartTemp,
       });
@@ -922,7 +922,8 @@ export class SaunaCard extends LitElement {
     const shownPhase = s ? this._graphPhaseFor(s) : null;
     if (s && shownPhase) this._maybeFetchHistory(s, shownPhase, now);
     // Only a surface that shows the ready time needs the session start.
-    if (s && this._needsSessionStart(s)) this._maybeFetchSessionStart(s, now);
+    if (s && this._needsSessionStart(s))
+      this._sessionStart.maybeFetch(this.hass, now);
 
     this._prevStatus = status;
   }
@@ -1129,21 +1130,6 @@ export class SaunaCard extends LitElement {
         ? this._config.hero_items
         : (this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES);
     return (keys ?? []).filter(isBadgeItemKey);
-  }
-
-  /**
-   * Find when the running session started when the card did not see it start:
-   * a reload, or a session started from the app or the device panel. The
-   * running entity's history is the most direct evidence: heat_on is on
-   * whoever started it, the power switch/climate covers card-started sessions.
-   * Runs once per session; without a hit the graph falls back to the last
-   * continuous warm-up and draws no forecast.
-   */
-  private _maybeFetchSessionStart(s: SaunaState, now: number): void {
-    const entityId =
-      s.entities.heating ?? s.entities.power ?? s.entities.thermostat;
-    this._sessionStart.track(s.deviceId, entityId);
-    this._sessionStart.maybeFetch(this.hass, now);
   }
 
   // Append a sample to a buffer when due, and trim to a trailing time window.

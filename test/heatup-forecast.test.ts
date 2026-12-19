@@ -138,6 +138,13 @@ function badgeMinutes(card: SaunaCard): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
+/** Minutes as the badge's item value shows them. */
+function badgeItemMinutes(b: SaunaBadge): number | undefined {
+  const text = b.shadowRoot?.querySelector(".val")?.textContent ?? "";
+  const m = text.match(/(\d+)/);
+  return m ? Number(m[1]) : undefined;
+}
+
 /** The ready time the graph's aria text announces, in minutes after T0. */
 function ariaReadyMinutes(card: SaunaCard): number | undefined {
   const aria =
@@ -718,11 +725,7 @@ describe("badge follows the same estimate", () => {
   };
   const badgeStartOf = (b: SaunaBadge): number | undefined =>
     (b as unknown as { _sessionStart: { start?: number } })._sessionStart.start;
-  const badgeItemMinutes = (b: SaunaBadge): number | undefined => {
-    const text = b.shadowRoot?.querySelector(".val")?.textContent ?? "";
-    const m = text.match(/(\d+)/);
-    return m ? Number(m[1]) : undefined;
-  };
+
   const heatRows = {
     "binary_sensor.heat": [
       { s: "off", lu: 0 },
@@ -848,4 +851,204 @@ describe("badge follows the same estimate", () => {
       vi.useRealTimers();
     }
   });
+});
+
+describe("session boundaries in card and badge", () => {
+  interface Scenario {
+    name: string;
+    sessions: Array<[number, number]>;
+    unavailable?: Array<[number, number]>;
+    rePointAt?: number;
+    /** Start of the pass running at the end. */
+    expectedStart: number;
+    /** Distinct passes the run covers. */
+    passes: number;
+  }
+  const SCENARIOS: Scenario[] = [
+    { name: "one session", sessions: [[10, 70]], expectedStart: 10, passes: 1 },
+    {
+      name: "two sessions, long pause",
+      sessions: [
+        [10, 50],
+        [90, 130],
+      ],
+      expectedStart: 90,
+      passes: 2,
+    },
+    {
+      name: "short pause stays one session",
+      sessions: [
+        [10, 50],
+        [60, 100],
+      ],
+      expectedStart: 10,
+      passes: 1,
+    },
+    {
+      name: "unavailable in the middle",
+      sessions: [[10, 70]],
+      unavailable: [[30, 35]],
+      expectedStart: 10,
+      passes: 1,
+    },
+    {
+      name: "device change between sessions",
+      sessions: [
+        [10, 50],
+        [90, 130],
+      ],
+      rePointAt: 80,
+      expectedStart: 90,
+      passes: 2,
+    },
+  ];
+  const CARD = {
+    type: "custom:sauna-card",
+    integration: "manual",
+    entity_map: MAP,
+  };
+  const BADGE = {
+    type: "custom:sauna-badge",
+    integration: "manual",
+    entity_map: MAP,
+    content: "row",
+    items: ["eta"],
+  };
+  const startOfBadge = (b: SaunaBadge): number | undefined =>
+    (b as unknown as { _sessionStart: { start?: number } })._sessionStart.start;
+
+  const makeCallWS = (sc: Scenario) => {
+    const rowsFor = (entity: string, m: number) => {
+      if (entity !== "binary_sensor.heat") return [];
+      const rows: Array<{ s: string; lu: number }> = [];
+      for (const [a, b] of sc.sessions) {
+        if (a > m) break;
+        rows.push({ s: "on", lu: Math.round((T0 + a * MIN) / 1000) });
+        if (b <= m)
+          rows.push({ s: "off", lu: Math.round((T0 + b * MIN) / 1000) });
+      }
+      for (const [a] of sc.unavailable ?? []) {
+        if (a <= m)
+          rows.push({
+            s: "unavailable",
+            lu: Math.round((T0 + a * MIN) / 1000),
+          });
+      }
+      return rows.sort((x, y) => x.lu - y.lu);
+    };
+    return vi.fn(async (msg: { entity_ids?: string[] }) => {
+      const entity = msg.entity_ids?.[0] ?? "";
+      const m = Math.floor((Date.now() - T0) / MIN);
+      return { [entity]: rowsFor(entity, m) };
+    });
+  };
+
+  const hassAtM = (
+    m: number,
+    sc: Scenario,
+    callWS: ReturnType<typeof vi.fn>,
+  ): Hass => {
+    const inUnavailable = (sc.unavailable ?? []).some(
+      ([a, b]) => m >= a && m < b,
+    );
+    const active =
+      !inUnavailable && sc.sessions.some(([a, b]) => m >= a && m < b);
+    const st = inUnavailable ? "unavailable" : active ? "on" : "off";
+    return {
+      states: {
+        "switch.power": {
+          entity_id: "switch.power",
+          state: st,
+          attributes: {},
+        },
+        "binary_sensor.heat": {
+          entity_id: "binary_sensor.heat",
+          state: st,
+          attributes: {},
+        },
+        "sensor.cur": {
+          entity_id: "sensor.cur",
+          state: String(20 + m * 0.5),
+          attributes: { unit_of_measurement: "°C" },
+        },
+        "sensor.tgt": {
+          entity_id: "sensor.tgt",
+          state: "90",
+          attributes: { unit_of_measurement: "°C" },
+        },
+        "sensor.eta": {
+          entity_id: "sensor.eta",
+          state: active ? "40" : "unknown",
+          attributes: { unit_of_measurement: "min" },
+        },
+        "sensor.heat_up": {
+          entity_id: "sensor.heat_up",
+          state: "90",
+          attributes: { unit_of_measurement: "min" },
+        },
+      },
+      entities: {},
+      devices: {},
+      config: { unit_system: { temperature: "°C" } },
+      callWS,
+    } as unknown as Hass;
+  };
+
+  const heatCalls = (mock: ReturnType<typeof vi.fn>): number =>
+    mock.mock.calls.filter(
+      (c) =>
+        (c[0] as { entity_ids?: string[] }).entity_ids?.[0] ===
+        "binary_sensor.heat",
+    ).length;
+
+  for (const mounted of ["before start", "mid-session"] as const) {
+    for (const sc of SCENARIOS) {
+      it(`${mounted} × ${sc.name}`, async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(T0));
+        try {
+          const end = Math.max(...sc.sessions.map(([, b]) => b)) + 2;
+          const mountAt = mounted === "before start" ? 0 : 30;
+          const cardWS = makeCallWS(sc);
+          const badgeWS = makeCallWS(sc);
+
+          vi.setSystemTime(new Date(T0 + mountAt * MIN));
+          const card = mountCard();
+          const badge = new SaunaBadge();
+          badge.setConfig(BADGE);
+          document.body.appendChild(badge);
+          let device = "d1";
+          let lastStart: number | undefined;
+          for (let m = mountAt; m <= end; m++) {
+            if (m > mountAt) vi.advanceTimersByTime(MIN);
+            if (sc.rePointAt !== undefined && m === sc.rePointAt) {
+              device = "d2";
+              card.setConfig({ ...CARD, device_id: device });
+              badge.setConfig({ ...BADGE, device_id: device });
+            }
+            card.hass = hassAtM(m, sc, cardWS);
+            badge.hass = hassAtM(m, sc, badgeWS);
+            await card.updateComplete;
+            await badge.updateComplete;
+            for (let i = 0; i < 10; i++) await Promise.resolve();
+            expect(startOf(card), `minute ${m}`).toBe(startOfBadge(badge));
+            const cm = badgeMinutes(card);
+            const bm = badgeItemMinutes(badge);
+            if (cm !== undefined || bm !== undefined)
+              expect(bm, `minute ${m}`).toBe(cm);
+            if (startOf(card) !== undefined) lastStart = startOf(card);
+          }
+          // The running pass's start, not a stale earlier one.
+          expect(lastStart).toBe(T0 + sc.expectedStart * MIN);
+          // At most one history call per pass, per element.
+          expect(heatCalls(cardWS)).toBeLessThanOrEqual(sc.passes);
+          expect(heatCalls(badgeWS)).toBeLessThanOrEqual(sc.passes);
+          document.body.removeChild(card);
+          document.body.removeChild(badge);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    }
+  }
 });
