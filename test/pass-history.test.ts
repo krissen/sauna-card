@@ -129,7 +129,7 @@ describe("PassHistory matrix", () => {
   });
 
   it("thins at the cap instead of dropping the beginning", () => {
-    const h = new PassHistory(10);
+    const h = new PassHistory({ maxPoints: 10 });
     for (let i = 0; i < 25; i++) h.add(T + i * MIN, 20 + i);
     const pts = h.points;
     expect(pts.length).toBeLessThanOrEqual(10);
@@ -173,5 +173,46 @@ describe("PassHistory fetch sequence", () => {
     fresh.resolve(reply(T));
     await flush();
     expect(h.fetchState).toBe("done");
+  });
+});
+
+describe("PassHistory sampling", () => {
+  it("collects points but fetches nothing while from is unknown", async () => {
+    const h = new PassHistory();
+    h.open(A);
+    h.add(T, 40);
+    const fetch = vi.fn().mockResolvedValue(reply(T));
+    expect(h.backfill(fetch, T + MIN)).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(h.points).toHaveLength(1);
+    // The start becomes known: the same identity now has a window to fetch.
+    h.open(A, T);
+    await h.backfill(fetch, T + MIN);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("records a change at once and a flat value only at the gap", () => {
+    const h = new PassHistory({ onChange: true, minGapMs: 5 * MIN });
+    h.add(T, 40);
+    h.add(T + MIN, 40); // flat, within the gap: not due
+    h.add(T + MIN, 41); // a change: due
+    h.add(T + 2 * MIN, 41); // flat, within the gap
+    h.add(T + 6 * MIN, 41); // flat, at the gap
+    expect(h.points.map((p) => [p.t - T, p.temp])).toEqual([
+      [0, 40],
+      [MIN, 41],
+      [6 * MIN, 41],
+    ]);
+  });
+
+  it("drops points older than the trailing window", () => {
+    const h = new PassHistory({ minGapMs: MIN, windowMs: 3 * MIN });
+    for (let i = 0; i <= 5; i++) h.add(T + i * MIN, 40);
+    expect(h.points.map((p) => p.t - T)).toEqual([
+      2 * MIN,
+      3 * MIN,
+      4 * MIN,
+      5 * MIN,
+    ]);
   });
 });

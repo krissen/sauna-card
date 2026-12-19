@@ -1423,8 +1423,10 @@ describe("heat-up buffer follows the pass", () => {
         expect(lastAxisStart, JSON.stringify(c)).toBe(clock(start));
       }
       const samples = (
-        card as unknown as { _heatupSamples: Array<{ t: number }> }
-      )._heatupSamples;
+        card as unknown as {
+          _heatup: { points: ReadonlyArray<{ t: number }> };
+        }
+      )._heatup.points;
       if (samples.length) expect(samples[0].t).toBeGreaterThanOrEqual(start);
       if (c.start === "never" && c.pause !== "long") {
         expect(tempCalls).toBe(0);

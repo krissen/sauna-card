@@ -2909,17 +2909,13 @@ describe("show_main", () => {
   };
 
   for (const flag of ["show_main", "show_heatup_graph"] as const) {
-    it(`refetches history when ${flag} comes back on mid-fetch`, async () => {
+    it(`keeps a hidden graph's history reply without refetching (${flag})`, async () => {
       const first =
-        deferred<Record<string, Array<{ s: string; lu: number }>>>();
-      const second =
         deferred<Record<string, Array<{ s: string; lu: number }>>>();
       // Rows inside the 2 h heat-up window: the axis starts at the last
       // continuous warm-up, so older rows would fall outside the drawn curve.
       const base = Math.round(Date.now() / 1000) - 600;
       // The start lookup answers at once; the temperature history is deferred.
-      let tempReply: Promise<Record<string, Array<{ s: string; lu: number }>>> =
-        first.promise;
       const callWS = vi
         .fn()
         .mockImplementation((msg: { entity_ids?: string[] }) =>
@@ -2930,7 +2926,7 @@ describe("show_main", () => {
                   { s: "on", lu: base },
                 ],
               })
-            : tempReply,
+            : first.promise,
         );
       const card = await mount(
         "status-dashboard",
@@ -2940,26 +2936,21 @@ describe("show_main", () => {
       );
       await flushFetch();
       expect(historyCalls(callWS)).toBe(1);
+      const before = curvePoints(card);
 
-      // The graph is turned off while the recorder answer is in flight.
+      // The graph is turned off while the recorder answer is in flight. The
+      // reply still belongs to the same pass, so it is merged anyway.
       await reconfigure(card, { [flag]: false });
       first.resolve({ "sensor.cur": [{ s: "40", lu: base }] });
       await flushFetch();
       await card.updateComplete;
 
-      // Turning it back on fetches again, exactly once.
-      tempReply = second.promise;
+      // Turning it back on shows the merged answer and does not fetch again.
       await reconfigure(card, { [flag]: true });
-      expect(historyCalls(callWS)).toBe(2);
+      expect(historyCalls(callWS)).toBe(1);
       card.hass = recorderHass(62, callWS);
       await card.updateComplete;
-      expect(historyCalls(callWS)).toBe(2);
-
-      // The second answer lands in the drawn curve.
-      const before = curvePoints(card);
-      second.resolve({ "sensor.cur": [{ s: "50", lu: base + 60 }] });
-      await flushFetch();
-      await card.updateComplete;
+      expect(historyCalls(callWS)).toBe(1);
       expect(curvePoints(card)).toBeGreaterThan(before);
       card.remove();
     });

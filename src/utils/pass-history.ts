@@ -2,11 +2,24 @@
 // belong to a pass (device, temperature sensor, running entity, pass generation
 // or anchor start) goes into the identity string: a new identity starts a new
 // curve and invalidates replies still in flight, while the same identity keeps
-// the points. No element state lives here, so it is testable without the card.
+// the points. The sampling rule (record on change, minimum gap, trailing
+// window) lives here too, so the card has one owner per curve. No element
+// state lives here, so it is testable without the card.
 import { mergeHistory, thinTo, type TempSample } from "../graph-phase";
 
 /** Fetch states: not fetched, in progress, done. */
 type FetchState = "idle" | "pending" | "done";
+
+export interface PassHistoryOptions {
+  /** Cap on points (default 600). Over it the curve is thinned, never cut. */
+  maxPoints?: number;
+  /** Record on every temperature change, not only at the time gap. */
+  onChange?: boolean;
+  /** Minimum time between time-gated points. */
+  minGapMs?: number;
+  /** Trailing window: points older than this are dropped. */
+  windowMs?: number;
+}
 
 export class PassHistory {
   private _identity?: string;
@@ -17,8 +30,17 @@ export class PassHistory {
   // One number per fetch: a reply from an older fetch (after a reset, a new
   // identity or an earlier from) must not touch the state of a newer one.
   private _seq = 0;
+  private readonly _maxPoints: number;
+  private readonly _onChange: boolean;
+  private readonly _minGapMs: number;
+  private readonly _windowMs?: number;
 
-  constructor(private readonly maxPoints = 600) {}
+  constructor(opts: PassHistoryOptions = {}) {
+    this._maxPoints = opts.maxPoints ?? 600;
+    this._onChange = opts.onChange ?? false;
+    this._minGapMs = opts.minGapMs ?? 0;
+    this._windowMs = opts.windowMs;
+  }
 
   /** The curve's points, oldest first. */
   get points(): readonly TempSample[] {
@@ -32,12 +54,12 @@ export class PassHistory {
 
   /**
    * Point the curve at a pass. `identity` covers everything that decides which
-   * points belong here; `from` is the earliest time the curve wants.
+   * points belong here; `from` is the earliest time the curve wants, if known.
    * A new identity clears the points, invalidates in-flight replies and sets
    * the fetch state to not fetched. The same identity does nothing, except
    * that an earlier `from` than the fetched one asks for a new fetch.
    */
-  open(identity: string, from: number): void {
+  open(identity: string, from?: number): void {
     if (identity !== this._identity) {
       this._identity = identity;
       this._seq++;
@@ -48,7 +70,11 @@ export class PassHistory {
       return;
     }
     this._from = from;
-    if (this._fetchedFrom !== undefined && from < this._fetchedFrom) {
+    if (
+      from !== undefined &&
+      this._fetchedFrom !== undefined &&
+      from < this._fetchedFrom
+    ) {
       // The window grew backwards; the old backfill does not cover it.
       this._fetch = "idle";
       this._fetchedFrom = undefined;
@@ -56,11 +82,24 @@ export class PassHistory {
     }
   }
 
-  /** Add a live measurement point, thinned at the cap. */
+  /** Add a live measurement point under the sampling rule. */
   add(t: number, temp: number): void {
-    this._points.push({ t, temp });
-    if (this._points.length > this.maxPoints) {
-      this._points = thinTo(this._points, this.maxPoints);
+    const last = this._points[this._points.length - 1];
+    if (
+      !last ||
+      (this._onChange && last.temp !== temp) ||
+      t - last.t >= this._minGapMs
+    ) {
+      this._points.push({ t, temp });
+    }
+    if (this._windowMs !== undefined) {
+      const cutoff = t - this._windowMs;
+      while (this._points.length && this._points[0].t < cutoff) {
+        this._points.shift();
+      }
+    }
+    if (this._points.length > this._maxPoints) {
+      this._points = thinTo(this._points, this._maxPoints);
     }
   }
 
@@ -86,7 +125,7 @@ export class PassHistory {
         if (remote.length) {
           this._points = thinTo(
             mergeHistory(this._points, remote),
-            this.maxPoints,
+            this._maxPoints,
           );
         }
       })
