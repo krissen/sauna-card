@@ -19,6 +19,7 @@ import type {
   ControlsMode,
   RemoteOffAction,
   TempUnit,
+  CostKey,
 } from "./types";
 import {
   graphPhase,
@@ -33,6 +34,7 @@ import {
 } from "./graph-phase";
 import { fetchHistory, fetchLastSession } from "./utils/history";
 import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
+import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
 import { pickIntegration } from "./adapter-registry";
 import {
   STATUS_ICON,
@@ -131,6 +133,8 @@ export const DEFAULT_COMPACT_SLOTS = {
 } as const;
 
 // The status-dashboard tiles shown when the user hasn't customized them.
+// cost_month is hidden until a cost sensor is configured, like any item
+// without a datum.
 export const DEFAULT_DASHBOARD_TILES: BadgeItemKey[] = [
   "humidity",
   "power",
@@ -138,6 +142,7 @@ export const DEFAULT_DASHBOARD_TILES: BadgeItemKey[] = [
   "remaining",
   "door",
   "sessions",
+  "cost_month",
 ];
 
 // Cooldown baseline (°C, ≈ room temperature) used when neither an explicit
@@ -221,6 +226,16 @@ export class SaunaCard extends LitElement {
   // re-renders (and re-advances the graph) at the grace expiry even if no hass
   // update lands.
   private _runningLatch = new RunningLatch(() => this._reflectLatchRelease());
+
+  // Cost readouts: reads the chosen sensors and, for periods without their own
+  // sensor, the total's recorder statistics. Disposed on disconnect and made
+  // anew on reconnect (Home Assistant reuses the element instance when a
+  // dashboard is edited or the card moves).
+  private _costs = this._newCostsController();
+
+  private _newCostsController(): CostsController {
+    return new CostsController(() => this.requestUpdate());
+  }
 
   // Set once the version banner has been printed, so re-renders don't spam it.
   private _versionLogged = false;
@@ -306,6 +321,40 @@ export class SaunaCard extends LitElement {
         !Number.isFinite(config.cooldown_target_temp))
     ) {
       throw new Error('sauna-card: "cooldown_target_temp" must be a number');
+    }
+    if (
+      config.cost_entities !== undefined &&
+      !isPlainObject(config.cost_entities)
+    ) {
+      throw new Error('sauna-card: "cost_entities" must be an object');
+    }
+    if (isPlainObject(config.cost_entities)) {
+      for (const [k, v] of Object.entries(config.cost_entities)) {
+        if (typeof v !== "string") {
+          throw new Error(`sauna-card: "cost_entities.${k}" must be a string`);
+        }
+      }
+    }
+    for (const key of ["show_start_cost", "show_cost_currency"]) {
+      if (config[key] !== undefined && typeof config[key] !== "boolean") {
+        throw new Error(`sauna-card: "${key}" must be a boolean`);
+      }
+    }
+    if (
+      config.cost_currency !== undefined &&
+      typeof config.cost_currency !== "string"
+    ) {
+      throw new Error('sauna-card: "cost_currency" must be a string');
+    }
+    const decimals = config.cost_decimals;
+    if (
+      decimals !== undefined &&
+      (typeof decimals !== "number" ||
+        !Number.isInteger(decimals) ||
+        decimals < 0 ||
+        decimals > 10)
+    ) {
+      throw new Error('sauna-card: "cost_decimals" must be an integer 0–10');
     }
     this._config = config as unknown as SaunaCardConfig;
     // Log the version banner once per instance, unless explicitly opted out.
@@ -505,9 +554,11 @@ export class SaunaCard extends LitElement {
   }
 
   // The state all rendering and tracking reads: raw state corrected by the
-  // hold-phase latch (read-only, so it's safe to call many times per update).
+  // hold-phase latch (read-only, so it's safe to call many times per update),
+  // with the cost readouts folded in for the cost items.
   private _state(): SaunaState | null {
-    return this._runningLatch.apply(this._rawState());
+    const s = this._runningLatch.apply(this._rawState());
+    return s ? withCosts(s, this._costs.snapshot) : s;
   }
 
   // Arrow field so it stays bound when passed as a callback (e.g. to a catalog
@@ -709,6 +760,12 @@ export class SaunaCard extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    // A disconnected element disposed its cost controller; reconnect revives it
+    // and asks for an update, so the readouts are synced again even when no new
+    // hass or config arrives (HA reuses the instance when a dashboard is
+    // edited or the card moves).
+    if (this._costs.disposed) this._costs = this._newCostsController();
+    this.requestUpdate();
     window.addEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
   }
 
@@ -716,6 +773,7 @@ export class SaunaCard extends LitElement {
     window.removeEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
     this._clearStartTimer();
     this._runningLatch.dispose();
+    this._costs.dispose();
     super.disconnectedCallback();
   }
 
@@ -736,22 +794,86 @@ export class SaunaCard extends LitElement {
   // Drive the graph buffers BEFORE render (not in updated()), so a sample added
   // this beat is on screen the same beat — no one-frame lag and no extra render.
   protected override willUpdate(changed: PropertyValues): void {
+    if (!this.hass) return;
     // Also advance on a config change: re-pointing device_id / integration /
     // entity_map selects a different raw state, and without advancing here the
     // old device's armed latch would be applied to it (stale "ready"/on). The
     // latch's context key resets itself once advance() sees the new state.
-    if ((!changed.has("hass") && !changed.has("_config")) || !this.hass) return;
-    this._advanceLatchAndGraph();
+    if (changed.has("hass") || changed.has("_config")) {
+      this._advanceLatchAndGraph();
+    }
+    // The cost readouts follow every update, whatever triggered it: a hass
+    // change, a new config, a bare re-render (latch release), a reconnect or a
+    // clock-driven refresh. One place instead of an event-by-event call.
+    this._syncCosts(this._runningLatch.apply(this._rawState()));
   }
 
   // Advance the hold-phase latch once from the raw state, then drive the graph
-  // with the latched state — before anything (graph, render) consumes _state().
+  // with the latched state.
   private _advanceLatchAndGraph(): void {
     const raw = this._rawState();
     this._runningLatch.advance(raw);
     this._trackGraph(this._runningLatch.apply(raw));
   }
 
+  // Feed the cost layer with the current sources and the figures this layout
+  // actually shows, so statistics are only fetched for visible periods without
+  // their own sensor.
+  private _syncCosts(s: SaunaState | null): void {
+    this._costs.sync(
+      this.hass,
+      {
+        entities: this._config.cost_entities,
+        currency: this._config.cost_currency,
+        showCurrency: this._config.show_cost_currency,
+        decimals: this._config.cost_decimals,
+      },
+      this._visibleCostKeys(s),
+      this._lang,
+    );
+  }
+
+  /** Cost figures on screen: the active layout's items plus the start button. */
+  private _visibleCostKeys(s: SaunaState | null): Set<CostKey> {
+    const keys = new Set<CostKey>();
+    const layout = s ? this._effectiveLayout(s) : this._layout;
+    if (layout === "compact") {
+      const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
+      for (const v of Object.values(slots)) {
+        const key = costKeyOfItem(v);
+        if (key) keys.add(key);
+      }
+    } else {
+      const list =
+        layout === "thermostat-hero"
+          ? (this._config.hero_items ?? [])
+          : (this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES);
+      for (const item of list) {
+        const key = costKeyOfItem(item);
+        if (key) keys.add(key);
+      }
+    }
+    // The start cost is only looked up when something shows it: the start
+    // button (in compact always, elsewhere only with the main area), and only
+    // while the sauna is off (the button turns it off otherwise). A cost_start
+    // tile is handled by the lists above.
+    if (
+      this._config.show_start_cost !== false &&
+      this._startButtonShown(s) &&
+      !(s && this._powerOn(s))
+    ) {
+      keys.add("start");
+    }
+    return keys;
+  }
+
+  /** Whether the start/stop button is on screen, so its cost could show. */
+  private _startButtonShown(s: SaunaState | null): boolean {
+    if (this._controls === "none") return false;
+    if (s && this._controlsHidden(s)) return false;
+    const layout = s ? this._effectiveLayout(s) : this._layout;
+    return layout === "compact" || this._showMain;
+  }
   // Reflect a latch release that happened outside an update cycle: the grace
   // timer firing, or an explicit user stop. Both can occur with no hass change,
   // so re-render AND re-run the graph with the now-released state (the held → off
@@ -760,6 +882,10 @@ export class SaunaCard extends LitElement {
   // still-running last sample instead of releasing.
   private _reflectLatchRelease(): void {
     if (!this.hass) return;
+    // Re-run the graph with the released state (the held → off transition
+    // opens the cool-down anchor/history); the cost readouts are synced by
+    // willUpdate on the re-render this requests. Do not advance() here: that
+    // could re-arm from a still-running last sample instead of releasing.
     this._trackGraph(this._runningLatch.apply(this._rawState()));
     this.requestUpdate();
   }
@@ -1269,15 +1395,29 @@ export class SaunaCard extends LitElement {
           s.doorOpen ? "warn.cannot_start_door" : "warn.remote_not_allowed",
         )
       : nothing;
+    // The cost of starting now, on the start button only (never on the stop
+    // button), and only when a start cost is readable.
+    const cost =
+      !on && this._config.show_start_cost !== false
+        ? this._costs.snapshot.costs.start
+        : undefined;
     return html`<div class="cta">
       <button
         type="button"
-        class="btn ${on ? "" : "primary"}"
+        class="btn ${on ? "" : "primary"} ${cost ? "with-cost" : ""}"
         ?disabled=${unavailable}
         title=${title}
         @click=${() => this._setActive(s, !on)}
       >
-        ${on ? this._t("action.turn_off") : this._t("action.start_session")}
+        ${on
+          ? this._t("action.turn_off")
+          : cost
+            ? html`<span>${this._t("action.start_session")}</span
+                ><span class="cta-gap" aria-hidden="true"></span
+                ><span class="cost"
+                  >(${cost.text}${cost.unit ? ` ${cost.unit}` : ""})</span
+                >`
+            : this._t("action.start_session")}
       </button>
     </div>`;
   }
@@ -2196,6 +2336,8 @@ export class SaunaCard extends LitElement {
       display: flex;
       gap: 8px;
       margin-top: 4px;
+      /* The start button's cost layout adapts to the button width below. */
+      container-type: inline-size;
     }
     .btn {
       flex: 1;
@@ -2219,6 +2361,52 @@ export class SaunaCard extends LitElement {
     .btn:disabled {
       opacity: 0.5;
       cursor: default;
+    }
+    /* Start button with the cost of starting now. The free width is split
+       5:2:5: a sixth between the label and the amount (half of the old
+       space-evenly third), five twelfths on each side, so the two stay centred
+       together. It wraps instead of overflowing on a narrow card, and never
+       puts the label and amount closer than 8 px on one line. */
+    .btn.with-cost {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 2px 0;
+      text-align: center;
+    }
+    .btn.with-cost::before,
+    .btn.with-cost::after {
+      content: "";
+      flex: 5 1 0;
+    }
+    .btn.with-cost .cta-gap {
+      flex: 2 1 0;
+      min-width: 8px;
+    }
+    .btn.with-cost span {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .btn .cost {
+      font-variant-numeric: tabular-nums;
+      font-weight: 500;
+    }
+    /* Narrow button: the amount no longer fits beside the label, so put it on
+       its own full-width line and centre every line. The 5:2:5 split above is
+       untouched wherever the button is wide enough for one line. */
+    @container (max-width: 200px) {
+      .btn.with-cost {
+        justify-content: center;
+      }
+      .btn.with-cost::before,
+      .btn.with-cost::after,
+      .btn.with-cost .cta-gap {
+        display: none;
+      }
+      .btn.with-cost .cost {
+        flex-basis: 100%;
+        text-align: center;
+      }
     }
     .chip ha-icon {
       --mdc-icon-size: 18px;

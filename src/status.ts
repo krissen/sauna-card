@@ -1,8 +1,9 @@
 // Status + item metadata shared by the card and the badge. Keeping the icon and
 // label maps here (rather than inline in the card) lets the badge render the
 // same status vocabulary without duplicating it.
-import type { SaunaState, SaunaStatus } from "./types";
+import type { CostKey, SaunaState, SaunaStatus } from "./types";
 import { fromCelsius } from "./utils/temperature";
+import { costEntityKey } from "./utils/costs";
 
 export const STATUS_ICON: Record<SaunaStatus, string> = {
   off: "mdi:power",
@@ -49,6 +50,14 @@ export type BadgeItemKey =
   | "session_length"
   | "power"
   | "energy"
+  | "cost_start"
+  | "cost_total"
+  | "cost_week"
+  | "cost_month"
+  | "cost_year"
+  | "cost_7d"
+  | "cost_30d"
+  | "cost_365d"
   | "sessions"
   | "sessions_week"
   | "last_session_duration"
@@ -105,6 +114,14 @@ export const BADGE_ITEM_KEYS: BadgeItemKey[] = [
   "session_length",
   "power",
   "energy",
+  "cost_start",
+  "cost_total",
+  "cost_week",
+  "cost_month",
+  "cost_year",
+  "cost_7d",
+  "cost_30d",
+  "cost_365d",
   "sessions",
   "sessions_week",
   "last_session_duration",
@@ -246,6 +263,20 @@ function strVal(get: Get<string>): (s: SaunaState) => ItemValue | null {
   };
 }
 
+/**
+ * A cost item: the amount is already formatted by the cost layer (currency and
+ * decimals applied), which also fills the source entity for more-info. Hidden
+ * when there is no readable source, so a missing sensor never reads as 0.
+ */
+function costItem(key: CostKey, icon: string, labelKey: string): BadgeItemDef {
+  return {
+    icon: () => icon,
+    labelKey,
+    value: (s) => s.costs?.[key] ?? null,
+    entityKey: costEntityKey(key),
+  };
+}
+
 /** A short local clock time (HH:mm) from an ISO timestamp; null when absent or
  * unparseable. Uses the runtime locale, matching how HA renders nearby times. */
 function isoTimeVal(get: Get<string>): (s: SaunaState) => ItemValue | null {
@@ -370,6 +401,14 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     value: numVal((s) => s.energy, "kWh", 1),
     entityKey: "energy",
   },
+  cost_start: costItem("start", "mdi:cash-clock", "label.cost_start"),
+  cost_total: costItem("total", "mdi:cash-multiple", "label.cost_total"),
+  cost_week: costItem("week", "mdi:calendar-week", "label.cost_week"),
+  cost_month: costItem("month", "mdi:calendar-month", "label.cost_month"),
+  cost_year: costItem("year", "mdi:calendar", "label.cost_year"),
+  cost_7d: costItem("7d", "mdi:calendar-range", "label.cost_7d"),
+  cost_30d: costItem("30d", "mdi:calendar-range", "label.cost_30d"),
+  cost_365d: costItem("365d", "mdi:calendar-range", "label.cost_365d"),
   sessions: {
     icon: () => "mdi:counter",
     labelKey: "label.sessions_today",

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { SaunaBadgeEditor } from "../src/sauna-badge-editor";
 import { SaunaBadge } from "../src/sauna-badge";
-import type { SaunaBadgeConfig } from "../src/types";
+import type { Hass, SaunaBadgeConfig } from "../src/types";
 
 type SchemaItem = { name: string; selector: Record<string, unknown> };
 
@@ -77,5 +77,53 @@ describe("sauna-badge-editor", () => {
         visual: "ring_value",
       },
     ]);
+  });
+
+  it("exposes the cost options as form fields", () => {
+    const editor = new SaunaBadgeEditor();
+    editor.setConfig({ type: "custom:sauna-badge" });
+    const names = schemaOf(editor).map((s) => s.name);
+    for (const n of ["cost_currency", "show_cost_currency", "cost_decimals"]) {
+      expect(names).toContain(n);
+    }
+  });
+
+  it("sets and clears the cost entity map", () => {
+    const editor = new SaunaBadgeEditor();
+    editor.setConfig({ type: "custom:sauna-badge" });
+    const received: SaunaBadgeConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      received.push((e as CustomEvent).detail.config),
+    );
+    const api = editor as unknown as {
+      _setCostEntities(m: Record<string, string>): void;
+    };
+    api._setCostEntities({ total: "sensor.total" });
+    expect(received.at(-1)!.cost_entities).toEqual({ total: "sensor.total" });
+    api._setCostEntities({});
+    expect("cost_entities" in received.at(-1)!).toBe(false);
+  });
+
+  it("names every entity picker (cost and manual mapping)", async () => {
+    const editor = new SaunaBadgeEditor();
+    editor.setConfig({
+      type: "custom:sauna-badge",
+      integration: "manual",
+      entity_map: { thermostat: "climate.x" },
+    });
+    editor.hass = {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    document.body.appendChild(editor);
+    await editor.updateComplete;
+    const pickers = [
+      ...editor.shadowRoot!.querySelectorAll("ha-entity-picker"),
+    ];
+    expect(pickers.length).toBe(9); // 8 cost sensors + 1 mapped manual entity
+    for (const p of pickers) {
+      expect(p.getAttribute("aria-label")).toBeTruthy();
+    }
+    document.body.removeChild(editor);
   });
 });

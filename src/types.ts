@@ -41,9 +41,14 @@ export interface Hass {
   locale?: { language?: string };
   language?: string;
   /** The frontend config subset the card reads. `unit_system.temperature` is
-   * Home Assistant's display unit (e.g. "°C" or "°F"); absent in older stubs. */
+   * Home Assistant's display unit (e.g. "°C" or "°F"); absent in older stubs.
+   * `currency` is its ISO currency code (e.g. "SEK"), the last fallback for
+   * cost values. */
   config?: {
     unit_system?: { temperature?: string };
+    currency?: string;
+    /** Home Assistant's time zone (IANA name), for calendar periods. */
+    time_zone?: string;
   };
   callService?: (
     domain: string,
@@ -60,6 +65,31 @@ export type SaunaStatus = "off" | "heating" | "ready" | "idle" | "unknown";
 /** A temperature unit. Every temperature inside SaunaState is °C; `TempUnit`
  * is Home Assistant's display unit (or the unit a sensor reports in). */
 export type TempUnit = "°C" | "°F";
+
+/**
+ * A cost figure: the cost of starting now, the total, or one aggregation period.
+ * The values always come from sensors in Home Assistant (never from energy ×
+ * price in the card).
+ */
+export type CostKey =
+  | "start"
+  | "total"
+  | "week"
+  | "month"
+  | "year"
+  | "7d"
+  | "30d"
+  | "365d";
+
+/** Source sensor per cost figure. Periods without their own sensor are read
+ * from the total's recorder statistics. */
+export type CostEntities = Partial<Record<CostKey, string>>;
+
+/** A formatted cost amount (currency already applied). */
+export interface CostDisplay {
+  text: string;
+  unit?: string;
+}
 
 /** Card layout, per ADR design directions (status-dashboard is the default). */
 export type SaunaLayout = "status-dashboard" | "thermostat-hero" | "compact";
@@ -150,6 +180,18 @@ export interface SaunaCardConfig {
   /** Emit verbose console.debug logging across detection, controls and graphs.
    * Default off. */
   debug?: boolean;
+  /** Cost sensors by figure. A period without its own sensor is read from the
+   * total's recorder statistics. */
+  cost_entities?: CostEntities;
+  /** Show the cost of a session on the start button (default true). */
+  show_start_cost?: boolean;
+  /** Currency code or free text; unset or "auto" follows the source sensor's
+   * unit, then Home Assistant's currency. */
+  cost_currency?: string;
+  /** Show the currency on cost values (default true). */
+  show_cost_currency?: boolean;
+  /** Decimals on cost values (default 0). */
+  cost_decimals?: number;
 }
 
 /** Badge content selection: the headline, one chosen value, or several. */
@@ -198,6 +240,16 @@ export interface SaunaBadgeConfig {
   show_version?: boolean;
   /** Emit verbose console.debug logging. Default off. */
   debug?: boolean;
+  /** Cost sensors by figure. A period without its own sensor is read from the
+   * total's recorder statistics. */
+  cost_entities?: CostEntities;
+  /** Currency code or free text; unset or "auto" follows the source sensor's
+   * unit, then Home Assistant's currency. */
+  cost_currency?: string;
+  /** Show the currency on cost values (default true). */
+  show_cost_currency?: boolean;
+  /** Decimals on cost values (default 0). */
+  cost_decimals?: number;
 }
 
 /**
@@ -305,6 +357,10 @@ export interface SaunaState {
   /** On/off state of each switch, by logical key — the main `power` switch plus
    * the auxiliaries (light, fan, steamer, aroma, dehumidifier, auto_light, …). */
   switches?: Record<string, boolean>;
+  /** Formatted cost readouts by cost key, for the cost items in the catalog.
+   * Only figures with a readable source are present, so an item hides rather
+   * than showing 0 when its sensor is missing or unavailable. */
+  costs?: Partial<Record<CostKey, CostDisplay>>;
   /** Logical key → entity_id, for more-info, controls and rendering. */
   entities: Record<string, string>;
 }

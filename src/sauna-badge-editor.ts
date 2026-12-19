@@ -1,10 +1,11 @@
 import { LitElement, html, css, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import type { Hass, SaunaBadgeConfig } from "./types";
+import type { CostEntities, Hass, SaunaBadgeConfig } from "./types";
 import { BADGE_ITEM_KEYS, BADGE_ITEMS } from "./status";
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
 import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
+import { renderCostEntities } from "./editor/cost-entities";
 
 interface SchemaItem {
   name: string;
@@ -23,6 +24,9 @@ const LABEL_KEY: Record<string, string> = {
   show_label: "editor.show_label",
   label_position: "editor.label_position",
   scale: "editor.scale",
+  cost_currency: "editor.cost_currency",
+  show_cost_currency: "editor.show_cost_currency",
+  cost_decimals: "editor.cost_decimals",
   language: "editor.language",
 };
 
@@ -160,6 +164,12 @@ export class SaunaBadgeEditor extends LitElement {
       name: "scale",
       selector: { number: { min: 0.5, max: 3, step: 0.1, mode: "slider" } },
     });
+    schema.push({ name: "cost_currency", selector: { text: {} } });
+    schema.push({ name: "show_cost_currency", selector: { boolean: {} } });
+    schema.push({
+      name: "cost_decimals",
+      selector: { number: { min: 0, max: 10, step: 1, mode: "box" } },
+    });
     schema.push({
       name: "language",
       selector: {
@@ -292,6 +302,7 @@ export class SaunaBadgeEditor extends LitElement {
                   .includeDomains=${spec.domains}
                   .allowCustomEntity=${true}
                   allow-custom-entity
+                  aria-label=${t(spec.labelKey, lang)}
                   @value-changed=${(e: CustomEvent) =>
                     this._setMapEntity(
                       spec.key,
@@ -303,6 +314,23 @@ export class SaunaBadgeEditor extends LitElement {
         })}
       </div>
     </details>`;
+  }
+
+  // ---- cost sensors section ----
+
+  private _setCostEntities(next: CostEntities): void {
+    this._emit({
+      cost_entities: Object.keys(next).length ? next : undefined,
+    });
+  }
+
+  private _costSection(): TemplateResult {
+    return renderCostEntities(
+      this.hass,
+      this._config.cost_entities ?? {},
+      this._lang,
+      (next) => this._setCostEntities(next),
+    );
   }
 
   // ---- advanced section ----
@@ -329,6 +357,7 @@ export class SaunaBadgeEditor extends LitElement {
     const data = {
       ...this._config,
       integration: this._config.integration || "harvia_sauna",
+      show_cost_currency: this._config.show_cost_currency ?? true,
     };
     // Split the form at the source picker so the manual entity-map section can
     // sit directly under it (ha-form renders its schema as one contiguous block).
@@ -343,7 +372,7 @@ export class SaunaBadgeEditor extends LitElement {
         .computeLabel=${this._computeLabel}
         @value-changed=${this._valueChanged}
       ></ha-form>
-      ${this._manualSection()}
+      ${this._manualSection()} ${this._costSection()}
       <ha-form
         .hass=${this.hass}
         .data=${data}

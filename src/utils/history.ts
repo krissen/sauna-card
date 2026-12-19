@@ -9,6 +9,7 @@
 import type { Hass } from "../types";
 import type { TempSample } from "../graph-phase";
 import { entityTempUnit, toCelsius } from "./temperature";
+import { toNumber } from "./numeric";
 
 // One recorded state row, in the compact shape the history WS returns:
 // `s` = state value, `lu` = last_updated (epoch seconds, float), `lc` =
@@ -59,8 +60,8 @@ export async function fetchHistory(
   const unit = entityTempUnit(hass, entityId);
   const out: TempSample[] = [];
   for (const r of rows) {
-    const parsed = Number.parseFloat(r.s);
-    if (!Number.isFinite(parsed)) continue; // skips unavailable / unknown
+    const parsed = toNumber(r.s);
+    if (parsed === undefined) continue; // skips unavailable / unknown / partial numbers
     const temp = toCelsius(parsed, unit);
     const secs = r.lc ?? r.lu;
     if (!Number.isFinite(secs)) continue;

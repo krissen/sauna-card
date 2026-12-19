@@ -1,7 +1,13 @@
 import { LitElement, html, css, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
-import type { Hass, SaunaCardConfig, SaunaLayout, SaunaState } from "./types";
+import type {
+  CostEntities,
+  Hass,
+  SaunaCardConfig,
+  SaunaLayout,
+  SaunaState,
+} from "./types";
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
 import {
   BADGE_ITEMS,
@@ -12,6 +18,7 @@ import {
 import { DEFAULT_DASHBOARD_TILES, DEFAULT_COMPACT_SLOTS } from "./sauna-card";
 import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
+import { renderCostEntities } from "./editor/cost-entities";
 import { hassTempUnit } from "./utils/temperature";
 
 interface SchemaItem {
@@ -36,6 +43,10 @@ const LABEL_KEY: Record<string, string> = {
   cooldown_target_temp: "editor.cooldown_target_temp",
   cooldown_include_heatup: "editor.cooldown_include_heatup",
   tap_more_info: "editor.tap_more_info",
+  show_start_cost: "editor.show_start_cost",
+  cost_currency: "editor.cost_currency",
+  show_cost_currency: "editor.show_cost_currency",
+  cost_decimals: "editor.cost_decimals",
   language: "editor.language",
 };
 
@@ -50,6 +61,8 @@ const DEFAULT_ON_BOOLEANS = [
   "show_cooldown_graph",
   "cooldown_include_heatup",
   "tap_more_info",
+  "show_start_cost",
+  "show_cost_currency",
 ] as const;
 
 /** A layout's configurable tile list: which config key, its defaults, its title. */
@@ -203,6 +216,7 @@ export class SaunaCardEditor extends LitElement {
                 },
               },
             },
+            { name: "show_start_cost", selector: { boolean: {} } },
             { name: "show_presets", selector: { boolean: {} } },
             { name: "show_preheat", selector: { boolean: {} } },
           ]),
@@ -252,6 +266,12 @@ export class SaunaCardEditor extends LitElement {
             { name: "cooldown_include_heatup", selector: { boolean: {} } },
           ]),
       { name: "tap_more_info", selector: { boolean: {} } },
+      { name: "cost_currency", selector: { text: {} } },
+      { name: "show_cost_currency", selector: { boolean: {} } },
+      {
+        name: "cost_decimals",
+        selector: { number: { min: 0, max: 10, step: 1, mode: "box" } },
+      },
       {
         name: "language",
         selector: {
@@ -394,6 +414,7 @@ export class SaunaCardEditor extends LitElement {
                   .includeDomains=${spec.domains}
                   .allowCustomEntity=${true}
                   allow-custom-entity
+                  aria-label=${t(spec.labelKey, lang)}
                   @value-changed=${(e: CustomEvent) =>
                     this._setMapEntity(
                       spec.key,
@@ -517,6 +538,23 @@ export class SaunaCardEditor extends LitElement {
         </div>`;
       })}
     </div>`;
+  }
+
+  // ---- cost sensors section ----
+
+  private _setCostEntities(next: CostEntities): void {
+    this._emit({
+      cost_entities: Object.keys(next).length ? next : undefined,
+    });
+  }
+
+  private _costSection(): TemplateResult {
+    return renderCostEntities(
+      this.hass,
+      this._config.cost_entities ?? {},
+      this._lang,
+      (next) => this._setCostEntities(next),
+    );
   }
 
   private _tilesSection(): TemplateResult | typeof nothing {
@@ -643,6 +681,8 @@ export class SaunaCardEditor extends LitElement {
       show_cooldown_graph: this._config.show_cooldown_graph ?? true,
       cooldown_include_heatup: this._config.cooldown_include_heatup ?? true,
       tap_more_info: this._config.tap_more_info ?? true,
+      show_start_cost: this._config.show_start_cost ?? true,
+      show_cost_currency: this._config.show_cost_currency ?? true,
     };
     // Split the form at the source picker so the manual entity-map section can
     // sit directly under it (ha-form renders its schema as one contiguous block).
@@ -657,7 +697,7 @@ export class SaunaCardEditor extends LitElement {
         .computeLabel=${this._computeLabel}
         @value-changed=${this._valueChanged}
       ></ha-form>
-      ${this._manualSection()}
+      ${this._manualSection()} ${this._costSection()}
       <ha-form
         .hass=${this.hass}
         .data=${data}

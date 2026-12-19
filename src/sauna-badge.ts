@@ -14,6 +14,7 @@ import type {
   BadgeContent,
   BadgeVisual,
   BadgeLabelPosition,
+  CostKey,
 } from "./types";
 import { pickIntegration } from "./adapter-registry";
 import {
@@ -26,6 +27,7 @@ import {
 } from "./status";
 import { detectLang, t } from "./i18n";
 import { fireMoreInfo } from "./utils/more-info";
+import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
 import {
   RunningLatch,
   SESSION_STOPPED_EVENT,
@@ -104,6 +106,15 @@ export class SaunaBadge extends LitElement {
   // update lands.
   private _runningLatch = new RunningLatch(() => this.requestUpdate());
 
+  // Cost readouts: the chosen sensors plus, for periods without one, the
+  // total's recorder statistics. Disposed on disconnect, made anew on reconnect
+  // (HA reuses the element instance when the dashboard is edited).
+  private _costs = this._newCostsController();
+
+  private _newCostsController(): CostsController {
+    return new CostsController(() => this.requestUpdate());
+  }
+
   // Set once the version banner has been printed, so re-renders don't spam it.
   private _versionLogged = false;
 
@@ -173,6 +184,41 @@ export class SaunaBadge extends LitElement {
     ) {
       throw new Error(`sauna-badge: "scale" must be a positive number`);
     }
+    if (
+      config.cost_entities !== undefined &&
+      !isPlainObject(config.cost_entities)
+    ) {
+      throw new Error(`sauna-badge: "cost_entities" must be an object`);
+    }
+    if (isPlainObject(config.cost_entities)) {
+      for (const [k, v] of Object.entries(config.cost_entities)) {
+        if (typeof v !== "string") {
+          throw new Error(`sauna-badge: "cost_entities.${k}" must be a string`);
+        }
+      }
+    }
+    if (
+      config.show_cost_currency !== undefined &&
+      typeof config.show_cost_currency !== "boolean"
+    ) {
+      throw new Error(`sauna-badge: "show_cost_currency" must be a boolean`);
+    }
+    if (
+      config.cost_currency !== undefined &&
+      typeof config.cost_currency !== "string"
+    ) {
+      throw new Error(`sauna-badge: "cost_currency" must be a string`);
+    }
+    const decimals = config.cost_decimals;
+    if (
+      decimals !== undefined &&
+      (typeof decimals !== "number" ||
+        !Number.isInteger(decimals) ||
+        decimals < 0 ||
+        decimals > 10)
+    ) {
+      throw new Error(`sauna-badge: "cost_decimals" must be an integer 0–10`);
+    }
     this._config = config as unknown as SaunaBadgeConfig;
     // Log the version banner once per instance, unless explicitly opted out.
     // Absent flag ⇒ on, so existing configs keep logging.
@@ -223,17 +269,23 @@ export class SaunaBadge extends LitElement {
     const cur = this._rawState();
     if (!cur || sessionKey(cur) !== key) return;
     this._runningLatch.notifyStopped();
+    // The re-render syncs the cost readouts from the released state.
     this.requestUpdate();
   };
 
   override connectedCallback(): void {
     super.connectedCallback();
+    // Revive the cost controller after a disconnect and request an update, so
+    // the readouts are synced again even without a new hass or config.
+    if (this._costs.disposed) this._costs = this._newCostsController();
+    this.requestUpdate();
     window.addEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
   }
 
   override disconnectedCallback(): void {
     window.removeEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
     this._runningLatch.dispose();
+    this._costs.dispose();
     super.disconnectedCallback();
   }
 
@@ -243,8 +295,43 @@ export class SaunaBadge extends LitElement {
   // old device's armed latch must not be applied to it (the latch's context key
   // resets itself once advance() sees the new state).
   protected override willUpdate(changed: PropertyValues): void {
-    if ((!changed.has("hass") && !changed.has("_config")) || !this.hass) return;
-    this._runningLatch.advance(this._rawState());
+    if (!this.hass) return;
+    if (changed.has("hass") || changed.has("_config")) {
+      this._runningLatch.advance(this._rawState());
+    }
+    // Sync on every update, whatever triggered it (hass, config, a latch
+    // release, a reconnect): one place instead of an event-by-event call.
+    this._syncCosts();
+  }
+
+  /** Refresh the cost readouts from the current config. */
+  private _syncCosts(): void {
+    this._costs.sync(
+      this.hass,
+      {
+        entities: this._config.cost_entities,
+        currency: this._config.cost_currency,
+        showCurrency: this._config.show_cost_currency,
+        decimals: this._config.cost_decimals,
+      },
+      this._visibleCostKeys(),
+      this._lang,
+    );
+  }
+
+  /** Cost figures the badge shows: the single item, or the row's items. */
+  private _visibleCostKeys(): Set<CostKey> {
+    const keys = new Set<CostKey>();
+    if (this._content === "single") {
+      const key = costKeyOfItem(this._config.single_item);
+      if (key) keys.add(key);
+    } else if (this._content === "row") {
+      for (const item of this._config.items ?? []) {
+        const key = costKeyOfItem(item);
+        if (key) keys.add(key);
+      }
+    }
+    return keys;
   }
 
   // Raw derived state, straight from the adapter (no hold-phase latch).
@@ -260,9 +347,11 @@ export class SaunaBadge extends LitElement {
     return state;
   }
 
-  // The state render reads: raw state corrected by the hold-phase latch.
+  // The state render reads: raw state corrected by the hold-phase latch, with
+  // the cost readouts folded in for the cost items.
   private _state(): SaunaState | null {
-    return this._runningLatch.apply(this._rawState());
+    const s = this._runningLatch.apply(this._rawState());
+    return s ? withCosts(s, this._costs.snapshot) : s;
   }
 
   private _units(s: SaunaState): Unit[] {

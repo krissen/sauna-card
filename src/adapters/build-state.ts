@@ -6,6 +6,7 @@
 import type { Hass, SaunaState, SaunaStatus } from "../types";
 import { dlog } from "../log";
 import { entityTempUnit, hassTempUnit, toCelsius } from "../utils/temperature";
+import { toNumber } from "../utils/numeric";
 
 const UNAVAILABLE = new Set(["unavailable", "unknown", "none", ""]);
 
@@ -20,10 +21,7 @@ export function num(
   entityId: string | undefined,
 ): number | undefined {
   if (!entityId) return undefined;
-  const st = hass.states[entityId];
-  if (!st || UNAVAILABLE.has(st.state)) return undefined;
-  const n = Number(st.state);
-  return Number.isFinite(n) ? n : undefined;
+  return toNumber(hass.states[entityId]?.state);
 }
 
 /** On/off entity state, or undefined when absent/unavailable. */
@@ -55,10 +53,7 @@ export function attrNum(
   attr: string,
 ): number | undefined {
   if (!entityId) return undefined;
-  const v = hass.states[entityId]?.attributes?.[attr];
-  if (v === undefined || v === null || v === "") return undefined;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : undefined;
+  return toNumber(hass.states[entityId]?.attributes?.[attr]);
 }
 
 /** A climate entity is "on" when its mode is anything other than "off". */
