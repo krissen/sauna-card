@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { BADGE_ITEMS } from "../src/status";
 import { t } from "../src/i18n";
 import { formatCost } from "../src/utils/costs";
@@ -678,4 +678,222 @@ describe("month table layout decision", () => {
       }),
     ).not.toThrow();
   });
+});
+
+describe("month table observer follows the element", () => {
+  class FakeRO {
+    static instances: FakeRO[] = [];
+    disconnected = false;
+    observed: Element[] = [];
+    private _cb: ResizeObserverCallback;
+    constructor(cb: ResizeObserverCallback) {
+      this._cb = cb;
+      FakeRO.instances.push(this);
+    }
+    observe(el: Element): void {
+      this.observed.push(el);
+    }
+    disconnect(): void {
+      this.disconnected = true;
+    }
+    fire(width: number): void {
+      this._cb(
+        [{ contentRect: { width } } as ResizeObserverEntry],
+        this as unknown as ResizeObserver,
+      );
+    }
+    static get active(): number {
+      return FakeRO.instances.filter((i) => !i.disconnected).length;
+    }
+    static get current(): FakeRO {
+      return FakeRO.instances.filter((i) => !i.disconnected).at(-1)!;
+    }
+  }
+
+  const CONFIG: SaunaCardConfig = {
+    type: "custom:sauna-card",
+    integration: "manual",
+    entity_map: MANUAL.entity_map,
+    cost_entities: { month: "sensor.cost" },
+    dashboard_tiles: [],
+    month_table: true,
+  };
+
+  const mount = async (hass = makeHass()): Promise<SaunaCard> => {
+    const card = new SaunaCard();
+    card.setConfig(CONFIG);
+    document.body.appendChild(card);
+    card.hass = { ...hass, callWS: vi.fn() as unknown as Hass["callWS"] };
+    await card.updateComplete;
+    await flush();
+    await card.updateComplete;
+    return card;
+  };
+
+  const widths = (
+    card: SaunaCard,
+    container: number,
+    content: number,
+  ): void => {
+    const wrap = card.shadowRoot!.querySelector(".month-wrap") as HTMLElement;
+    Object.defineProperty(wrap, "clientWidth", {
+      value: container,
+      configurable: true,
+    });
+    Object.defineProperty(wrap.querySelector("table")!, "scrollWidth", {
+      value: content,
+      configurable: true,
+    });
+  };
+
+  const narrow = async (card: SaunaCard): Promise<boolean> => {
+    widths(card, 300, 400);
+    FakeRO.current.fire(300);
+    await card.updateComplete;
+    return card
+      .shadowRoot!.querySelector(".month-wrap")!
+      .classList.contains("narrow");
+  };
+
+  const widenAndCheck = async (card: SaunaCard): Promise<boolean> => {
+    widths(card, 500, 400);
+    FakeRO.current.fire(500);
+    await card.updateComplete;
+    return card
+      .shadowRoot!.querySelector(".month-wrap")!
+      .classList.contains("narrow");
+  };
+
+  beforeEach(() => {
+    FakeRO.instances = [];
+    vi.stubGlobal("ResizeObserver", FakeRO);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("follows the table when month_table is turned off and on", async () => {
+    const card = await mount();
+    expect(FakeRO.active).toBe(1);
+    expect(await narrow(card)).toBe(true);
+    card.setConfig({ ...CONFIG, month_table: false });
+    await card.updateComplete;
+    expect(FakeRO.active).toBe(0);
+    card.setConfig(CONFIG);
+    await card.updateComplete;
+    await flush();
+    await card.updateComplete;
+    expect(FakeRO.active).toBe(1);
+    expect(await narrow(card)).toBe(true);
+    expect(await widenAndCheck(card)).toBe(false);
+  });
+
+  it("follows the table across a layout switch", async () => {
+    const card = await mount();
+    card.setConfig({ ...CONFIG, layout: "compact" });
+    await card.updateComplete;
+    expect(FakeRO.active).toBe(0);
+    card.setConfig(CONFIG);
+    await card.updateComplete;
+    await flush();
+    await card.updateComplete;
+    expect(FakeRO.active).toBe(1);
+    expect(await narrow(card)).toBe(true);
+    expect(await widenAndCheck(card)).toBe(false);
+  });
+
+  it("follows the table across a disconnect and reconnect", async () => {
+    const card = await mount();
+    card.remove();
+    expect(FakeRO.active).toBe(0);
+    document.body.appendChild(card);
+    await card.updateComplete;
+    await flush();
+    await card.updateComplete;
+    expect(FakeRO.active).toBe(1);
+    expect(await narrow(card)).toBe(true);
+    expect(await widenAndCheck(card)).toBe(false);
+  });
+
+  it("follows the table when the rows go empty and come back", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 5, 17, 12));
+    const ws = deferredWS();
+    const card = new SaunaCard();
+    card.setConfig({ ...CONFIG, cost_entities: { total: "sensor.cost" } });
+    document.body.appendChild(card);
+    card.hass = makeHass({ callWS: ws.callWS as Hass["callWS"] });
+    await card.updateComplete;
+    const thisMonth = monthWindowStart(Date.now(), 1);
+    ws.resolve(0, { "sensor.cost": [{ start: thisMonth, change: 5 }] });
+    await vi.advanceTimersByTimeAsync(0);
+    await card.updateComplete;
+    expect(FakeRO.active).toBe(1);
+    expect(await narrow(card)).toBe(true);
+
+    // The next answer has no row: the table disappears and the observer goes.
+    card.hass = {
+      ...card.hass!,
+      states: {
+        ...card.hass!.states,
+        "sensor.cost": { ...card.hass!.states["sensor.cost"], state: "150" },
+      },
+    };
+    await card.updateComplete;
+    await vi.advanceTimersByTimeAsync(10_000); // request throttle
+    ws.resolve(1, { "sensor.cost": [] });
+    await vi.advanceTimersByTimeAsync(0);
+    await card.updateComplete;
+    expect(card.shadowRoot!.querySelector(".month-wrap")).toBeNull();
+    expect(FakeRO.active).toBe(0);
+
+    // A row again: a new element, observed, and measuring works.
+    card.hass = {
+      ...card.hass!,
+      states: {
+        ...card.hass!.states,
+        "sensor.cost": { ...card.hass!.states["sensor.cost"], state: "200" },
+      },
+    };
+    await card.updateComplete;
+    await vi.advanceTimersByTimeAsync(10_000);
+    ws.resolve(2, { "sensor.cost": [{ start: thisMonth, change: 6 }] });
+    await vi.advanceTimersByTimeAsync(0);
+    await card.updateComplete;
+    expect(FakeRO.active).toBe(1);
+    expect(await narrow(card)).toBe(true);
+    expect(await widenAndCheck(card)).toBe(false);
+  });
+
+  it.each(["cost_decimals", "cost_currency", "show_cost_currency", "currency"])(
+    "re-measures when %s changes the shown text",
+    async (setting) => {
+      const card = await mount();
+      expect(await narrow(card)).toBe(true);
+      widths(card, 500, 400); // would fit
+      if (setting === "currency") {
+        card.hass = {
+          ...card.hass!,
+          config: { ...card.hass!.config, currency: "EUR" },
+        };
+        // The own sensor has a unit, so make it unitless to see the HA currency.
+      } else {
+        card.setConfig({
+          ...CONFIG,
+          [setting]:
+            setting === "cost_decimals"
+              ? 2
+              : setting === "show_cost_currency"
+                ? false
+                : "mynt",
+        });
+      }
+      await card.updateComplete;
+      expect(
+        card
+          .shadowRoot!.querySelector(".month-wrap")!
+          .classList.contains("narrow"),
+      ).toBe(false);
+    },
+  );
 });

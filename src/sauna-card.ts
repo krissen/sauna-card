@@ -335,6 +335,7 @@ export class SaunaCard extends LitElement {
   // decided by measuring the rendered table, not by a fixed width.
   @state() private _monthNarrow = false;
   private _monthResize?: ResizeObserver;
+  private _observedMonth?: HTMLElement;
   private _monthLastWidth?: number;
   private _monthSig?: string;
 
@@ -976,6 +977,7 @@ export class SaunaCard extends LitElement {
     this._monthTable.dispose();
     this._monthResize?.disconnect();
     this._monthResize = undefined;
+    this._observedMonth = undefined;
     this._monthLastWidth = undefined;
     this._monthSig = undefined;
     this._sessions.dispose();
@@ -2271,36 +2273,41 @@ export class SaunaCard extends LitElement {
 
   // ---- month table ----
 
-  /** Watch the table's width and re-measure when its content changes. */
+  /** Follow the rendered table element and re-measure when its text or its
+   * width changes. The observer, the last width and the signature all belong
+   * to that element: when Lit replaces it (table off and on, no rows for a
+   * while, a layout switch, show_main), the old one is released first. */
   private _maybeMeasureMonth(): void {
-    if (this._config.month_table !== true) return;
-    const wrap = this.renderRoot.querySelector<HTMLElement>(".month-wrap");
-    if (!wrap) return;
-    if (!this._monthResize && typeof ResizeObserver !== "undefined") {
-      this._monthResize = new ResizeObserver((entries) => {
-        const width = Math.round(entries[0]?.contentRect.width ?? 0);
-        // Only a width change can change the answer: a mode change (which
-        // changes the height) cannot start a loop.
-        if (width === this._monthLastWidth) return;
-        this._monthLastWidth = width;
-        this._measureMonthTable();
-      });
-      this._monthResize.observe(wrap);
+    const wrap =
+      this._config.month_table === true
+        ? this.renderRoot.querySelector<HTMLElement>(".month-wrap")
+        : undefined;
+    if (wrap !== this._observedMonth) {
+      this._monthResize?.disconnect();
+      this._monthResize = undefined;
+      this._observedMonth = wrap ?? undefined;
+      this._monthLastWidth = undefined;
+      this._monthSig = undefined;
+      if (wrap && typeof ResizeObserver !== "undefined") {
+        this._monthResize = new ResizeObserver((entries) => {
+          const width = Math.round(entries[0]?.contentRect.width ?? 0);
+          // Only a width change can change the answer: a mode change (which
+          // changes the height) cannot start a loop.
+          if (width === this._monthLastWidth) return;
+          this._monthLastWidth = width;
+          this._measureMonthTable();
+        });
+        this._monthResize.observe(wrap);
+      }
     }
-    const sig = this._monthSignature();
+    if (!wrap) return;
+    // The signature is the text actually shown (headers, month names, cells),
+    // so any setting that changes it (currency, decimals, language, columns,
+    // values) triggers a new measurement.
+    const sig = wrap.textContent ?? "";
     if (sig === this._monthSig) return;
     this._monthSig = sig;
     this._measureMonthTable();
-  }
-
-  /** What the table currently shows, for deciding when to re-measure. */
-  private _monthSignature(): string {
-    const rows = this._monthTable.rows;
-    return [
-      this._lang,
-      (this._config.month_table_columns ?? MONTH_COLUMNS).join(","),
-      ...rows.map((r) => `${r.start}:${Object.values(r.values).join(",")}`),
-    ].join("|");
   }
 
   /**
