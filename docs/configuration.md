@@ -105,9 +105,7 @@ A `compact_slots` value may also be `name` (the device name) or `none`/empty.
 Items **hide when their entity is absent or disabled** in the integration — many
 diagnostics are disabled by default, so they only appear once you enable them.
 
-Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`,
-`sessions`. `thermostat-hero` has no default tiles: `hero_items` is empty, so
-the tile row appears only once you pick items.
+Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `sessions`. `thermostat-hero` has no default tiles: `hero_items` is empty, so the tile row appears only once you pick items.
 
 ### Value catalog
 
@@ -153,14 +151,7 @@ The heater only accepts whole °C, so with Home Assistant in °F the target move
 
 ### Statistics only
 
-`show_main: false` keeps only the header (name and status badge) and the
-selected tiles. The big temperature, target, progress bar or dial, graphs,
-temperature stepper, presets, preheat control, chips, start button, door warning
-and start notices are all hidden, so `controls` does not also need to be
-`none`. It applies to `status-dashboard` and `thermostat-hero`; in `compact` it
-has no effect. A card without the main area keeps its layout when
-`remote_off_action` is `compact` or `compact_locked`, since it has no controls
-to lock.
+`show_main: false` keeps only the header (name and status badge) and the selected tiles. The big temperature, target, progress bar or dial, graphs, temperature stepper, presets, preheat control, chips, start button, door warning and start notices are all hidden, so `controls` does not also need to be `none`. It applies to `status-dashboard` and `thermostat-hero`; in `compact` it has no effect. A card without the main area keeps its layout when `remote_off_action` is `compact` or `compact_locked`, since it has no controls to lock.
 
 ## Presets
 
@@ -293,8 +284,7 @@ compact_slots:
   right: door
 ```
 
-A statistics-only card: header and tiles only, no temperature, controls or
-graphs. Use one card like this for statistics and a normal one to run the sauna:
+A statistics-only card: header and tiles only, no temperature, controls or graphs. Use one card like this for statistics and a normal one to run the sauna:
 
 ```yaml
 type: custom:sauna-card
