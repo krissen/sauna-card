@@ -6,6 +6,7 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 - [Card options](#card-options)
 - [Layouts](#layouts)
 - [Choosing what to show](#choosing-what-to-show) — tiles, slots, the value catalog
+- [Costs](#costs) — what the sauna costs, from your own sensors
 - [Controls](#controls)
 - [Presets](#presets)
 - [Smart preheat](#smart-preheat)
@@ -38,6 +39,11 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `dashboard_tiles` | `array<string>` | *(see below)* | Ordered item keys shown as tiles in `status-dashboard`. |
 | `hero_items` | `array<string>` | `[]` | Ordered item keys shown as tiles in `thermostat-hero`. |
 | `compact_slots` | `object` | `{left: status, mid: name, right: current_temp}` | The compact layout's three slots. |
+| `cost_entities` | `object` | *(none)* | Cost sensors: `start`, `total`, `week`, `month`, `year`, `7d`, `30d`, `365d` → entity ID. See [Costs](#costs). |
+| `show_start_cost` | `boolean` | `true` | Show the cost of a session on the start button. |
+| `cost_currency` | `string` | *(auto)* | Currency code or free text. Auto uses the sensor's unit, then Home Assistant's currency. |
+| `show_cost_currency` | `boolean` | `true` | Show the currency on cost values. |
+| `cost_decimals` | `number` | `0` | Decimals on cost values (0–10). |
 | `show_version` | `boolean` | `true` | Log a version banner to the browser console once on load. See [Advanced](#advanced). |
 | `debug` | `boolean` | `false` | Emit verbose `console.debug` logging for diagnostics. See [Advanced](#advanced). |
 
@@ -106,7 +112,7 @@ A `compact_slots` value may also be `name` (the device name) or `none`/empty.
 Items **hide when their entity is absent or disabled** in the integration — many
 diagnostics are disabled by default, so they only appear once you enable them.
 
-Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `sessions`. `thermostat-hero` has no default tiles: `hero_items` is empty, so the tile row appears only once you pick items.
+Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `sessions`, `cost_month` (the last one stays hidden until a cost sensor is chosen). `thermostat-hero` has no default tiles: `hero_items` is empty, so the tile row appears only once you pick items.
 
 ### Value catalog
 
@@ -120,6 +126,9 @@ Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `
 | `temp_trend` | Temperature change per minute |
 | `remaining` · `session_length` | Remaining time / configured session length |
 | `power` · `energy` | Power draw (W) / energy (kWh) |
+| `cost_start` · `cost_total` | Cost if a session started now / total cost |
+| `cost_week` · `cost_month` · `cost_year` | Cost this calendar week / month / year |
+| `cost_7d` · `cost_30d` · `cost_365d` | Cost over the last 7 / 30 / 365 days |
 | `sessions` · `sessions_week` | Sessions today / this week |
 | `last_session_duration` · `last_session_max_temp` · `last_session_energy` | Previous session duration / peak temp / energy (kWh) |
 | `records` · `record_max_temp` · `record_duration` | Lifetime record count / hottest session / longest session |
@@ -134,6 +143,17 @@ Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `
 | `heat_on_counter` · `steam_on_counter` · `ph1_relay_counter` · `ph2_relay_counter` · `ph3_relay_counter` | Lifetime cycle/relay counters |
 | `total_hours` · `total_bathing_hours` · `total_sessions` | Lifetime totals |
 | `remote_allowed` · `safety_relay` · `screen_lock` | Diagnostic binaries |
+
+## Costs
+
+The card never computes a cost from energy and price: every amount comes from a sensor you choose. Map them with `cost_entities` and show them like any other value (`cost_start`, `cost_month`, …). The `start` cost also appears on the start button unless `show_start_cost` is false.
+
+- `total` is enough for the periods: `cost_week`, `cost_month`, `cost_year`, `cost_7d`, `cost_30d` and `cost_365d` are read from its recorder statistics unless you map an own sensor for that period (useful when costs are corrected afterwards).
+- A figure with no readable value is left out, never shown as 0. A negative amount (an invoice correction) is left out too.
+- The amount is formatted in the card's language: an ISO currency code uses that locale's notation, free text is appended after the number.
+- Statistics lag a few minutes behind the sensor; the card refreshes them by itself.
+
+A ready-made package that builds the sensors in Home Assistant is in [Sauna costs](sauna-costs.md).
 
 ## Controls
 
@@ -228,6 +248,8 @@ defaults). A tidier alternative to hiding the whole card with a conditional card
 | `show_label` | `boolean` | `false` | Show each value's label. |
 | `label_position` | `string` | `right` | `right` or `below` (when `show_label`). |
 | `scale` | `number` | `1` | Overall size multiplier (any positive number; the editor slider offers 0.5–3). |
+| `cost_entities` | `object` | *(none)* | Cost sensors by figure, as for the card. See [Costs](#costs). |
+| `cost_currency` · `show_cost_currency` · `cost_decimals` | | | As for the card. |
 | `show_version` | `boolean` | `true` | Log a version banner to the browser console once on load. See [Advanced](#advanced). |
 | `debug` | `boolean` | `false` | Emit verbose `console.debug` logging for diagnostics. See [Advanced](#advanced). |
 
