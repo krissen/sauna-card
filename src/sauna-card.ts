@@ -1760,8 +1760,8 @@ export class SaunaCard extends LitElement {
       this._config.show_heatup_forecast !== false
         ? this._forecastReadyAt(s, now)
         : undefined;
-    // Axis: for the heat-up, from the session start (or the last continuous
-    // warm-up when the start is unknown) to the ready time, rounded up to
+    // Axis: for the heat-up, from the session start (or the first sample the
+    // card saw when the start is unknown) to the ready time, rounded up to
     // 5 minutes and never below now + 5. Without a forecast it ends at now.
     const tMin = phase === "heatup" ? (start ?? samples[0].t) : samples[0].t;
     const tMax =
