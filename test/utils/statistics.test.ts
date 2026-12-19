@@ -246,6 +246,88 @@ describe("StatisticTracker", () => {
     tr.dispose();
   });
 
+  describe("when the statistic changes", () => {
+    const a = {
+      statisticId: "sensor.a",
+      period: { calendar: "month" } as const,
+    };
+    const b = {
+      statisticId: "sensor.b",
+      period: { calendar: "month" } as const,
+    };
+
+    it("starts empty and shows the new statistic's answer", async () => {
+      const ws = deferredWS();
+      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
+      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+      tr.sync(hass, "month", a, now);
+      ws.resolve(0, { change: 5 });
+      await flush();
+      tr.sync(hass, "month", b, now + 1);
+      expect(tr.value("month")).toBeUndefined();
+      ws.resolve(1, { change: 7 });
+      await flush();
+      expect(tr.value("month")).toBe(7);
+      tr.dispose();
+    });
+
+    it("stays empty when the new statistic has no change", async () => {
+      const ws = deferredWS();
+      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
+      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+      tr.sync(hass, "month", a, now);
+      ws.resolve(0, { change: 5 });
+      await flush();
+      tr.sync(hass, "month", b, now + 1);
+      ws.resolve(1, { change: null });
+      await flush();
+      expect(tr.value("month")).toBeUndefined();
+      tr.dispose();
+    });
+
+    it("stays empty when the new statistic call fails", async () => {
+      const ws = deferredWS();
+      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
+      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+      tr.sync(hass, "month", a, now);
+      ws.resolve(0, { change: 5 });
+      await flush();
+      tr.sync(hass, "month", b, now + 1);
+      ws.reject(1, new Error("boom"));
+      await flush();
+      expect(tr.failed("month")).toBe(true);
+      expect(tr.value("month")).toBeUndefined();
+      tr.dispose();
+    });
+
+    it("ignores a late answer from the old statistic", async () => {
+      const ws = deferredWS();
+      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
+      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+      tr.sync(hass, "month", a, now);
+      tr.sync(hass, "month", b, now + 1); // waits while a is in flight
+      ws.resolve(0, { change: 5 }); // the old statistic answers late
+      await flush();
+      expect(tr.value("month")).toBeUndefined();
+      ws.resolve(1, { change: 7 });
+      await flush();
+      expect(tr.value("month")).toBe(7);
+      tr.dispose();
+    });
+
+    it("keeps the value when only the token changes", async () => {
+      const ws = deferredWS();
+      const tr = new StatisticTracker(() => {}, { minInterval: 0 });
+      const hass = hassWith(ws.callWS as unknown as Hass["callWS"]);
+      tr.sync(hass, "month", { ...a, token: "1" }, now);
+      ws.resolve(0, { change: 5 });
+      await flush();
+      tr.sync(hass, "month", { ...a, token: "2" }, now + 1);
+      expect(tr.value("month")).toBe(5);
+      tr.dispose();
+    });
+  });
+
   it("clears when the query disappears", async () => {
     const ws = deferredWS();
     const tr = new StatisticTracker(() => {});

@@ -93,7 +93,12 @@ export interface StatisticTrackerOptions {
 }
 
 interface Slot {
-  periodKey: string;
+  /**
+   * What the kept value belongs to: the statistic and the period. A change
+   * (another total sensor, a new week) starts the slot from nothing; a changed
+   * token does not, since it only asks for a fresh reading of the same figure.
+   */
+  identity: string;
   query: StatisticQuery;
   /** Key of the request the inputs currently call for. */
   desired: string;
@@ -157,16 +162,17 @@ export class StatisticTracker {
       return;
     }
     const pk = periodKey(query.period, new Date(now));
+    const identity = `${query.statisticId}|${pk}`;
     let slot = this._slots.get(slotId);
-    if (slot && slot.periodKey !== pk) {
-      // A new period starts from nothing: the last period's value (or error)
-      // must never carry over.
+    if (slot && slot.identity !== identity) {
+      // A new period or another statistic starts from nothing: the old value
+      // (or error) must never carry over.
       this._clear(slotId);
       slot = undefined;
     }
     if (!slot) {
       slot = {
-        periodKey: pk,
+        identity,
         query,
         desired: "",
         failed: false,
@@ -175,7 +181,7 @@ export class StatisticTracker {
       this._slots.set(slotId, slot);
     }
     slot.query = query;
-    slot.desired = `${query.statisticId}|${pk}|${query.token ?? ""}`;
+    slot.desired = `${identity}|${query.token ?? ""}`;
     this._maybeFetch(slotId, slot, now);
   }
 
