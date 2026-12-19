@@ -294,6 +294,8 @@ export class SaunaCard extends LitElement {
       );
     }
     for (const key of [
+      "show_main",
+      "show_status",
       "show_heatup_graph",
       "show_cooldown_graph",
       "cooldown_include_heatup",
@@ -332,15 +334,27 @@ export class SaunaCard extends LitElement {
     if (this._sizingLayout() === "compact") {
       return this._controls === "none" ? 2 : 3;
     }
-    return 5;
+    return this._showMain ? 5 : this._tileRows();
   }
 
-  getGridOptions(): Record<string, number> {
-    if (this._sizingLayout() === "compact") {
-      const rows = this._controls === "none" ? 2 : 3;
-      return { rows, columns: 12, min_columns: 6 };
-    }
-    return { rows: 6, columns: 12, min_columns: 6 };
+  getGridOptions(): Record<string, number | string> {
+    // "auto": the section view makes the card as high as its content, so it
+    // never clips the card or overlaps the one below. A fixed row count can't
+    // know the rendered height (tiles wrap, the main area varies), so no
+    // layout or controls branch belongs here.
+    return { rows: "auto", columns: 12, min_columns: 6 };
+  }
+
+  /** Grid rows for getCardSize (the masonry view) on a card without its main
+   * area: the header plus one row per three tiles. Counts the configured list
+   * for the layout (the dashboard has defaults, the hero list starts empty),
+   * not only the tiles that render. */
+  private _tileRows(): number {
+    const count =
+      this._layout === "thermostat-hero"
+        ? (this._config.hero_items ?? []).length
+        : (this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES).length;
+    return 2 + Math.ceil(count / 3);
   }
 
   private get _layout(): SaunaLayout {
@@ -349,6 +363,18 @@ export class SaunaCard extends LitElement {
 
   private get _controls(): ControlsMode {
     return this._config.controls ?? "power+temp";
+  }
+
+  /** Whether the main area is shown. Only the dashboard and hero layouts have
+   * one; compact renders none regardless and is unaffected. */
+  private get _showMain(): boolean {
+    return this._config.show_main !== false;
+  }
+
+  /** Whether the header status badge is shown. Compact has no header badge
+   * (its status is a slot), so this only affects the dashboard and hero. */
+  private get _showStatus(): boolean {
+    return this._config.show_status !== false;
   }
 
   private get _showPresets(): boolean {
@@ -397,10 +423,16 @@ export class SaunaCard extends LitElement {
     return (a === "lock" || a === "compact_locked") && this._remoteBlocked(s);
   }
 
-  /** Configured layout, overridden to compact while a compact action blocks. */
+  /** Configured layout, overridden to compact while a compact action blocks. A
+   * card without its main area has no controls to lock, so it keeps its
+   * layout. */
   private _effectiveLayout(s: SaunaState): SaunaLayout {
     const a = this._remoteAction;
-    if ((a === "compact" || a === "compact_locked") && this._remoteBlocked(s)) {
+    if (
+      this._showMain &&
+      (a === "compact" || a === "compact_locked") &&
+      this._remoteBlocked(s)
+    ) {
       return "compact";
     }
     return this._layout;
@@ -905,6 +937,9 @@ export class SaunaCard extends LitElement {
    */
   private _maybeReconstructCooldown(s: SaunaState, now: number): void {
     if (this._cooldownAnchor || this._cooldownReconstructAttempted) return;
+    // The reconstructed window only feeds the graph; skip the recorder calls
+    // when the main area (and with it every graph) is hidden.
+    if (!this._showMain) return;
     if (this._config.show_cooldown_graph === false) return;
     const target = this._cooldownTargetC() ?? DEFAULT_COOLDOWN_TARGET;
     if (s.status !== "off") return;
@@ -1037,10 +1072,17 @@ export class SaunaCard extends LitElement {
       .then((remote) => {
         if (!remote.length) return;
         // The window may have changed while the fetch was in flight; only merge
-        // if the same window is still open.
+        // if the same window is still open. Otherwise release the key, so the
+        // next time this window is shown again (show_main or a graph flag
+        // turned back on in the same session) fetches instead of leaving the
+        // curve incomplete. An empty answer or an error keeps the key: those
+        // must not retry on every hass update.
         const cur = this._state();
         const curPhase = cur ? this._graphPhaseFor(cur) : null;
-        if (!cur || !curPhase || this._phaseKey(cur, curPhase) !== key) return;
+        if (!cur || !curPhase || this._phaseKey(cur, curPhase) !== key) {
+          this._historyFetched.delete(key);
+          return;
+        }
         if (curPhase === "heatup") {
           this._heatupSamples = mergeHistory(this._heatupSamples, remote);
         } else {
@@ -1615,6 +1657,8 @@ export class SaunaCard extends LitElement {
 
   /** The open graph phase, gated by the per-phase config flags. */
   private _graphPhaseFor(s: SaunaState): "heatup" | "cooldown" | null {
+    // No main area, no graph: this also stops the recorder backfill below.
+    if (!this._showMain) return null;
     const phase = graphPhase(
       s.status,
       s.currentTemp,
@@ -1888,26 +1932,30 @@ export class SaunaCard extends LitElement {
     return html`<ha-card>
       <div class="head">
         <span class="title">${this._configName(s)}</span>
-        ${this._statusBadge(s)}
+        ${this._showStatus ? this._statusBadge(s) : nothing}
       </div>
       <div class="body">
-        ${this._heroOrGraph(
-          s,
-          html`<div class="hero">
-            ${this._curBlock(s)}
-            <div class="tgt">
-              <span>${this._t("label.target_temperature")}</span>
-              ${this._targetControl(s)}
-            </div>
-          </div>`,
-        )}
-        ${this._heatProgress(s, progress)} ${this._doorWarning(s)}
+        ${this._showMain
+          ? html`${this._heroOrGraph(
+              s,
+              html`<div class="hero">
+                ${this._curBlock(s)}
+                <div class="tgt">
+                  <span>${this._t("label.target_temperature")}</span>
+                  ${this._targetControl(s)}
+                </div>
+              </div>`,
+            )}
+            ${this._heatProgress(s, progress)} ${this._doorWarning(s)}`
+          : nothing}
         ${this._tilesRow(
           s,
           this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES,
         )}
-        ${this._presetChipsIf(s)} ${this._chips(s)} ${this._preheatIf(s)}
-        ${this._ctaIf(s)}
+        ${this._showMain
+          ? html`${this._presetChipsIf(s)} ${this._chips(s)}
+            ${this._preheatIf(s)} ${this._ctaIf(s)}`
+          : nothing}
       </div>
     </ha-card>`;
   }
@@ -1930,48 +1978,52 @@ export class SaunaCard extends LitElement {
     return html`<ha-card>
       <div class="head">
         <span class="title">${this._configName(s)}</span>
-        ${this._statusBadge(s)}
+        ${this._showStatus ? this._statusBadge(s) : nothing}
       </div>
       <div class="body">
-        ${this._heroOrGraph(
-          s,
-          html`<div class="dial">
-            <svg viewBox="0 0 240 240">
-              <circle
-                class="track"
-                cx="120"
-                cy="120"
-                r="100"
-                stroke-dasharray="${ARC.toFixed(1)} ${CIRC.toFixed(1)}"
-                transform="rotate(135 120 120)"
-              />
-              <circle
-                cx="120"
-                cy="120"
-                r="100"
-                stroke=${arcColor}
-                stroke-dasharray="${(ARC * progress).toFixed(1)} ${CIRC.toFixed(
-                  1,
-                )}"
-                transform="rotate(135 120 120)"
-              />
-            </svg>
-            <div class="center">
-              ${this._curBlock(s)}
-              <div class="tgt">
-                ${this._t("label.target_temperature")}
-                ${this._staticTarget(s, "")}
-              </div>
-            </div>
-          </div>`,
-        )}
-        ${this._doorWarning(s)} ${this._notices()}
-        ${this._controls === "power+temp" && !this._controlsHidden(s)
-          ? this._tempStepper(s)
+        ${this._showMain
+          ? html`${this._heroOrGraph(
+              s,
+              html`<div class="dial">
+                <svg viewBox="0 0 240 240">
+                  <circle
+                    class="track"
+                    cx="120"
+                    cy="120"
+                    r="100"
+                    stroke-dasharray="${ARC.toFixed(1)} ${CIRC.toFixed(1)}"
+                    transform="rotate(135 120 120)"
+                  />
+                  <circle
+                    cx="120"
+                    cy="120"
+                    r="100"
+                    stroke=${arcColor}
+                    stroke-dasharray="${(ARC * progress).toFixed(
+                      1,
+                    )} ${CIRC.toFixed(1)}"
+                    transform="rotate(135 120 120)"
+                  />
+                </svg>
+                <div class="center">
+                  ${this._curBlock(s)}
+                  <div class="tgt">
+                    ${this._t("label.target_temperature")}
+                    ${this._staticTarget(s, "")}
+                  </div>
+                </div>
+              </div>`,
+            )}
+            ${this._doorWarning(s)} ${this._notices()}
+            ${this._controls === "power+temp" && !this._controlsHidden(s)
+              ? this._tempStepper(s)
+              : nothing}`
           : nothing}
         ${this._tilesRow(s, this._config.hero_items ?? [])}
-        ${this._presetChipsIf(s)} ${this._chips(s)} ${this._preheatIf(s)}
-        ${this._ctaIf(s)}
+        ${this._showMain
+          ? html`${this._presetChipsIf(s)} ${this._chips(s)}
+            ${this._preheatIf(s)} ${this._ctaIf(s)}`
+          : nothing}
       </div>
     </ha-card>`;
   }
@@ -2073,6 +2125,10 @@ export class SaunaCard extends LitElement {
     .title {
       font-weight: 600;
       font-size: 1.05rem;
+      /* Fill the header row so a long name uses the full width, and nothing is
+         left over when the status badge is hidden. */
+      flex: 1;
+      min-width: 0;
     }
     .head .badge {
       margin-left: auto;

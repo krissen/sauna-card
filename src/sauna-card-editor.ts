@@ -25,6 +25,8 @@ const LABEL_KEY: Record<string, string> = {
   integration: "editor.integration",
   device_id: "editor.device",
   layout: "editor.layout",
+  show_main: "editor.show_main",
+  show_status: "editor.show_status",
   controls: "editor.controls",
   show_presets: "editor.show_presets",
   show_preheat: "editor.show_preheat",
@@ -41,6 +43,8 @@ const LABEL_KEY: Record<string, string> = {
 // normalisation), and a default-equal value is stripped on emit so it isn't
 // baked into the config (see _valueChanged).
 const DEFAULT_ON_BOOLEANS = [
+  "show_main",
+  "show_status",
   "show_presets",
   "show_heatup_graph",
   "show_heatup_forecast",
@@ -119,6 +123,11 @@ export class SaunaCardEditor extends LitElement {
 
   private _schema(): SchemaItem[] {
     const lang = this._lang;
+    const layout = (this._config.layout ?? "status-dashboard") as SaunaLayout;
+    const showMain = this._config.show_main !== false;
+    // show_main does nothing in compact, and while it is off the settings it
+    // governs have no effect either: only offer what is actually used.
+    const mainHidden = layout !== "compact" && !showMain;
     return [
       { name: "name", selector: { text: {} } },
       {
@@ -168,24 +177,36 @@ export class SaunaCardEditor extends LitElement {
           },
         },
       },
-      {
-        name: "controls",
-        selector: {
-          select: {
-            mode: "dropdown",
-            options: [
-              {
-                value: "power+temp",
-                label: t("editor.controls_power_temp", lang),
+      // The main-area switch sits before the settings it governs; the status
+      // badge switch follows it and is likewise irrelevant in compact.
+      ...(layout === "compact"
+        ? []
+        : [
+            { name: "show_main", selector: { boolean: {} } },
+            { name: "show_status", selector: { boolean: {} } },
+          ]),
+      ...(mainHidden
+        ? []
+        : [
+            {
+              name: "controls",
+              selector: {
+                select: {
+                  mode: "dropdown",
+                  options: [
+                    {
+                      value: "power+temp",
+                      label: t("editor.controls_power_temp", lang),
+                    },
+                    { value: "none", label: t("editor.controls_none", lang) },
+                    { value: "power", label: t("editor.controls_power", lang) },
+                  ],
+                },
               },
-              { value: "none", label: t("editor.controls_none", lang) },
-              { value: "power", label: t("editor.controls_power", lang) },
-            ],
-          },
-        },
-      },
-      { name: "show_presets", selector: { boolean: {} } },
-      { name: "show_preheat", selector: { boolean: {} } },
+            },
+            { name: "show_presets", selector: { boolean: {} } },
+            { name: "show_preheat", selector: { boolean: {} } },
+          ]),
       {
         name: "remote_off_action",
         selector: {
@@ -214,20 +235,24 @@ export class SaunaCardEditor extends LitElement {
           },
         },
       },
-      { name: "show_heatup_graph", selector: { boolean: {} } },
-      { name: "show_heatup_forecast", selector: { boolean: {} } },
-      { name: "show_cooldown_graph", selector: { boolean: {} } },
-      {
-        name: "cooldown_target_temp",
-        selector: {
-          number: {
-            mode: "box",
-            step: 1,
-            unit_of_measurement: hassTempUnit(this.hass),
-          },
-        },
-      },
-      { name: "cooldown_include_heatup", selector: { boolean: {} } },
+      ...(mainHidden
+        ? []
+        : [
+            { name: "show_heatup_graph", selector: { boolean: {} } },
+            { name: "show_heatup_forecast", selector: { boolean: {} } },
+            { name: "show_cooldown_graph", selector: { boolean: {} } },
+            {
+              name: "cooldown_target_temp",
+              selector: {
+                number: {
+                  mode: "box",
+                  step: 1,
+                  unit_of_measurement: hassTempUnit(this.hass),
+                },
+              },
+            },
+            { name: "cooldown_include_heatup", selector: { boolean: {} } },
+          ]),
       { name: "tap_more_info", selector: { boolean: {} } },
       {
         name: "language",
@@ -613,6 +638,8 @@ export class SaunaCardEditor extends LitElement {
       remote_off_action: this._config.remote_off_action ?? "disable_start",
       // Reflect the real (on) defaults so a fresh card's toggles aren't shown
       // off just because the keys are absent (ha-form renders undefined as off).
+      show_main: this._config.show_main ?? true,
+      show_status: this._config.show_status ?? true,
       show_presets: this._config.show_presets ?? true,
       show_heatup_graph: this._config.show_heatup_graph ?? true,
       show_heatup_forecast: this._config.show_heatup_forecast ?? true,
