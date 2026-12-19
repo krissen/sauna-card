@@ -1725,12 +1725,16 @@ describe("forecast fallbacks", () => {
 
       const badge = new SaunaBadge() as unknown as {
         hass: Hass;
-        _sessionStart: { _start?: number };
+        _sessionStart: { _start?: number; reset(): void };
         _displayState(s: SaunaState): SaunaState;
       };
       badge.hass = hass;
       badge._sessionStart._start = NOW - 60 * MIN;
       expect(badge._displayState(s).readyAtIso).toBe(s.readyAtIso);
+      // Start unknown: a valid clock is still a reserve, not dropped.
+      badge._sessionStart.reset();
+      expect(badge._displayState(s).readyAtIso).toBe(s.readyAtIso);
+      expect(badge._displayState(s).readyEtaMinutes).toBe(40);
     } finally {
       vi.useRealTimers();
     }

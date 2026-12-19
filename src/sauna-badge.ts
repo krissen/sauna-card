@@ -297,11 +297,6 @@ export class SaunaBadge extends LitElement {
    * badge has no local trend to derive one). */
   private _etaAt(s: SaunaState, now: number): number | undefined {
     const start = this._sessionStart.start;
-    if (start === undefined) {
-      return s.readyEtaMinutes === undefined
-        ? undefined
-        : now + s.readyEtaMinutes * 60000;
-    }
     const clock = s.readyAtIso === undefined ? NaN : Date.parse(s.readyAtIso);
     return forecastReadyAt({
       now,
