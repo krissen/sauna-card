@@ -12,6 +12,7 @@ import { fetchHistory } from "../src/utils/history";
 import { graphPhase } from "../src/graph-phase";
 import { RunningLatch } from "../src/running-latch";
 import { SaunaCard, pendingTargetSettled } from "../src/sauna-card";
+import { SaunaCardEditor } from "../src/sauna-card-editor";
 import { fromCelsius, hassTempUnit, toCelsius } from "../src/utils/temperature";
 
 type HaUnit = "°C" | "°F";
@@ -81,8 +82,10 @@ interface CardPriv {
   hass?: Hass;
   _config: SaunaCardConfig;
   _pendingTarget?: number;
+  _cooldownAnchor?: { baselineTemp: number };
   _cooldownTargetC(): number | undefined;
   _step(s: SaunaState, dir: 1 | -1): void;
+  _advanceLatchAndGraph(): void;
   updated(changed: Map<string, unknown>): void;
 }
 
@@ -545,5 +548,151 @@ describe("pending target release", () => {
     c._pendingTarget = 42;
     c.updated(new Map([["hass", true]]));
     expect(c._pendingTarget).toBe(42);
+  });
+});
+
+describe("cooldown target through the card", () => {
+  const config = (extra: Partial<SaunaCardConfig> = {}): SaunaCardConfig => ({
+    type: "custom:sauna-card",
+    integration: "manual",
+    cooldown_target_temp: 77,
+    entity_map: { thermostat: "climate.bastu", power: "switch.power" },
+    ...extra,
+  });
+
+  it("reconstructs the baseline in °C after a reload (°F house)", async () => {
+    const { hass } = fixture("°F", "climate only");
+    hass.states["switch.power"] = {
+      entity_id: "switch.power",
+      state: "off",
+      attributes: {},
+    };
+    const callWS = vi.fn().mockResolvedValue({
+      "switch.power": [
+        { s: "on", lu: 10 },
+        { s: "off", lu: 20 },
+      ],
+    });
+    hass.callWS = callWS as unknown as Hass["callWS"];
+    const c = card(hass);
+    c._config = config();
+    c._advanceLatchAndGraph();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(callWS).toHaveBeenCalled();
+    expect(c._cooldownAnchor?.baselineTemp).toBeCloseTo(25, 6);
+  });
+
+  it("anchors the cooldown in °C when the sauna is switched off (°F house)", () => {
+    const { hass } = fixture("°F", "climate only");
+    hass.states["switch.power"] = {
+      entity_id: "switch.power",
+      state: "off",
+      attributes: {},
+    };
+    const c = card(hass);
+    c._config = config();
+    c._advanceLatchAndGraph(); // off
+    hass.states["switch.power"].state = "on";
+    c._advanceLatchAndGraph(); // running: captures the session start
+    hass.states["switch.power"].state = "off";
+    c._advanceLatchAndGraph(); // stop: opens the anchor
+    expect(c._cooldownAnchor?.baselineTemp).toBeCloseTo(25, 6);
+  });
+});
+
+describe("ETA fallback trend unit", () => {
+  const hassFor = (unit: HaUnit, trendUnit: string, trend: string): Hass =>
+    ({
+      states: {
+        "binary_sensor.heat": {
+          entity_id: "binary_sensor.heat",
+          state: "on",
+          attributes: {},
+        },
+        "sensor.cur": {
+          entity_id: "sensor.cur",
+          state: "60",
+          attributes: { unit_of_measurement: "°C" },
+        },
+        "sensor.tgt": {
+          entity_id: "sensor.tgt",
+          state: "80",
+          attributes: { unit_of_measurement: "°C" },
+        },
+        "sensor.trend": {
+          entity_id: "sensor.trend",
+          state: trend,
+          attributes: { unit_of_measurement: trendUnit },
+        },
+      },
+      config: { unit_system: { temperature: unit } },
+    }) as unknown as Hass;
+
+  const eta = (hass: Hass): number | undefined =>
+    buildSaunaState(hass, "manual", "m", {
+      currentTemperature: "sensor.cur",
+      targetTemperature: "sensor.tgt",
+      heating: "binary_sensor.heat",
+      tempTrend: "sensor.trend",
+    }).readyEtaMinutes;
+
+  it("gives the same ETA from °F/min as from °C/min", () => {
+    const fromF = eta(hassFor("°F", "°F/min", "1.8"));
+    const fromC = eta(hassFor("°C", "°C/min", "1.0"));
+    expect(fromF).toBe(20);
+    expect(fromF).toBe(fromC);
+  });
+});
+
+describe("record max temperature display", () => {
+  const hass = (unit: HaUnit): Hass =>
+    ({
+      states: {
+        "sensor.records": {
+          entity_id: "sensor.records",
+          state: "4",
+          attributes: { hottest_session_c: 80 },
+        },
+      },
+      config: { unit_system: { temperature: unit } },
+    }) as unknown as Hass;
+
+  it("shows hottest_session_c (always °C) in HA's unit", () => {
+    const inF = buildSaunaState(hass("°F"), "harvia_sauna", "d", {
+      records: "sensor.records",
+    });
+    expect(inF.recordMaxTemp).toBe(80);
+    expect(BADGE_ITEMS.record_max_temp.value(inF, tr)).toEqual({
+      text: "176°",
+    });
+    const inC = buildSaunaState(hass("°C"), "harvia_sauna", "d", {
+      records: "sensor.records",
+    });
+    expect(BADGE_ITEMS.record_max_temp.value(inC, tr)).toEqual({ text: "80°" });
+  });
+});
+
+describe("editor temperature unit", () => {
+  const schemaUnit = (unit: HaUnit): unknown => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card" });
+    editor.hass = {
+      states: {},
+      config: { unit_system: { temperature: unit } },
+    } as unknown as Hass;
+    const schema = (
+      editor as unknown as {
+        _schema(): Array<{ name: string; selector: Record<string, unknown> }>;
+      }
+    )._schema();
+    const field = schema.find((f) => f.name === "cooldown_target_temp");
+    return (
+      field?.selector.number as { unit_of_measurement?: string } | undefined
+    )?.unit_of_measurement;
+  };
+
+  it("follows Home Assistant's unit", () => {
+    expect(schemaUnit("°F")).toBe("°F");
+    expect(schemaUnit("°C")).toBe("°C");
   });
 });
