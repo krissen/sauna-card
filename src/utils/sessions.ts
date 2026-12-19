@@ -6,21 +6,32 @@
 // survive the sensor starting over from zero.
 
 import type { Hass, SaunaState, SessionStatKey } from "../types";
-import { StatisticTracker, type StatisticPeriod } from "./statistics";
+import {
+  StatisticTracker,
+  STATISTIC_PERIODS,
+  type StatisticPeriod,
+} from "./statistics";
 import { numericEntityState } from "./costs";
 
 /** Figures read from statistics, in catalog order. */
 export const SESSION_STAT_KEYS: readonly SessionStatKey[] = [
   "month",
   "year",
+  "7d",
+  "30d",
+  "365d",
   "total",
 ];
 
-/** The statistics period behind each figure. The total sends no period: the
- * recorder then sums since statistics began, so a reset sensor loses nothing. */
+/** The statistics period behind each figure, from the shared period list. The
+ * total sends no period: the recorder then sums since statistics began, so a
+ * reset sensor loses nothing. */
 export const SESSION_STAT_PERIODS: Record<SessionStatKey, StatisticPeriod> = {
-  month: { calendar: "month" },
-  year: { calendar: "year" },
+  month: STATISTIC_PERIODS.month,
+  year: STATISTIC_PERIODS.year,
+  "7d": STATISTIC_PERIODS["7d"],
+  "30d": STATISTIC_PERIODS["30d"],
+  "365d": STATISTIC_PERIODS["365d"],
   total: { all: true },
 };
 
@@ -34,6 +45,12 @@ export function sessionStatKeyOfItem(
       return "month";
     case "sessions_year":
       return "year";
+    case "sessions_7d":
+      return "7d";
+    case "sessions_30d":
+      return "30d";
+    case "sessions_365d":
+      return "365d";
     case "sessions_total":
     case "records":
       return "total";
@@ -127,26 +144,20 @@ export class SessionStatsController {
   private _recompute(): void {
     const stats: Partial<Record<SessionStatKey, number>> = {};
     const entities: Record<string, string> = {};
+    const recordsId = this._state?.entities.records;
     for (const key of SESSION_STAT_KEYS) {
       if (!this._visible.has(key)) continue;
       const v = this._tracker.value(key);
       if (v !== undefined) stats[key] = v;
-    }
-    const recordsId = this._state?.entities.records;
-    if (this._visible.has("month") && recordsId) {
-      entities[sessionEntityKey("month")] = recordsId;
-    }
-    if (this._visible.has("year") && recordsId) {
-      entities[sessionEntityKey("year")] = recordsId;
-    }
-    if (this._visible.has("total")) {
-      // The sensor the shown total comes from: the integration's lifetime
-      // counter first, then the records sensor the statistics read.
+      // The sensor the shown figure comes from: the records sensor the
+      // statistics read, or for the total the integration's lifetime counter
+      // first. Set whenever the figure is visible, so the tile can open it
+      // even when only the records fallback shows.
       const source =
-        this._state?.totalSessions !== undefined
+        key === "total" && this._state?.totalSessions !== undefined
           ? (this._state.entities.totalSessions ?? recordsId)
           : recordsId;
-      if (source) entities[sessionEntityKey("total")] = source;
+      if (source) entities[sessionEntityKey(key)] = source;
     }
     this._snapshot = { stats, entities };
   }

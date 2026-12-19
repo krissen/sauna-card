@@ -63,6 +63,9 @@ export type BadgeItemKey =
   | "sessions_week"
   | "sessions_month"
   | "sessions_year"
+  | "sessions_7d"
+  | "sessions_30d"
+  | "sessions_365d"
   | "sessions_total"
   | "last_session_duration"
   | "last_session_max_temp"
@@ -130,6 +133,9 @@ export const BADGE_ITEM_KEYS: BadgeItemKey[] = [
   "sessions_week",
   "sessions_month",
   "sessions_year",
+  "sessions_7d",
+  "sessions_30d",
+  "sessions_365d",
   "sessions_total",
   "last_session_duration",
   "last_session_max_temp",
@@ -446,6 +452,24 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     labelKey: "label.sessions_year",
     value: numVal((s) => s.sessionStats?.year),
     entityKey: sessionEntityKey("year"),
+  },
+  sessions_7d: {
+    icon: () => "mdi:calendar-range",
+    labelKey: "label.sessions_7d",
+    value: numVal((s) => s.sessionStats?.["7d"]),
+    entityKey: sessionEntityKey("7d"),
+  },
+  sessions_30d: {
+    icon: () => "mdi:calendar-range",
+    labelKey: "label.sessions_30d",
+    value: numVal((s) => s.sessionStats?.["30d"]),
+    entityKey: sessionEntityKey("30d"),
+  },
+  sessions_365d: {
+    icon: () => "mdi:calendar-range",
+    labelKey: "label.sessions_365d",
+    value: numVal((s) => s.sessionStats?.["365d"]),
+    entityKey: sessionEntityKey("365d"),
   },
   sessions_total: {
     icon: () => "mdi:counter",

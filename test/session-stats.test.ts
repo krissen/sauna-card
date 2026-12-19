@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { SaunaCard } from "../src/sauna-card";
+import {
+  DEFAULT_COMPACT_SLOTS,
+  DEFAULT_DASHBOARD_TILES,
+  SaunaCard,
+} from "../src/sauna-card";
 import { SaunaBadge } from "../src/sauna-badge";
 import type {
   Hass,
@@ -22,6 +26,9 @@ const ALL_ITEMS = [
   "sessions_week",
   "sessions_month",
   "sessions_year",
+  "sessions_7d",
+  "sessions_30d",
+  "sessions_365d",
   "sessions_total",
 ];
 
@@ -39,6 +46,9 @@ interface World {
 interface Stats {
   month?: number | null;
   year?: number | null;
+  d7?: number | null;
+  d30?: number | null;
+  d365?: number | null;
   total?: number | null;
   error?: boolean;
 }
@@ -133,12 +143,21 @@ function statsWS(answers: Stats): {
     calls.push(msg);
     if (answers.error) return Promise.reject(new Error("boom"));
     const period = (msg.calendar as { period?: string } | undefined)?.period;
+    const days = (
+      msg.rolling_window as { duration?: { days?: number } } | undefined
+    )?.duration?.days;
     const v =
       period === "month"
         ? answers.month
         : period === "year"
           ? answers.year
-          : answers.total;
+          : days === 7
+            ? answers.d7
+            : days === 30
+              ? answers.d30
+              : days === 365
+                ? answers.d365
+                : answers.total;
     return Promise.resolve(v === undefined || v === null ? {} : { change: v });
   });
   return { callWS: mock as unknown as Hass["callWS"], calls };
@@ -242,7 +261,7 @@ function worldFor(source: Source, statCase: StatCase): World {
 
 function statsFor(statCase: StatCase): Stats {
   if (statCase === "exists" || statCase === "reset") {
-    return { month: 5, year: 20, total: 150 };
+    return { month: 5, year: 20, d7: 2, d30: 8, d365: 40, total: 150 };
   }
   if (statCase === "error") return { error: true };
   return {};
@@ -265,6 +284,9 @@ function expectedFor(
     "Sessions this week": "3",
     "Sessions this month": readable ? "5" : undefined,
     "Sessions this year": readable ? "20" : undefined,
+    "Sessions last 7 days": readable ? "2" : undefined,
+    "Sessions last 30 days": readable ? "8" : undefined,
+    "Sessions last 365 days": readable ? "40" : undefined,
     "Sessions in total": total,
   };
 }
@@ -343,6 +365,32 @@ describe("session counts in the card", () => {
     expect(shown["Sessions this year"]).toBeUndefined();
   });
 
+  it("shows the rolling periods and hides a missing one", async () => {
+    const ws = statsWS({ d7: 2, d30: 8 }); // no answer for 365 days
+    const card = await mountCard(
+      { dashboard_tiles: ["sessions_7d", "sessions_30d", "sessions_365d"] },
+      makeHass({ model: "xenio", records: "42" }, ws.callWS),
+    );
+    const shown = tiles(card);
+    expect(shown["Sessions last 7 days"]).toBe("2");
+    expect(shown["Sessions last 30 days"]).toBe("8");
+    expect(shown["Sessions last 365 days"]).toBeUndefined();
+  });
+
+  it("no default list contains a statistics-backed count", () => {
+    for (const item of [
+      "sessions_month",
+      "sessions_year",
+      "sessions_7d",
+      "sessions_30d",
+      "sessions_365d",
+      "sessions_total",
+    ]) {
+      expect(DEFAULT_DASHBOARD_TILES).not.toContain(item);
+      expect(Object.values(DEFAULT_COMPACT_SLOTS)).not.toContain(item);
+    }
+  });
+
   it("makes no statistics call for items that are not shown", async () => {
     const ws = statsWS({ month: 5, year: 20, total: 150 });
     await mountCard(
@@ -358,13 +406,13 @@ describe("session counts in the card", () => {
       { dashboard_tiles: ALL_ITEMS },
       makeHass({ model: "xenio", records: "42" }, ws.callWS),
     );
-    expect(ws.calls).toHaveLength(3);
+    expect(ws.calls).toHaveLength(6);
     // Repeated hass updates with the same records value change nothing.
     for (let i = 0; i < 2; i++) {
       card.hass = makeHass({ model: "xenio", records: "42" }, ws.callWS);
       await card.updateComplete;
     }
-    expect(ws.calls).toHaveLength(3);
+    expect(ws.calls).toHaveLength(6);
   });
 
   it("a new session refetches and updates the numbers", async () => {
@@ -464,6 +512,18 @@ describe("session counts in the badge", () => {
     );
     expect(badgeValues(badge)).toEqual(["100"]);
   });
+
+  it("shows the rolling periods in a row", async () => {
+    const ws = statsWS({ d7: 2, d30: 8, d365: 40 });
+    const badge = await mountBadge(
+      {
+        content: "row",
+        items: ["sessions_7d", "sessions_30d", "sessions_365d"],
+      },
+      makeHass({ model: "xenio", records: "42" }, ws.callWS),
+    );
+    expect(badgeValues(badge)).toEqual(["2", "8", "40"]);
+  });
 });
 
 // The card opens more-info per tile. The sensor behind the total depends on
@@ -510,5 +570,16 @@ describe("tapping the session total opens the sensor behind it", () => {
     const tap = tileTap(card);
     tap.click("Sessions in total");
     expect(tap.events).toEqual(["sensor.lifetime"]);
+  });
+
+  it("a rolling period opens the records sensor", async () => {
+    const ws = statsWS({ d7: 2 });
+    const card = await mountCard(
+      { dashboard_tiles: ["sessions_7d"] },
+      makeHass({ model: "xenio", records: "42" }, ws.callWS),
+    );
+    const tap = tileTap(card);
+    tap.click("Sessions last 7 days");
+    expect(tap.events).toEqual(["sensor.records"]);
   });
 });

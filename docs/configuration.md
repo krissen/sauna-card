@@ -130,7 +130,7 @@ Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `
 | `cost_week` · `cost_month` · `cost_year` | Cost this calendar week / month / year |
 | `cost_7d` · `cost_30d` · `cost_365d` | Cost over the last 7 / 30 / 365 days |
 | `sessions` · `sessions_week` | Sessions today / this week |
-| `sessions_month` · `sessions_year` · `sessions_total` | Sessions this month / this year / in total (see Session counts) |
+| `sessions_month` · `sessions_year` · `sessions_7d` · `sessions_30d` · `sessions_365d` · `sessions_total` | Sessions this month / year, the last 7 / 30 / 365 days, and in total (see Session counts) |
 | `last_session_duration` · `last_session_max_temp` · `last_session_energy` | Previous session duration / peak temp / energy (kWh) |
 | `records` · `record_max_temp` · `record_duration` | Old name for `sessions_total` / hottest session / longest session |
 | `aroma_level` | Aroma intensity (%) |
@@ -147,7 +147,7 @@ Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `
 
 ## Session counts
 
-Today and this week come from the integration's own counters. This month, this year and the lifetime total are read from the records sensor's recorder statistics: they cover the visits since Home Assistant began storing statistics for that sensor (also before this version of the card) and survive the sensor starting over from zero. The total prefers the integration's lifetime counter (Fenix), then the statistics, then the records sensor's value. A figure that cannot be read is left out, never shown as 0; a real zero (a month without a sauna) is shown as 0. `records` is the old name for `sessions_total` and keeps working in existing configurations.
+Today and this week come from the integration's own counters. This month, this year, the rolling windows (7, 30 and 365 days) and the lifetime total are read from the records sensor's recorder statistics: they cover the visits since Home Assistant began storing statistics for that sensor (also before this version of the card) and survive the sensor starting over from zero. The total prefers the integration's lifetime counter (Fenix), then the statistics, then the records sensor's value. A figure that cannot be read is left out, never shown as 0; a real zero (a month without a sauna) is shown as 0. `records` is the old name for `sessions_total` and keeps working in existing configurations. None of the statistics-backed counts are in a default tile list; pick them in the editor.
 
 ## Costs
 

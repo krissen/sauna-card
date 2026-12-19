@@ -91,9 +91,10 @@ export interface CostDisplay {
   unit?: string;
 }
 
-/** A statistics-derived session count: this month, this year, or the lifetime
- * total. Today and this week come straight from the integration's sensors. */
-export type SessionStatKey = "month" | "year" | "total";
+/** A statistics-derived session count: this month, this year, a rolling
+ * window, or the lifetime total. Today and this week come straight from the
+ * integration's sensors. */
+export type SessionStatKey = "month" | "year" | "7d" | "30d" | "365d" | "total";
 
 /** Card layout, per ADR design directions (status-dashboard is the default). */
 export type SaunaLayout = "status-dashboard" | "thermostat-hero" | "compact";

@@ -6,6 +6,7 @@ import {
   sessionStatKeyOfItem,
   withSessions,
 } from "../../src/utils/sessions";
+import { STATISTIC_PERIODS } from "../../src/utils/statistics";
 import type { Hass, HassWsMessage, SaunaState } from "../../src/types";
 
 const RECORDS = "sensor.records";
@@ -74,6 +75,9 @@ describe("sessionStatKeyOfItem", () => {
   it("maps the statistics-backed items, including the old records name", () => {
     expect(sessionStatKeyOfItem("sessions_month")).toBe("month");
     expect(sessionStatKeyOfItem("sessions_year")).toBe("year");
+    expect(sessionStatKeyOfItem("sessions_7d")).toBe("7d");
+    expect(sessionStatKeyOfItem("sessions_30d")).toBe("30d");
+    expect(sessionStatKeyOfItem("sessions_365d")).toBe("365d");
     expect(sessionStatKeyOfItem("sessions_total")).toBe("total");
     expect(sessionStatKeyOfItem("records")).toBe("total");
   });
@@ -90,12 +94,21 @@ describe("sessionStatKeyOfItem", () => {
     }
   });
 
-  it("uses a calendar month and year, and no period for the total", () => {
+  it("uses a calendar month and year, rolling windows, and no period for the total", () => {
     expect(SESSION_STAT_PERIODS).toEqual({
       month: { calendar: "month" },
       year: { calendar: "year" },
+      "7d": { days: 7 },
+      "30d": { days: 30 },
+      "365d": { days: 365 },
       total: { all: true },
     });
+  });
+
+  it("takes the periods from the shared statistic list, not a copy", () => {
+    for (const k of ["month", "year", "7d", "30d", "365d"] as const) {
+      expect(SESSION_STAT_PERIODS[k]).toBe(STATISTIC_PERIODS[k]);
+    }
   });
 });
 

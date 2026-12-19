@@ -22,6 +22,22 @@ export type StatisticPeriod =
   | { all: true };
 
 /**
+ * The calendar and rolling periods offered to statistic-backed items, by short
+ * key (the same keys cost figures use). One shared list, so every item group
+ * reads the same definitions instead of keeping its own copy.
+ */
+export const STATISTIC_PERIODS = {
+  week: { calendar: "week" },
+  month: { calendar: "month" },
+  year: { calendar: "year" },
+  "7d": { days: 7 },
+  "30d": { days: 30 },
+  "365d": { days: 365 },
+} as const satisfies Record<string, StatisticPeriod>;
+
+export type StatisticPeriodKey = keyof typeof STATISTIC_PERIODS;
+
+/**
  * The WebSocket message for one statistic's change over one period. Exported
  * so tests can pin the wire format.
  */
