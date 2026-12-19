@@ -2,6 +2,7 @@
 // label maps here (rather than inline in the card) lets the badge render the
 // same status vocabulary without duplicating it.
 import type { SaunaState, SaunaStatus } from "./types";
+import { fromCelsius } from "./utils/temperature";
 
 export const STATUS_ICON: Record<SaunaStatus, string> = {
   off: "mdi:power",
@@ -178,9 +179,12 @@ function heatProgress(s: SaunaState): number | undefined {
 }
 
 // The degree sign rides along in the value text (full size, naturally
-// top-aligned like the card), not as a shrunk trailing unit.
-const temp = (v: number | undefined): ItemValue | null =>
-  v === undefined ? null : { text: `${Math.round(v)}°` };
+// top-aligned like the card), not as a shrunk trailing unit. Values are °C
+// internally and shown in Home Assistant's unit.
+const temp = (s: SaunaState, v: number | undefined): ItemValue | null =>
+  v === undefined
+    ? null
+    : { text: `${Math.round(fromCelsius(v, s.tempUnit))}°` };
 
 type Get<T> = (s: SaunaState) => T | undefined;
 
@@ -271,7 +275,7 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   current_temp: {
     icon: () => "mdi:thermometer",
     labelKey: "label.temperature",
-    value: (s) => temp(s.currentTemp),
+    value: (s) => temp(s, s.currentTemp),
     progress: heatProgress,
     statusTinted: true,
     entityKey: "currentTemperature",
@@ -279,7 +283,7 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   target_temp: {
     icon: () => "mdi:thermometer-check",
     labelKey: "label.target_temperature",
-    value: (s) => temp(s.targetTemp),
+    value: (s) => temp(s, s.targetTemp),
     entityKey: "thermostat",
   },
   eta: {
@@ -314,13 +318,16 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     icon: (s) =>
       (s.tempTrend ?? 0) < 0 ? "mdi:trending-down" : "mdi:trending-up",
     labelKey: "label.temp_trend",
-    value: (s) =>
-      s.tempTrend === undefined
-        ? null
-        : {
-            text: `${s.tempTrend > 0 ? "+" : ""}${s.tempTrend.toFixed(1)}`,
-            unit: "°/min",
-          },
+    // The rate is °C/min internally; show it in HA's unit (×1.8, no offset).
+    // The compact label stays "°/min" so °C users see no change.
+    value: (s) => {
+      if (s.tempTrend === undefined) return null;
+      const v = s.tempUnit === "°F" ? s.tempTrend * 1.8 : s.tempTrend;
+      return {
+        text: `${v > 0 ? "+" : ""}${v.toFixed(1)}`,
+        unit: "°/min",
+      };
+    },
     entityKey: "tempTrend",
   },
   remaining: {
@@ -384,7 +391,7 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   last_session_max_temp: {
     icon: () => "mdi:thermometer-high",
     labelKey: "label.last_session_max_temp",
-    value: (s) => temp(s.lastSessionMaxTemp),
+    value: (s) => temp(s, s.lastSessionMaxTemp),
     entityKey: "lastSessionMaxTemp",
   },
   last_session_energy: {
@@ -402,7 +409,7 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   record_max_temp: {
     icon: () => "mdi:thermometer-high",
     labelKey: "label.record_max_temp",
-    value: (s) => temp(s.recordMaxTemp),
+    value: (s) => temp(s, s.recordMaxTemp),
     entityKey: "records",
   },
   record_duration: {
@@ -514,19 +521,19 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   main_sensor_temp: {
     icon: () => "mdi:thermometer",
     labelKey: "label.main_sensor_temp",
-    value: (s) => temp(s.mainSensorTemp),
+    value: (s) => temp(s, s.mainSensorTemp),
     entityKey: "mainSensorTemp",
   },
   ext_sensor_temp: {
     icon: () => "mdi:thermometer-lines",
     labelKey: "label.ext_sensor_temp",
-    value: (s) => temp(s.extSensorTemp),
+    value: (s) => temp(s, s.extSensorTemp),
     entityKey: "extSensorTemp",
   },
   panel_temp: {
     icon: () => "mdi:thermometer",
     labelKey: "label.panel_temp",
-    value: (s) => temp(s.panelTemp),
+    value: (s) => temp(s, s.panelTemp),
     entityKey: "panelTemp",
   },
   status_codes: {

@@ -113,7 +113,7 @@
   "editor.remote_off_compact_locked": "Kompakt, Bedienelemente gesperrt",
   "editor.show_heatup_graph": "Aufheizkurve",
   "editor.show_cooldown_graph": "Abkühlkurve",
-  "editor.cooldown_target_temp": "Abkühl-Zieltemperatur (°C)",
+  "editor.cooldown_target_temp": "Abkühl-Zieltemperatur",
   "editor.cooldown_include_heatup": "Aufheizen in Abkühlung einbeziehen",
   "editor.tap_more_info": "Werte für mehr Infos antippen",
   "a11y.more_info": "Mehr Infos anzeigen: {name}",

@@ -1,0 +1,335 @@
+import { describe, it, expect, vi } from "vitest";
+import type {
+  Hass,
+  HassEntityState,
+  SaunaCardConfig,
+  SaunaState,
+} from "../src/types";
+import { buildSaunaState } from "../src/adapters/build-state";
+import { setActive, setTargetTemperature } from "../src/controls";
+import { BADGE_ITEMS, type TFn } from "../src/status";
+import { fetchHistory } from "../src/utils/history";
+import { graphPhase } from "../src/graph-phase";
+import { RunningLatch } from "../src/running-latch";
+import { SaunaCard } from "../src/sauna-card";
+import { fromCelsius, hassTempUnit } from "../src/utils/temperature";
+
+type HaUnit = "°C" | "°F";
+type Source = "sensor °C" | "sensor °F" | "climate only";
+const UNITS: HaUnit[] = ["°C", "°F"];
+const SOURCES: Source[] = ["sensor °C", "sensor °F", "climate only"];
+
+// The one physical sauna every cell describes: 60 °C now, 80 °C target.
+const PHYS_CUR = 60;
+const PHYS_TGT = 80;
+
+const tr: TFn = (key) => key;
+
+interface Fixture {
+  hass: Hass;
+  calls: Array<[string, string, Record<string, unknown>]>;
+  state: SaunaState;
+}
+
+function fixture(haUnit: HaUnit, source: Source): Fixture {
+  const states: Record<string, HassEntityState> = {
+    "climate.bastu": {
+      entity_id: "climate.bastu",
+      state: "heat",
+      attributes: {
+        current_temperature: fromCelsius(PHYS_CUR, haUnit),
+        temperature: fromCelsius(PHYS_TGT, haUnit),
+        min_temp: fromCelsius(40, haUnit),
+        max_temp: fromCelsius(110, haUnit),
+      },
+    },
+  };
+  const entities: Record<string, string> = { thermostat: "climate.bastu" };
+  if (source !== "climate only") {
+    const unit: HaUnit = source === "sensor °C" ? "°C" : "°F";
+    states["sensor.cur"] = {
+      entity_id: "sensor.cur",
+      state: String(fromCelsius(PHYS_CUR, unit)),
+      attributes: { unit_of_measurement: unit },
+    };
+    states["sensor.tgt"] = {
+      entity_id: "sensor.tgt",
+      state: String(fromCelsius(PHYS_TGT, unit)),
+      attributes: { unit_of_measurement: unit },
+    };
+    entities.currentTemperature = "sensor.cur";
+    entities.targetTemperature = "sensor.tgt";
+  }
+  const calls: Array<[string, string, Record<string, unknown>]> = [];
+  const hass: Hass = {
+    states,
+    entities: {},
+    devices: {},
+    config: { unit_system: { temperature: haUnit } },
+    callService: (domain, service, data) => {
+      calls.push([domain, service, data ?? {}]);
+      return Promise.resolve();
+    },
+  };
+  const state = buildSaunaState(hass, "harvia_sauna", "dev", entities);
+  return { hass, calls, state };
+}
+
+/** The card's private surface this matrix drives. */
+interface CardPriv {
+  hass?: Hass;
+  _config: SaunaCardConfig;
+  _pendingTarget?: number;
+  _cooldownTargetC(): number | undefined;
+  _step(s: SaunaState, delta: number): void;
+  updated(changed: Map<string, unknown>): void;
+}
+
+function card(hass: Hass): CardPriv {
+  const c = new SaunaCard() as unknown as CardPriv;
+  c.hass = hass;
+  return c;
+}
+
+const last = <T>(arr: T[]): T => arr[arr.length - 1];
+
+/** The °C a `climate.set_temperature` payload resolves to on the device. */
+function resolvedC(sent: number, haUnit: HaUnit): number {
+  return haUnit === "°F" ? Math.trunc((sent - 32) / 1.8) : sent;
+}
+
+describe("units invariant matrix", () => {
+  for (const haUnit of UNITS) {
+    for (const source of SOURCES) {
+      describe(`HA ${haUnit} × ${source}`, () => {
+        const { hass, calls, state } = fixture(haUnit, source);
+
+        it("normalizes to the physical °C", () => {
+          expect(state.tempUnit).toBe(haUnit);
+          expect(state.currentTemp).toBeCloseTo(PHYS_CUR, 6);
+          expect(state.targetTemp).toBeCloseTo(PHYS_TGT, 6);
+          expect(state.status).toBe("idle");
+        });
+
+        it("displays in Home Assistant's unit", () => {
+          expect(BADGE_ITEMS.current_temp.value(state, tr)).toEqual({
+            text: `${Math.round(fromCelsius(PHYS_CUR, haUnit))}°`,
+          });
+          expect(BADGE_ITEMS.target_temp.value(state, tr)).toEqual({
+            text: `${Math.round(fromCelsius(PHYS_TGT, haUnit))}°`,
+          });
+        });
+
+        it("steps about five displayed degrees, keeping whole °C", () => {
+          const c = card(hass);
+          c._step(state, 5);
+          const up = c._pendingTarget;
+          expect(up).toBe(haUnit === "°F" ? 83 : 85);
+          expect(resolvedC(last(calls)[2].temperature as number, haUnit)).toBe(
+            up,
+          );
+
+          calls.length = 0;
+          c._pendingTarget = undefined;
+          c._step(state, -5);
+          const down = c._pendingTarget;
+          expect(down).toBe(haUnit === "°F" ? 77 : 75);
+          expect(resolvedC(last(calls)[2].temperature as number, haUnit)).toBe(
+            down,
+          );
+        });
+
+        it("starts the session with the whole °C target", () => {
+          setActive(hass, state, true);
+          expect(last(calls)).toEqual([
+            "harvia_sauna",
+            "set_session",
+            { device_id: "dev", target_temp: 80, active: true },
+          ]);
+        });
+
+        it("starts a manual sauna through the same power call", () => {
+          const manual = buildSaunaState(hass, "manual", "m", {
+            power: "switch.power",
+          });
+          setActive(hass, manual, true);
+          expect(last(calls)).toEqual([
+            "homeassistant",
+            "turn_on",
+            { entity_id: "switch.power" },
+          ]);
+          setActive(
+            hass,
+            { ...manual, entities: { thermostat: "climate.bastu" } },
+            true,
+          );
+          expect(last(calls)).toEqual([
+            "climate",
+            "turn_on",
+            { entity_id: "climate.bastu" },
+          ]);
+        });
+
+        it("takes the same hold-latch decision", () => {
+          const latch = new RunningLatch();
+          const near: SaunaState = {
+            ...state,
+            status: "heating",
+            currentTemp: 78,
+            targetTemp: 80,
+            powerOn: true,
+            switchPower: false,
+          };
+          latch.advance(near);
+          const held = latch.apply({
+            ...near,
+            powerOn: undefined,
+            status: "off",
+          });
+          expect(held?.powerOn).toBe(true);
+          expect(held?.status).toBe("ready");
+        });
+
+        it("graphs history in °C", async () => {
+          expect(
+            graphPhase(
+              "heating",
+              state.currentTemp,
+              state.targetTemp,
+              undefined,
+            ),
+          ).toBe("heatup");
+          if (source === "climate only") return; // no temperature sensor to backfill
+          const rows = source === "sensor °C" ? ["60"] : ["140"];
+          const h = {
+            ...hass,
+            callWS: vi.fn().mockResolvedValue({
+              "sensor.cur": rows.map((s) => ({ s, lu: 10 })),
+            }),
+          } as unknown as Hass;
+          const out = await fetchHistory(
+            h,
+            "sensor.cur",
+            new Date(0),
+            new Date(20_000),
+          );
+          expect(out).toHaveLength(1);
+          expect(out[0].temp).toBeCloseTo(PHYS_CUR, 6);
+        });
+
+        it("reads cooldown_target_temp in Home Assistant's unit", () => {
+          const c = card(hass);
+          c._config = {
+            type: "custom:sauna-card",
+            cooldown_target_temp: fromCelsius(25, haUnit),
+          };
+          expect(c._cooldownTargetC()).toBeCloseTo(25, 6);
+          c._config = { type: "custom:sauna-card" };
+          expect(c._cooldownTargetC()).toBeUndefined();
+        });
+      });
+    }
+  }
+
+  it("sends the same service calls whatever the source unit", () => {
+    const byHaUnit = new Map<
+      HaUnit,
+      [string, string, Record<string, unknown>]
+    >();
+    for (const haUnit of UNITS) {
+      for (const source of SOURCES) {
+        const { hass, calls, state } = fixture(haUnit, source);
+        setActive(hass, state, true);
+        const payload = last(calls);
+        const prev = byHaUnit.get(haUnit);
+        if (prev) expect(payload).toEqual(prev);
+        else byHaUnit.set(haUnit, payload);
+        // The integration always receives whole °C, whichever unit HA speaks.
+        expect(payload[2].target_temp).toBe(80);
+      }
+    }
+  });
+});
+
+describe("°F edge cases (ORDER #4)", () => {
+  it("sends 185 °F as 85 °C to set_session", () => {
+    const hass = {
+      states: {
+        "climate.bastu": {
+          entity_id: "climate.bastu",
+          state: "heat",
+          attributes: { temperature: 185, current_temperature: 150 },
+        },
+      },
+      config: { unit_system: { temperature: "°F" } },
+      callService: vi.fn().mockResolvedValue(undefined),
+    } as unknown as Hass;
+    const s = buildSaunaState(hass, "harvia_sauna", "dev", {
+      thermostat: "climate.bastu",
+    });
+    expect(s.targetTemp).toBeCloseTo(85, 6);
+    setActive(hass, s, true);
+    const call = (hass.callService as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(call[0]).toBe("harvia_sauna");
+    expect(call[1]).toBe("set_session");
+    expect(call[2]).toMatchObject({ target_temp: 85 });
+  });
+
+  it("clamps to 40–110 °C before converting to °F", () => {
+    const f = fixture("°F", "climate only");
+    const sentF = (t: number): number => {
+      setTargetTemperature(f.hass, f.state, t);
+      return last(f.calls)[2].temperature as number;
+    };
+    expect(sentF(39)).toBe(104.01);
+    expect(sentF(40)).toBe(104.01);
+    expect(sentF(110)).toBe(230);
+    expect(sentF(120)).toBe(230);
+
+    const c = fixture("°C", "climate only");
+    const sentC = (t: number): number => {
+      setTargetTemperature(c.hass, c.state, t);
+      return last(c.calls)[2].temperature as number;
+    };
+    expect(sentC(39)).toBe(40);
+    expect(sentC(110)).toBe(110);
+    expect(sentC(120)).toBe(110);
+  });
+
+  it("releases the pending target once the °F thermostat reports it", () => {
+    const { hass } = fixture("°F", "climate only");
+    const c = card(hass);
+    c._config = {
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: { thermostat: "climate.bastu" },
+    };
+    c._pendingTarget = 80;
+    c.updated(new Map([["hass", true]]));
+    expect(c._pendingTarget).toBeUndefined();
+
+    // A target the device has not reached yet stays latched.
+    c._pendingTarget = 85;
+    c.updated(new Map([["hass", true]]));
+    expect(c._pendingTarget).toBe(85);
+  });
+
+  it("assumes °C when hass.config is missing entirely", () => {
+    const hass: Hass = {
+      states: {
+        "climate.x": {
+          entity_id: "climate.x",
+          state: "heat",
+          attributes: { current_temperature: 60, temperature: 80 },
+        },
+      },
+    };
+    expect(hassTempUnit(hass)).toBe("°C");
+    const s = buildSaunaState(hass, "harvia_sauna", "d", {
+      thermostat: "climate.x",
+    });
+    expect(s.currentTemp).toBe(60);
+    expect(s.targetTemp).toBe(80);
+    expect(s.tempUnit).toBe("°C");
+  });
+});

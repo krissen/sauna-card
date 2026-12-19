@@ -113,7 +113,7 @@
   "editor.remote_off_compact_locked": "Compact, kontroller låsta",
   "editor.show_heatup_graph": "Uppvärmningskurva",
   "editor.show_cooldown_graph": "Avsvalningskurva",
-  "editor.cooldown_target_temp": "Avsvalningsmål (°C)",
+  "editor.cooldown_target_temp": "Avsvalningsmål",
   "editor.cooldown_include_heatup": "Inkludera uppvärmning i avsvalning",
   "editor.tap_more_info": "Tryck på värden för mer info",
   "a11y.more_info": "Visa mer info: {name}",

@@ -18,6 +18,7 @@ import type {
   SaunaLayout,
   ControlsMode,
   RemoteOffAction,
+  TempUnit,
 } from "./types";
 import {
   graphPhase,
@@ -31,6 +32,7 @@ import {
   type CooldownAnchor,
 } from "./graph-phase";
 import { fetchHistory, fetchLastSession } from "./utils/history";
+import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
 import { pickIntegration } from "./adapter-registry";
 import {
   STATUS_ICON,
@@ -60,6 +62,25 @@ import {
 import { logVersionBanner, dlog } from "./log";
 
 const TEMP_STEP = 5;
+// Stepper step in °C when Home Assistant displays °F: 3 °C ≈ 5 °F, so one click
+// moves the shown value by about five degrees there too.
+const TEMP_STEP_F = 3;
+
+/**
+ * True once the device's reported target has caught up with the stepper's
+ * optimistic value. Both are °C, but a °F thermostat echoes a converted value
+ * with rounding noise, so compare whole degrees.
+ */
+export function pendingTargetSettled(
+  pending: number | undefined,
+  targetTemp: number | undefined,
+): boolean {
+  return (
+    pending !== undefined &&
+    targetTemp !== undefined &&
+    Math.round(targetTemp) === pending
+  );
+}
 
 // Tag literals for the more-info readout wrapper (static-html needs a `literal`
 // to vary the element; div for block readouts, span/b for inline ones).
@@ -463,16 +484,37 @@ export class SaunaCard extends LitElement {
   private _t = (key: string, vars?: Record<string, string | number>): string =>
     t(key, this._lang, vars);
 
-  private _temp(value: number | undefined): string {
-    return value === undefined ? "—" : `${Math.round(value)}°`;
+  private _tempUnit(): TempUnit {
+    return hassTempUnit(this.hass);
   }
 
-  // Big hero temperature: the "C" unit is only shown when a value exists, so a
-  // missing reading renders as just "—" rather than "—C".
-  private _heroTemp(value: number | undefined): TemplateResult {
+  /** cooldown_target_temp is configured in Home Assistant's unit; the cooldown
+   * anchor and its comparisons are °C. */
+  private _cooldownTargetC(): number | undefined {
+    const v = this._config.cooldown_target_temp;
+    return v === undefined ? undefined : toCelsius(v, this._tempUnit());
+  }
+
+  /** A temperature for display, in Home Assistant's unit. */
+  private _temp(value: number | undefined): string {
     return value === undefined
-      ? html`—`
-      : html`${Math.round(value)}°<span>C</span>`;
+      ? "—"
+      : `${Math.round(fromCelsius(value, this._tempUnit()))}°`;
+  }
+
+  /** Whole degrees for the graph's aria text, in Home Assistant's unit. */
+  private _roundTemp(value: number): number {
+    return Math.round(fromCelsius(value, this._tempUnit()));
+  }
+
+  // Big hero temperature: the unit letter is only shown when a value exists, so
+  // a missing reading renders as just "—" rather than "—C".
+  private _heroTemp(value: number | undefined): TemplateResult {
+    if (value === undefined) return html`—`;
+    const unit = this._tempUnit();
+    const shown = Math.round(fromCelsius(value, unit));
+    const letter = unit === "°F" ? "F" : "C";
+    return html`${shown}°<span>${letter}</span>`;
   }
 
   /** The big current-temperature readout, opening the temperature sensor. */
@@ -610,11 +652,12 @@ export class SaunaCard extends LitElement {
     if (!this.hass) return;
     const base = this._pendingTarget ?? s.targetTemp;
     if (base === undefined) return;
-    // Round to match what setTargetTemperature sends, so the optimistic value
-    // shown never disagrees with the value actually requested.
+    // One click moves about five displayed degrees: 5 °C, or 3 °C (≈ 5 °F) in a
+    // °F house. The value stays whole °C so what is shown is what the sauna gets.
+    const step = this._tempUnit() === "°F" ? TEMP_STEP_F : TEMP_STEP;
     const next = Math.max(
       MIN_TEMP,
-      Math.min(MAX_TEMP, Math.round(base + delta)),
+      Math.min(MAX_TEMP, Math.round(base + Math.sign(delta) * step)),
     );
     this._pendingTarget = next;
     setTargetTemperature(this.hass, s, next, this._debug);
@@ -649,11 +692,7 @@ export class SaunaCard extends LitElement {
   protected override updated(changed: PropertyValues): void {
     if (!changed.has("hass") || !this.hass) return;
     const s = this._state();
-    if (
-      this._pendingTarget !== undefined &&
-      s &&
-      s.targetTemp === this._pendingTarget
-    ) {
+    if (s && pendingTargetSettled(this._pendingTarget, s.targetTemp)) {
       this._pendingTarget = undefined;
     }
     if (this._startFailed && s && this._powerOn(s)) {
@@ -729,7 +768,7 @@ export class SaunaCard extends LitElement {
       prev,
       status,
       this._sessionStartTemp,
-      this._config.cooldown_target_temp,
+      this._cooldownTargetC(),
       DEFAULT_COOLDOWN_TARGET,
       now,
     );
@@ -839,7 +878,7 @@ export class SaunaCard extends LitElement {
   private _maybeReconstructCooldown(s: SaunaState, now: number): void {
     if (this._cooldownAnchor || this._cooldownReconstructAttempted) return;
     if (this._config.show_cooldown_graph === false) return;
-    const target = this._config.cooldown_target_temp ?? DEFAULT_COOLDOWN_TARGET;
+    const target = this._cooldownTargetC() ?? DEFAULT_COOLDOWN_TARGET;
     if (s.status !== "off") return;
     if (s.currentTemp === undefined || s.currentTemp <= target) {
       dlog(this._debug, "cooldown reconstruct skipped: not above target", {
@@ -1595,12 +1634,12 @@ export class SaunaCard extends LitElement {
     const aria =
       phase === "heatup"
         ? this._t("graph.aria_heatup", {
-            cur: Math.round(cur),
-            tgt: Math.round(ref),
+            cur: this._roundTemp(cur),
+            tgt: this._roundTemp(ref),
           })
         : this._t("graph.aria_cooldown", {
-            cur: Math.round(cur),
-            base: Math.round(ref),
+            cur: this._roundTemp(cur),
+            base: this._roundTemp(ref),
           });
     const captionKey = twoTone
       ? "graph.session"

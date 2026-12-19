@@ -8,6 +8,7 @@
 
 import type { Hass } from "../types";
 import type { TempSample } from "../graph-phase";
+import { entityTempUnit, toCelsius } from "./temperature";
 
 // One recorded state row, in the compact shape the history WS returns:
 // `s` = state value, `lu` = last_updated (epoch seconds, float), `lc` =
@@ -53,10 +54,14 @@ export async function fetchHistory(
   const rows = res?.[entityId] ?? [];
   const startMs = start.getTime();
   const endMs = end.getTime();
+  // Recorded rows are raw states in the sensor's own unit; the graph (and the
+  // live samples it merges with) is °C.
+  const unit = entityTempUnit(hass, entityId);
   const out: TempSample[] = [];
   for (const r of rows) {
-    const temp = Number.parseFloat(r.s);
-    if (!Number.isFinite(temp)) continue; // skips unavailable / unknown
+    const parsed = Number.parseFloat(r.s);
+    if (!Number.isFinite(parsed)) continue; // skips unavailable / unknown
+    const temp = toCelsius(parsed, unit);
     const secs = r.lc ?? r.lu;
     if (!Number.isFinite(secs)) continue;
     let t = Math.round(secs * 1000);

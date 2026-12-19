@@ -12,6 +12,7 @@ import {
 import { DEFAULT_DASHBOARD_TILES, DEFAULT_COMPACT_SLOTS } from "./sauna-card";
 import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
+import { hassTempUnit } from "./utils/temperature";
 
 interface SchemaItem {
   name: string;
@@ -217,7 +218,11 @@ export class SaunaCardEditor extends LitElement {
       {
         name: "cooldown_target_temp",
         selector: {
-          number: { mode: "box", step: 1, unit_of_measurement: "°C" },
+          number: {
+            mode: "box",
+            step: 1,
+            unit_of_measurement: hassTempUnit(this.hass),
+          },
         },
       },
       { name: "cooldown_include_heatup", selector: { boolean: {} } },
