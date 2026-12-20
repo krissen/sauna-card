@@ -625,12 +625,14 @@ export class LastSessionController {
       return;
     }
     if (cand.inflight) return;
+    const unitNow = entityUnit(hass, energyId);
     if (
       energyId !== cand.energyId ||
-      entityUnit(hass, energyId) !== cand.unit
+      (unitNow !== undefined && unitNow !== cand.unit)
     ) {
       // The energy source changed: an answer would be for another figure.
-      this._candidate = undefined;
+      // A unit that is merely unavailable is no information: it waits.
+      this._dropCandidate();
       return;
     }
     if (
@@ -649,7 +651,9 @@ export class LastSessionController {
       cand.inflight = false;
       if (this._disposed || this._candidate !== cand) return;
       if (!this._candidateCurrent(cand)) {
-        this._candidate = undefined;
+        this._dropCandidate();
+        this._resync?.();
+        this._onUpdate();
         return;
       }
       const got = result.status === "value" ? result.value : undefined;
@@ -661,9 +665,8 @@ export class LastSessionController {
       } else {
         cand.tries += 1;
         if (cand.tries >= MAX_INCREASE_TRIES) {
-          this._candidate = undefined;
           // Nothing usable from this history answer: settle it again.
-          this._settleHistory();
+          this._dropCandidate();
         } else cand.retryAt = this._now + RETRY_MS;
       }
       this._resync?.();
@@ -732,14 +735,22 @@ export class LastSessionController {
   }
 
   /** Whether the candidate still belongs to the current history key and
-   * energy source. */
+   * energy source. An unavailable unit is no information, so it still does. */
   private _candidateCurrent(cand: Candidate): boolean {
     const energyId = this._state?.entities.energy;
+    const unit = entityUnit(this._hass, energyId);
     return (
       cand.historyKey === this._currentHistoryKey() &&
       energyId === cand.energyId &&
-      entityUnit(this._hass, energyId) === cand.unit
+      (unit === undefined || unit === cand.unit)
     );
+  }
+
+  /** Drop the pending candidate: the reason it kept the history key settled
+   * is gone, so the key is decided again (a retry, or settled for good). */
+  private _dropCandidate(): void {
+    this._candidate = undefined;
+    this._settleHistory();
   }
 
   /** The history request key for the current state. */

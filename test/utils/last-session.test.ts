@@ -1553,3 +1553,158 @@ describe("the increase time is when it happened", () => {
     vi.restoreAllMocks();
   });
 });
+
+describe("a candidate that loses its reason to wait", () => {
+  const ENERGY = "sensor.energy";
+
+  interface Run {
+    sync: () => void;
+    setUnit: (unit: string | undefined) => void;
+    resolveEnergy: (change: number) => void;
+    advance: (ms: number) => void;
+    history: () => number;
+    energy: () => number;
+    hasCandidate: () => boolean;
+    start: () => number | undefined;
+    dispose: () => void;
+  }
+
+  /** No length entity, so the history candidate must be checked against the
+   * energy; the unit of that sensor is what the test changes. */
+  function run(offAgoMin: number): Run {
+    let clock = Date.UTC(2026, 5, 17, 19, 10, 0);
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    // The recorded pass does not move with the clock.
+    const off = clock - offAgoMin * 60_000;
+    const pending: Array<(v: unknown) => void> = [];
+    let history = 0;
+    let energy = 0;
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      if (msg.type === "history/history_during_period") {
+        history++;
+        return Promise.resolve({
+          [HEAT]: [
+            { s: "on", lu: (off - 3600_000) / 1000 },
+            { s: "off", lu: off / 1000 },
+          ],
+        });
+      }
+      if (msg.type === "recorder/statistic_during_period") {
+        energy++;
+        return new Promise((r) => pending.push(r as (v: unknown) => void));
+      }
+      return Promise.resolve({});
+    });
+    const hass = makeHass(callWS as unknown as Hass["callWS"], min(100));
+    hass.states[ENERGY] = {
+      entity_id: ENERGY,
+      state: "100",
+      attributes: { unit_of_measurement: "kWh" },
+    };
+    const c = new LastSessionController(() => {});
+    const state = stateWith({
+      // No length at all: the candidate is the no-length path.
+      lastSessionDuration: undefined,
+      lastSessionEnergy: 6,
+      entities: { heating: HEAT, energy: ENERGY },
+    });
+    const sync = (): void =>
+      c.sync(hass, state, new Set(["start", "end"]), { lang: "en" });
+    return {
+      sync,
+      setUnit: (unit) => {
+        hass.states[ENERGY] = {
+          entity_id: ENERGY,
+          state: "100",
+          attributes: unit === undefined ? {} : { unit_of_measurement: unit },
+        };
+        sync();
+      },
+      resolveEnergy: (change) => pending.shift()?.({ change }),
+      advance: (ms) => {
+        clock += ms;
+      },
+      history: () => history,
+      energy: () => energy,
+      hasCandidate: () =>
+        (c as unknown as { _candidate?: unknown })._candidate !== undefined,
+      start: () => c.snapshot.start,
+      dispose: () => {
+        c.dispose();
+        vi.restoreAllMocks();
+      },
+    };
+  }
+
+  type Step = "sync" | "unavailable" | "kWh" | "MWh" | "resolve" | "wait6";
+  // {before the call, during it} x {kWh to MWh, unavailable and back in kWh,
+  // unavailable and back in MWh}. Before the call the energy check is still
+  // held by the cost margin, so the unit changes first.
+  const cases: Array<[string, number, Step[]]> = [
+    ["before the call, kWh to MWh", 1, ["sync", "MWh", "wait6", "resolve"]],
+    [
+      "before the call, unavailable and back in kWh",
+      1,
+      ["sync", "unavailable", "kWh", "wait6", "resolve"],
+    ],
+    [
+      "before the call, unavailable and back in MWh",
+      1,
+      ["sync", "unavailable", "MWh", "wait6", "resolve"],
+    ],
+    [
+      "during the call, kWh to MWh",
+      20,
+      ["sync", "MWh", "resolve", "wait6", "resolve"],
+    ],
+    [
+      "during the call, unavailable and back in kWh",
+      20,
+      ["sync", "unavailable", "kWh", "resolve"],
+    ],
+    [
+      "during the call, unavailable and back in MWh",
+      20,
+      ["sync", "unavailable", "MWh", "resolve", "wait6", "resolve"],
+    ],
+  ];
+
+  for (const [name, offAgoMin, steps] of cases)
+    it(name, async () => {
+      const r = run(offAgoMin);
+      for (const step of steps) {
+        if (step === "sync") {
+          r.sync();
+          for (let i = 0; i < 3; i++) await flush();
+        } else if (step === "wait6") {
+          r.advance(6 * 60_000);
+          r.sync();
+          for (let i = 0; i < 4; i++) await flush();
+        } else if (step === "resolve") {
+          r.resolveEnergy(6);
+          for (let i = 0; i < 3; i++) await flush();
+        } else if (step === "unavailable") {
+          const asked = r.history();
+          r.setUnit(undefined);
+          // The unit is unknown, not changed: the candidate waits, nothing is
+          // asked again.
+          expect(r.hasCandidate()).toBe(true);
+          expect(r.history()).toBe(asked);
+        } else {
+          r.setUnit(step);
+        }
+      }
+      // The exact times at last, without a reload.
+      expect(r.start()).toBeDefined();
+      // Bounded: nothing more over the next three hours.
+      const asked = r.history();
+      expect(asked).toBeLessThanOrEqual(3);
+      for (let step = 0; step < 36; step++) {
+        r.advance(5 * 60_000);
+        r.sync();
+        await flush();
+      }
+      expect(r.history()).toBe(asked);
+      r.dispose();
+    });
+});
