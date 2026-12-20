@@ -346,6 +346,31 @@ describe("sauna-card-editor", () => {
     document.body.removeChild(editor);
   });
 
+  it("does not bake the default month count into the config", () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card" });
+    const emitted: SaunaCardConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      emitted.push((e as CustomEvent).detail.config),
+    );
+    (
+      editor as unknown as { _valueChanged(e: CustomEvent): void }
+    )._valueChanged(
+      new CustomEvent("value-changed", {
+        detail: { value: { type: "custom:sauna-card", month_table_months: 5 } },
+      }),
+    );
+    expect("month_table_months" in emitted.at(-1)!).toBe(false);
+    (
+      editor as unknown as { _valueChanged(e: CustomEvent): void }
+    )._valueChanged(
+      new CustomEvent("value-changed", {
+        detail: { value: { type: "custom:sauna-card", month_table_months: 8 } },
+      }),
+    );
+    expect(emitted.at(-1)!.month_table_months).toBe(8);
+  });
+
   it("gives every field an accessible name", async () => {
     const editor = new SaunaCardEditor();
     editor.setConfig({
@@ -797,5 +822,54 @@ describe("saved legacy items in the card editor", () => {
     );
     expect(names).toEqual([LABEL]);
     document.body.removeChild(editor);
+  });
+});
+
+describe("sauna-card-editor month table options", () => {
+  it("offers the month table options only when relevant", () => {
+    const names = (cfg: Partial<SaunaCardConfig>): string[] => {
+      const editor = new SaunaCardEditor();
+      editor.setConfig({ type: "custom:sauna-card", ...cfg });
+      return (editor as unknown as { _schema(): Array<{ name: string }> })
+        ._schema()
+        .map((s) => s.name);
+    };
+    expect(names({})).toContain("month_table");
+    expect(names({})).not.toContain("month_table_months");
+    expect(names({ month_table: true })).toEqual(
+      expect.arrayContaining(["month_table_months", "month_table_columns"]),
+    );
+    expect(names({ layout: "compact", month_table: true })).not.toContain(
+      "month_table",
+    );
+  });
+
+  it("shows the default columns and does not bake them in", () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card", month_table: true });
+    const data = (editor as unknown as { render(): unknown }).render();
+    expect(data).toBeTruthy();
+    const emitted: SaunaCardConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      emitted.push((e as CustomEvent).detail.config),
+    );
+    const change = (value: Record<string, unknown>) =>
+      (
+        editor as unknown as { _valueChanged(e: CustomEvent): void }
+      )._valueChanged(new CustomEvent("value-changed", { detail: { value } }));
+    change({
+      type: "custom:sauna-card",
+      month_table_columns: ["sessions", "energy", "cost"],
+    });
+    expect("month_table_columns" in emitted.at(-1)!).toBe(false);
+    change({
+      type: "custom:sauna-card",
+      month_table_columns: ["cost", "sessions", "energy"],
+    });
+    expect(emitted.at(-1)!.month_table_columns).toEqual([
+      "cost",
+      "sessions",
+      "energy",
+    ]);
   });
 });

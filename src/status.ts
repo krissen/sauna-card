@@ -363,9 +363,24 @@ function energyStatItem(
   return {
     icon: () => icon,
     labelKey,
-    value: numVal((s) => s.energyStats?.[key], "kWh", 1),
+    value: (s) => {
+      const v = s.energyStats?.[key];
+      return v === undefined ? null : { text: formatEnergy(v), unit: "kWh" };
+    },
     entityKey: energyEntityKey(key),
   };
+}
+
+/** A session count as the tiles show it: whole visits. Shared with the month
+ * table so the same number looks the same in both. */
+export function formatSessions(v: number): string {
+  return `${Math.round(v)}`;
+}
+
+/** An energy figure as the tiles show it: one decimal. The kWh unit is added
+ * by the item. Shared with the month table. */
+export function formatEnergy(v: number): string {
+  return v.toFixed(1);
 }
 
 /** A duration in hours as "45 min" under an hour, else "4 h 30 min", in the
@@ -567,7 +582,10 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   sessions_month: {
     icon: () => "mdi:calendar-month",
     labelKey: "label.sessions_month",
-    value: numVal((s) => s.sessionStats?.month),
+    value: (s) => {
+      const v = s.sessionStats?.month;
+      return v === undefined ? null : { text: formatSessions(v) };
+    },
     entityKey: sessionEntityKey("month"),
   },
   sessions_year: {

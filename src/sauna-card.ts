@@ -45,6 +45,17 @@ import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
 import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
 import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
 import {
+  DEFAULT_MONTH_TABLE_MONTHS,
+  MONTH_COLUMNS,
+  monthTableColumns,
+  MonthTableController,
+  formatMonthValue,
+  monthCostOptions,
+  monthSources,
+  type MonthColumnKey,
+} from "./utils/month-table";
+import { validTimeZone } from "./utils/time-zone";
+import {
   entityDisplayName,
   entityIcon,
   formatEntityState,
@@ -315,6 +326,22 @@ export class SaunaCard extends LitElement {
     return new CostsController(() => this.requestUpdate());
   }
 
+  // Month table: one statistics series for all its columns. Disposed on
+  // disconnect and made anew on reconnect, like the cost controller.
+  private _monthTable = this._newMonthTableController();
+
+  private _newMonthTableController(): MonthTableController {
+    return new MonthTableController(() => this.requestUpdate());
+  }
+
+  // Whether the month table is shown as the month list instead of the table:
+  // decided by measuring the rendered table, not by a fixed width.
+  @state() private _monthNarrow = false;
+  private _monthResize?: ResizeObserver;
+  private _observedMonth?: HTMLElement;
+  private _monthLastWidth?: number;
+  private _monthSig?: string;
+
   // Statistics-backed figures, one controller per catalog family so their slot
   // keys stay apart: session counts (records sensor) and energy per period
   // (energy sensor). Disposed and remade with the cost controller.
@@ -468,6 +495,36 @@ export class SaunaCard extends LitElement {
         decimals > 10)
     ) {
       throw new Error('sauna-card: "cost_decimals" must be an integer 0–10');
+    }
+    if (
+      config.month_table !== undefined &&
+      typeof config.month_table !== "boolean"
+    ) {
+      throw new Error('sauna-card: "month_table" must be a boolean');
+    }
+    const tableMonths = config.month_table_months;
+    if (
+      tableMonths !== undefined &&
+      (typeof tableMonths !== "number" ||
+        !Number.isInteger(tableMonths) ||
+        tableMonths < 1 ||
+        tableMonths > 36)
+    ) {
+      throw new Error(
+        'sauna-card: "month_table_months" must be an integer 1–36',
+      );
+    }
+    if (config.month_table_columns !== undefined) {
+      if (!Array.isArray(config.month_table_columns)) {
+        throw new Error('sauna-card: "month_table_columns" must be an array');
+      }
+      for (const c of config.month_table_columns) {
+        if (!(MONTH_COLUMNS as readonly unknown[]).includes(c)) {
+          throw new Error(
+            `sauna-card: invalid month_table_columns entry "${String(c)}"`,
+          );
+        }
+      }
     }
     this._config = config as unknown as SaunaCardConfig;
     // Log the version banner once per instance, unless explicitly opted out.
@@ -898,6 +955,8 @@ export class SaunaCard extends LitElement {
     // edited or the card moves).
     if (this._costs.disposed) this._costs = this._newCostsController();
     this._reconnected = true;
+    if (this._monthTable.disposed)
+      this._monthTable = this._newMonthTableController();
     if (this._sessions.disposed) this._sessions = this._newStatsController();
     if (this._energy.disposed) this._energy = this._newStatsController();
     if (this._time.disposed) this._time = this._newStatsController();
@@ -919,6 +978,12 @@ export class SaunaCard extends LitElement {
     this._resetDeviceState();
     this._prevDeviceKey = undefined;
     this._costs.dispose();
+    this._monthTable.dispose();
+    this._monthResize?.disconnect();
+    this._monthResize = undefined;
+    this._observedMonth = undefined;
+    this._monthLastWidth = undefined;
+    this._monthSig = undefined;
     this._sessions.dispose();
     this._energy.dispose();
     this._time.dispose();
@@ -958,6 +1023,7 @@ export class SaunaCard extends LitElement {
   // Clear the optimistic target once the device reports the value we set, and
   // drop a stale "start failed" notice once the sauna is actually running.
   protected override updated(changed: PropertyValues): void {
+    this._maybeMeasureMonth();
     if (!changed.has("hass") || !this.hass) return;
     const s = this._state();
     if (s && pendingTargetSettled(this._pendingTarget, s.targetTemp)) {
@@ -988,6 +1054,7 @@ export class SaunaCard extends LitElement {
     // clock-driven refresh. One place instead of an event-by-event call.
     const s = this._runningLatch.apply(this._rawState());
     this._syncCosts(s);
+    this._syncMonthTable(s);
     this._syncSessions(s);
     this._syncEnergy(s);
     this._syncTime(s);
@@ -1017,6 +1084,20 @@ export class SaunaCard extends LitElement {
       },
       this._visibleCostKeys(s),
       this._lang,
+    );
+  }
+
+  // Feed the month table. It is a card feature: off when disabled or in the
+  // compact layout (no table there).
+  private _syncMonthTable(s: SaunaState | null): void {
+    const on =
+      s !== null &&
+      this._config.month_table === true &&
+      this._effectiveLayout(s) !== "compact";
+    this._monthTable.sync(
+      this.hass,
+      on && s ? monthSources(this.hass, s, this._config) : undefined,
+      this._config.month_table_months ?? DEFAULT_MONTH_TABLE_MONTHS,
     );
   }
 
@@ -2189,6 +2270,154 @@ export class SaunaCard extends LitElement {
     return isCustomTile(entry) ? this._customTile(entry) : nothing;
   }
 
+  // ---- month table ----
+
+  /** Follow the rendered table element and re-measure when its text or its
+   * width changes. The observer, the last width and the signature all belong
+   * to that element: when Lit replaces it (table off and on, no rows for a
+   * while, a layout switch, show_main), the old one is released first. */
+  private _maybeMeasureMonth(): void {
+    const wrap =
+      this._config.month_table === true
+        ? this.renderRoot.querySelector<HTMLElement>(".month-wrap")
+        : undefined;
+    if (wrap !== this._observedMonth) {
+      this._monthResize?.disconnect();
+      this._monthResize = undefined;
+      this._observedMonth = wrap ?? undefined;
+      this._monthLastWidth = undefined;
+      this._monthSig = undefined;
+      if (wrap && typeof ResizeObserver !== "undefined") {
+        this._monthResize = new ResizeObserver((entries) => {
+          const width = Math.round(entries[0]?.contentRect.width ?? 0);
+          // Only a width change can change the answer: a mode change (which
+          // changes the height) cannot start a loop.
+          if (width === this._monthLastWidth) return;
+          this._monthLastWidth = width;
+          this._measureMonthTable();
+        });
+        this._monthResize.observe(wrap);
+      }
+    }
+    if (!wrap) return;
+    // The signature is the text actually shown (headers, month names, cells),
+    // so any setting that changes it (currency, decimals, language, columns,
+    // values) triggers a new measurement.
+    const sig = wrap.textContent ?? "";
+    if (sig === this._monthSig) return;
+    this._monthSig = sig;
+    this._measureMonthTable();
+  }
+
+  /**
+   * Show the table when this table fits, the month list otherwise. The answer
+   * is always computed from the table layout (the class is removed while
+   * measuring), never from the current mode, so it cannot oscillate at one
+   * width.
+   */
+  private _measureMonthTable(): void {
+    const wrap = this.renderRoot.querySelector<HTMLElement>(".month-wrap");
+    const table = wrap?.querySelector("table.month-table");
+    if (!wrap || !table) return;
+    const wasNarrow = wrap.classList.contains("narrow");
+    wrap.classList.remove("narrow");
+    const fits = table.scrollWidth <= wrap.clientWidth;
+    if (!fits) wrap.classList.add("narrow");
+    if (!fits !== wasNarrow) this._monthNarrow = !fits;
+  }
+
+  /** The month-by-month table, when enabled and it has rows. */
+  private _monthTableBlock(): TemplateResult | typeof nothing {
+    if (this._config.month_table !== true) return nothing;
+    const all = this._monthTable.rows;
+    const lang = this._lang;
+    const columns = monthTableColumns(this._config).filter((c) =>
+      all.some((r) => r.values[c] !== undefined),
+    );
+    if (!columns.length) return nothing;
+    // A month with data only in hidden columns would be an empty row.
+    const rows = all.filter((r) =>
+      columns.some((c) => r.values[c] !== undefined),
+    );
+    const timeZone = this.hass?.config?.time_zone;
+    // Explicit roles: the narrow layout sets display: block, which drops the
+    // implicit table roles in the browser, so every part names its role.
+    return html`<div class="month-wrap ${this._monthNarrow ? "narrow" : ""}">
+      <table class="month-table" role="table">
+        <caption>
+          ${this._t("month_table.caption")}
+        </caption>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader">
+              ${this._t("month_table.month")}
+            </th>
+            ${columns.map(
+              (c) =>
+                html`<th scope="col" role="columnheader">
+                  ${this._t(`month_table.${c}`)}
+                </th>`,
+            )}
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          ${rows.map(
+            (r) =>
+              html`<tr role="row">
+                <th scope="row" role="rowheader">
+                  ${this._monthLabel(r.start, timeZone, lang)}
+                  ${r.partial
+                    ? html`<span class="partial"
+                        >${this._t("month_table.partial")}</span
+                      >`
+                    : nothing}
+                </th>
+                ${columns.map((c) => {
+                  const text = this._monthCell(c, r.values[c], r.partial);
+                  return html`<td
+                    role="cell"
+                    data-label=${text === undefined
+                      ? nothing
+                      : this._t(`month_table.${c}`)}
+                  >
+                    ${text ?? nothing}
+                  </td>`;
+                })}
+              </tr>`,
+          )}
+        </tbody>
+      </table>
+    </div>`;
+  }
+
+  /** The month's name in Home Assistant's time zone (the browser's when it is
+   * not valid), in the card's language. */
+  private _monthLabel(
+    start: number,
+    timeZone: string | undefined,
+    lang: string,
+  ): string {
+    return new Intl.DateTimeFormat(lang, {
+      month: "short",
+      year: "numeric",
+      timeZone: validTimeZone(timeZone),
+    }).format(new Date(start));
+  }
+
+  /** One cell as its tile would show it, or undefined when there is no
+   * value. The current month's cost is labelled with its own source. */
+  private _monthCell(
+    col: MonthColumnKey,
+    v: number | undefined,
+    current: boolean,
+  ): string | undefined {
+    return formatMonthValue(col, v, {
+      lang: this._lang,
+      tr: this._t,
+      cost: monthCostOptions(this.hass, this._config, this._lang, current),
+    });
+  }
+
   /** A tile grid for a configured, ordered list of entries (per layout). */
   private _tilesRow(
     s: SaunaState,
@@ -2559,6 +2788,7 @@ export class SaunaCard extends LitElement {
           s,
           this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES,
         )}
+        ${this._monthTableBlock()}
         ${this._showMain
           ? html`${this._presetChipsIf(s)} ${this._chips(s)}
             ${this._preheatIf(s)} ${this._ctaIf(s)}`
@@ -2627,6 +2857,7 @@ export class SaunaCard extends LitElement {
               : nothing}`
           : nothing}
         ${this._tilesRow(s, this._config.hero_items ?? [])}
+        ${this._monthTableBlock()}
         ${this._showMain
           ? html`${this._presetChipsIf(s)} ${this._chips(s)}
             ${this._preheatIf(s)} ${this._ctaIf(s)}`
@@ -3313,6 +3544,111 @@ export class SaunaCard extends LitElement {
     /* Breathing room between the stepper/CTA row and the control chips below. */
     .ccontrols + .chips {
       margin-top: 8px;
+    }
+    /* Month-by-month table */
+    .month-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+    }
+    .month-table caption {
+      text-align: left;
+      font-weight: 600;
+      font-size: 0.8rem;
+      color: var(--secondary-text-color);
+      padding-bottom: 6px;
+    }
+    .month-table th,
+    .month-table td {
+      padding: 5px;
+      text-align: right;
+    }
+    /* Headers may wrap (a long word must not widen the table); numbers and
+       the month may not. */
+    .month-table th {
+      white-space: normal;
+    }
+    .month-table td,
+    .month-table tbody th {
+      white-space: nowrap;
+    }
+    .month-table thead th {
+      color: var(--secondary-text-color);
+      font-weight: 600;
+      border-bottom: 1px solid var(--divider-color);
+    }
+    .month-table thead th:first-child,
+    .month-table tbody th {
+      text-align: left;
+    }
+    .month-table tbody th {
+      font-weight: 600;
+    }
+    .month-table tbody tr + tr th,
+    .month-table tbody tr + tr td {
+      border-top: 1px solid var(--divider-color);
+    }
+    .month-table .partial {
+      font-weight: 400;
+      color: var(--secondary-text-color);
+      font-size: 0.9em;
+    }
+    /* The first column starts and the last ends with the card content. */
+    .month-table th:first-child,
+    .month-table td:first-child {
+      padding-left: 0;
+    }
+    .month-table th:last-child,
+    .month-table td:last-child {
+      padding-right: 0;
+    }
+    /* Too narrow for this table (decided by measuring it): the months become
+       blocks of value pairs that flow and wrap between pairs. The header row
+       is only visually hidden, so the table semantics stay. */
+    .month-wrap.narrow .month-table thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+    .month-wrap.narrow .month-table,
+    .month-wrap.narrow .month-table tbody,
+    .month-wrap.narrow .month-table tr,
+    .month-wrap.narrow .month-table th,
+    .month-wrap.narrow .month-table td {
+      display: block;
+    }
+    .month-wrap.narrow .month-table caption {
+      display: block;
+    }
+    .month-wrap.narrow .month-table tr {
+      padding: 6px 0;
+    }
+    .month-wrap.narrow .month-table tbody tr + tr {
+      border-top: 1px solid var(--divider-color);
+    }
+    .month-wrap.narrow .month-table tbody tr + tr th,
+    .month-wrap.narrow .month-table tbody tr + tr td {
+      border-top: none;
+    }
+    .month-wrap.narrow .month-table td {
+      display: inline-block;
+      padding: 2px 10px 2px 0;
+      text-align: left;
+      white-space: normal;
+    }
+    /* Empty cells are not shown at all, and the label sticks to its value. */
+    .month-wrap.narrow .month-table td:empty {
+      display: none;
+    }
+    .month-wrap.narrow .month-table td[data-label]::before {
+      content: attr(data-label) ": ";
+      color: var(--secondary-text-color);
+    }
+    .month-wrap.narrow .month-table td .cellv {
+      white-space: nowrap;
     }
     @media (prefers-reduced-motion: reduce) {
       .progress > i {
