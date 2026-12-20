@@ -93,7 +93,7 @@ export function monthSources(
 ): MonthSources {
   const direct = (
     id: string | undefined,
-    convert?: (v: number, id: string) => number,
+    convert?: (v: number, id: string) => number | undefined,
   ): number | undefined => {
     const v = numericEntityState(hass, id);
     if (v === undefined || !id) return undefined;
@@ -103,7 +103,7 @@ export function monthSources(
     own: Record<string, string | undefined> | undefined,
     fallbackId: string | undefined,
     units?: Record<string, string>,
-    convert?: (v: number, id: string) => number,
+    convert?: (v: number, id: string) => number | undefined,
   ): MonthSource => {
     const statisticId = own?.total ?? fallbackId;
     return {
