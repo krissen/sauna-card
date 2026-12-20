@@ -14,6 +14,7 @@ import { DEFAULT_DASHBOARD_TILES, DEFAULT_COMPACT_SLOTS } from "./sauna-card";
 import {
   DEFAULT_MONTH_TABLE_COLUMNS,
   DEFAULT_MONTH_TABLE_MONTHS,
+  DEFAULT_MONTH_TABLE_WEEKS,
   MONTH_COLUMNS,
 } from "./utils/month-table";
 import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
@@ -59,7 +60,9 @@ const LABEL_KEY: Record<string, string> = {
   show_cost_currency: "editor.show_cost_currency",
   cost_decimals: "editor.cost_decimals",
   month_table: "editor.month_table",
+  month_table_period: "editor.month_table_period",
   month_table_months: "editor.month_table_months",
+  month_table_weeks: "editor.month_table_weeks",
   month_table_columns: "editor.month_table_columns",
   average_period: "editor.average_period",
   language: "editor.language",
@@ -282,11 +285,34 @@ export class SaunaCardEditor extends LitElement {
             ...(this._config.month_table === true
               ? [
                   {
-                    name: "month_table_months",
+                    name: "month_table_period",
                     selector: {
-                      number: { min: 1, max: 36, step: 1, mode: "box" },
+                      select: {
+                        mode: "dropdown",
+                        options: (["month", "week"] as const).map((v) => ({
+                          value: v,
+                          label: t(`editor.month_table_period_${v}`, lang),
+                        })),
+                      },
                     },
                   },
+                  ...(this._config.month_table_period === "week"
+                    ? [
+                        {
+                          name: "month_table_weeks",
+                          selector: {
+                            number: { min: 1, max: 52, step: 1, mode: "box" },
+                          },
+                        },
+                      ]
+                    : [
+                        {
+                          name: "month_table_months",
+                          selector: {
+                            number: { min: 1, max: 36, step: 1, mode: "box" },
+                          },
+                        },
+                      ]),
                   {
                     name: "month_table_columns",
                     selector: {
@@ -414,8 +440,14 @@ export class SaunaCardEditor extends LitElement {
     }
     // The months and columns fields show their defaults; an unchanged value
     // is not baked in.
+    if (patchRec.month_table_period === "month") {
+      patchRec.month_table_period = undefined;
+    }
     if (patchRec.month_table_months === DEFAULT_MONTH_TABLE_MONTHS) {
       patchRec.month_table_months = undefined;
+    }
+    if (patchRec.month_table_weeks === DEFAULT_MONTH_TABLE_WEEKS) {
+      patchRec.month_table_weeks = undefined;
     }
     if (
       Array.isArray(patchRec.month_table_columns) &&
@@ -756,8 +788,11 @@ export class SaunaCardEditor extends LitElement {
       include_heat_up: this._config.include_heat_up ?? true,
       tap_more_info: this._config.tap_more_info ?? true,
       show_start_cost: this._config.show_start_cost ?? true,
+      month_table_period: this._config.month_table_period ?? "month",
       month_table_months:
         this._config.month_table_months ?? DEFAULT_MONTH_TABLE_MONTHS,
+      month_table_weeks:
+        this._config.month_table_weeks ?? DEFAULT_MONTH_TABLE_WEEKS,
       month_table_columns: this._config.month_table_columns?.length
         ? this._config.month_table_columns
         : [...DEFAULT_MONTH_TABLE_COLUMNS],

@@ -28,6 +28,7 @@ import type {
   NumberDisplay,
   CustomTile,
   TileEntry,
+  MonthTablePeriod,
 } from "./types";
 import {
   graphPhase,
@@ -47,6 +48,7 @@ import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
 import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
 import {
   DEFAULT_MONTH_TABLE_MONTHS,
+  DEFAULT_MONTH_TABLE_WEEKS,
   MONTH_COLUMNS,
   monthTableColumns,
   MonthTableController,
@@ -508,6 +510,27 @@ export class SaunaCard extends LitElement {
       typeof config.month_table !== "boolean"
     ) {
       throw new Error('sauna-card: "month_table" must be a boolean');
+    }
+    if (
+      config.month_table_period !== undefined &&
+      config.month_table_period !== "month" &&
+      config.month_table_period !== "week"
+    ) {
+      throw new Error(
+        'sauna-card: "month_table_period" must be "month" or "week"',
+      );
+    }
+    const tableWeeks = config.month_table_weeks;
+    if (
+      tableWeeks !== undefined &&
+      (typeof tableWeeks !== "number" ||
+        !Number.isInteger(tableWeeks) ||
+        tableWeeks < 1 ||
+        tableWeeks > 52)
+    ) {
+      throw new Error(
+        'sauna-card: "month_table_weeks" must be an integer 1-52',
+      );
     }
     const tableMonths = config.month_table_months;
     if (
@@ -1113,10 +1136,16 @@ export class SaunaCard extends LitElement {
       s !== null &&
       this._config.month_table === true &&
       this._effectiveLayout(s) !== "compact";
+    const period: MonthTablePeriod = this._config.month_table_period ?? "month";
+    const count =
+      period === "week"
+        ? (this._config.month_table_weeks ?? DEFAULT_MONTH_TABLE_WEEKS)
+        : (this._config.month_table_months ?? DEFAULT_MONTH_TABLE_MONTHS);
     this._monthTable.sync(
       this.hass,
       on && s ? monthSources(this.hass, s, this._config) : undefined,
-      this._config.month_table_months ?? DEFAULT_MONTH_TABLE_MONTHS,
+      count,
+      period,
     );
   }
 
@@ -2359,17 +2388,24 @@ export class SaunaCard extends LitElement {
       columns.some((c) => r.values[c] !== undefined),
     );
     const timeZone = this.hass?.config?.time_zone;
+    const period: MonthTablePeriod = this._config.month_table_period ?? "month";
     // Explicit roles: the narrow layout sets display: block, which drops the
     // implicit table roles in the browser, so every part names its role.
     return html`<div class="month-wrap ${this._monthNarrow ? "narrow" : ""}">
       <table class="month-table" role="table">
         <caption>
-          ${this._t("month_table.caption")}
+          ${this._t(
+            period === "week"
+              ? "month_table.caption_week"
+              : "month_table.caption",
+          )}
         </caption>
         <thead role="rowgroup">
           <tr role="row">
             <th scope="col" role="columnheader">
-              ${this._t("month_table.month")}
+              ${this._t(
+                period === "week" ? "month_table.week" : "month_table.month",
+              )}
             </th>
             ${columns.map(
               (c) =>
@@ -2384,7 +2420,7 @@ export class SaunaCard extends LitElement {
             (r) =>
               html`<tr role="row">
                 <th scope="row" role="rowheader">
-                  ${this._monthLabel(r.start, timeZone, lang)}
+                  ${this._periodLabel(r.start, period, timeZone, lang)}
                   ${r.partial
                     ? html`<span class="partial"
                         >${this._t("month_table.partial")}</span
@@ -2409,14 +2445,17 @@ export class SaunaCard extends LitElement {
     </div>`;
   }
 
-  /** The month's name in Home Assistant's time zone (the browser's when it is
-   * not valid), in the card's language. */
-  private _monthLabel(
+  /** The period's name (month and year, or the day a week starts with its
+   * month and year) in Home Assistant's time zone (the browser's when it is not
+   * valid), in the card's language. */
+  private _periodLabel(
     start: number,
+    period: MonthTablePeriod,
     timeZone: string | undefined,
     lang: string,
   ): string {
     return new Intl.DateTimeFormat(formatLocale(this.hass, lang), {
+      ...(period === "week" ? { day: "numeric" as const } : {}),
       month: "short",
       year: "numeric",
       timeZone: validTimeZone(timeZone),

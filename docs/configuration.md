@@ -50,7 +50,9 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `show_cost_currency` | `boolean` | `true` | Show the currency on cost values. |
 | `cost_decimals` | `number` | `0` | Decimals on cost values (0–10). |
 | `month_table` | `boolean` | `false` | Show a month-by-month table under the tiles. Works with `show_main: false`; not in `compact`. |
-| `month_table_months` | `number` | `5` | Months covered (1–36). |
+| `month_table_period` | `string` | `month` | The table's period: `month` or `week`. Existing configs keep the month view. |
+| `month_table_months` | `number` | `5` | Months covered (1–36) in the month view. |
+| `month_table_weeks` | `number` | `4` | Weeks covered in the week view (1–52), this week included. |
 | `month_table_columns` | `array` | `[sessions, energy, cost]` | Columns, in order: `sessions`, `energy`, `cost`, `cost_per_session`, `sauna_time`. An empty list means the default, and a column without data is left out. |
 | `show_version` | `boolean` | `true` | Log a version banner to the browser console once on load. See [Advanced](#advanced). |
 | `debug` | `boolean` | `false` | Emit verbose `console.debug` logging for diagnostics. See [Advanced](#advanced). |
@@ -217,7 +219,7 @@ The card never computes a cost from energy and price: every amount comes from a 
 
 A ready-made example that builds the sensors in Home Assistant is in [Sauna costs](sauna-costs.md).
 
-The **month table** (`month_table: true`) compares months: one row per month with sessions, consumption and cost by default (cost per session and sauna time can be added), newest first, the current month marked as partial. It reads the same sources as the tiles for each figure, in one recorder call, and leaves out a column with no data. The current month can trail the tile by up to an hour, because the month series is built from hourly statistics. It is off by default, and `month_table_months` and `month_table_columns` choose the window and the columns.
+The **statistics table** (`month_table: true`) compares months: one row per month with sessions, consumption and cost by default (cost per session and sauna time can be added), newest first, the current month marked as partial. It reads the same sources as the tiles for each figure, in one recorder call, and leaves out a column with no data. The current month can trail the tile by up to an hour, because the series is built from hourly statistics. It is off by default, and `month_table_months` and `month_table_columns` choose the window and the columns. Set `month_table_period: week` for the same table by week: four weeks including the current one by default (`month_table_weeks` changes it), newest first, the current week marked as partial, with week boundaries from Home Assistant's calendar (Monday, in its time zone, across DST and year ends).
 
 ## Controls
 

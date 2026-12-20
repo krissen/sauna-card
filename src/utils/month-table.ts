@@ -1,15 +1,17 @@
-// Month-by-month table for the card: one recorder call for every column, with
-// the same sources as the tiles for the same figure (own sensors, own totals,
-// the integration's counters, the cost sensors). The rows feed a real table.
+// Month-by-month (or week-by-week) table for the card: one recorder call for
+// every column, with the same sources as the tiles for the same figure (own
+// sensors, own totals, the integration's counters, the cost sensors). The rows
+// feed a real table.
 //
 // The fetch runs through StatisticTracker: its identity (Home Assistant's
-// month), de-duplication, retry, refresh, stale-answer and reconnect rules are
-// the ones every other statistics read uses.
+// calendar period), de-duplication, retry, refresh, stale-answer and reconnect
+// rules are the ones every other statistics read uses.
 
 import type {
   CostEntities,
   Hass,
   MonthTableColumn,
+  MonthTablePeriod,
   SaunaCardConfig,
   SaunaState,
   NumberDisplay,
@@ -36,6 +38,9 @@ export type MonthColumnKey = MonthTableColumn;
 /** Months the table shows when the card does not say (the card allows 1-36). */
 export const DEFAULT_MONTH_TABLE_MONTHS = 5;
 
+/** Weeks the table shows when the card does not say (1-52, this week included). */
+export const DEFAULT_MONTH_TABLE_WEEKS = 4;
+
 /** Columns shown when the card does not say; an empty list means these too. */
 export const DEFAULT_MONTH_TABLE_COLUMNS: readonly MonthColumnKey[] = [
   "sessions",
@@ -51,8 +56,8 @@ export const MONTH_COLUMNS: readonly MonthColumnKey[] = [
   "sauna_time",
 ];
 
-/** One month's row: the month start (HA zone), whether it is the current,
- * partial month, and the values that exist. */
+/** One period's row: its start (HA zone), whether it is the current, partial
+ * period, and the values that exist. */
 export interface MonthRow {
   start: number;
   partial: boolean;
@@ -162,12 +167,12 @@ const rowStart = (row: MonthSeriesRow): number | undefined => {
 };
 
 /**
- * Merge the series of every column into month rows, newest first:
+ * Merge the series of every column into period rows, newest first:
  *
  * - a missing value is an absent cell, a real 0 is kept;
  * - a column with no value anywhere simply never appears in a row;
- * - a month with no value gets no row;
- * - the current month (HA zone) is marked partial;
+ * - a period with no value gets no row;
+ * - the current period (HA zone: this month or this week) is marked partial;
  * - a negative cost change is a correction and is left out, as in the cost
  *   tiles;
  * - cost per visit needs both numbers and visits above 0.
@@ -175,11 +180,12 @@ const rowStart = (row: MonthSeriesRow): number | undefined => {
 export function buildMonthRows(
   res: Record<string, MonthSeriesRow[] | undefined>,
   sources: MonthSources,
-  months: number,
+  count: number,
   now: number,
   timeZone?: string,
+  period: MonthTablePeriod = "month",
 ): MonthRow[] {
-  const currentStart = periodStart({ calendar: "month" }, now, timeZone);
+  const currentStart = periodStart({ calendar: period }, now, timeZone);
   const byStart = new Map<number, MonthRow>();
   const rowFor = (start: number): MonthRow => {
     let row = byStart.get(start);
@@ -246,7 +252,46 @@ export function buildMonthRows(
   return [...byStart.values()]
     .filter((r) => Object.keys(r.values).length > 0)
     .sort((a, b) => b.start - a.start)
-    .slice(0, months);
+    .slice(0, count);
+}
+
+/**
+ * The start of the oldest period in a window of `count` (this one included),
+ * in the HA zone. Calendar arithmetic in civil time first, then one conversion,
+ * so a DST shift inside the window never moves a boundary off its period.
+ */
+export function periodWindowStart(
+  now: number,
+  count: number,
+  period: MonthTablePeriod,
+  timeZone?: string,
+): number {
+  const { year, month, day } = zonedParts(now, timeZone);
+  if (period === "month") {
+    const d = new Date(Date.UTC(year, month - 1 - (count - 1), 1));
+    return zonedTimeToUtc(
+      d.getUTCFullYear(),
+      d.getUTCMonth() + 1,
+      1,
+      0,
+      0,
+      0,
+      timeZone,
+    );
+  }
+  // The Monday of this week, back `count - 1` whole weeks (the same week rule
+  // as periodStart).
+  const d = new Date(Date.UTC(year, month - 1, day));
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) - 7 * (count - 1));
+  return zonedTimeToUtc(
+    d.getUTCFullYear(),
+    d.getUTCMonth() + 1,
+    d.getUTCDate(),
+    0,
+    0,
+    0,
+    timeZone,
+  );
 }
 
 /** The start of the oldest month in a window of `months`, in the HA zone. */
@@ -255,17 +300,7 @@ export function monthWindowStart(
   months: number,
   timeZone?: string,
 ): number {
-  const { year, month } = zonedParts(now, timeZone);
-  const d = new Date(Date.UTC(year, month - 1 - (months - 1), 1));
-  return zonedTimeToUtc(
-    d.getUTCFullYear(),
-    d.getUTCMonth() + 1,
-    1,
-    0,
-    0,
-    0,
-    timeZone,
-  );
+  return periodWindowStart(now, months, "month", timeZone);
 }
 
 const unitsOf = (sources: MonthSources): Record<string, string> => {
@@ -290,7 +325,8 @@ export class MonthTableController {
     Record<string, MonthSeriesRow[] | undefined>
   >;
   private _sources?: MonthSources;
-  private _months = 12;
+  private _count = 12;
+  private _period: MonthTablePeriod = "month";
   private _hass?: Hass;
 
   constructor(onUpdate: () => void) {
@@ -304,9 +340,10 @@ export class MonthTableController {
     return buildMonthRows(
       this._tracker.value("table") ?? {},
       this._sources,
-      this._months,
+      this._count,
       Date.now(),
       this._hass?.config?.time_zone,
+      this._period,
     );
   }
 
@@ -321,11 +358,13 @@ export class MonthTableController {
   sync(
     hass: Hass | undefined,
     sources: MonthSources | undefined,
-    months: number,
+    count: number,
+    period: MonthTablePeriod = "month",
     now = Date.now(),
   ): void {
     this._sources = sources;
-    this._months = months;
+    this._count = count;
+    this._period = period;
     this._hass = hass;
     const ids = sources
       ? [
@@ -338,7 +377,8 @@ export class MonthTableController {
       : [];
     const token = sources
       ? JSON.stringify([
-          months,
+          count,
+          period,
           ids,
           (Object.entries(sources) as Array<[string, MonthSource | undefined]>)
             .map(([k, s]) => [
@@ -356,7 +396,7 @@ export class MonthTableController {
       sources && (ids.length || token)
         ? {
             statisticId: ids.join(",") || "direct",
-            period: { calendar: "month" },
+            period: { calendar: period },
             token,
             units: unitsOf(sources),
           }
@@ -370,7 +410,8 @@ export class MonthTableController {
   ): Promise<FetchOutcome<Record<string, MonthSeriesRow[] | undefined>>> {
     const sources = this._sources;
     if (!sources || !hass) return { status: "empty" };
-    const months = this._months;
+    const count = this._count;
+    const period = this._period;
     const tz = hass.config?.time_zone;
     const now = Date.now();
     const ids = [
@@ -388,10 +429,10 @@ export class MonthTableController {
           (await hass.callWS<Record<string, MonthSeriesRow[] | undefined>>({
             type: "recorder/statistics_during_period",
             start_time: new Date(
-              monthWindowStart(now, months, tz),
+              periodWindowStart(now, count, period, tz),
             ).toISOString(),
             statistic_ids: ids,
-            period: "month",
+            period,
             types: ["change"],
             units: unitsOf(sources),
           })) ?? {};
