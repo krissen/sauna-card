@@ -2293,11 +2293,35 @@ describe("smart preheat confirmation", () => {
         card.shadowRoot!.querySelector(".preheat button.cancel")!;
       expect(cancel().disabled).toBe(true);
       // The integration now reports the schedule.
-      card.hass!.states["datetime.next_session"].state = "2099-06-15 20:45:00";
+      card.hass!.states["datetime.next_session"].state = "2099-06-15 19:45:00";
       card.hass = { ...card.hass! };
       await card.updateComplete;
       // The settle schedules one more render.
       await vi.waitFor(() => expect(cancel().disabled).toBe(false));
+    } finally {
+      card.remove();
+    }
+  });
+
+  it("does not acknowledge a schedule request with another time", async () => {
+    const { card, input, form } = await setup();
+    try {
+      input.value = "2099-06-15T18:30";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await card.updateComplete;
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      await card.updateComplete;
+      const cancel = (): HTMLButtonElement =>
+        card.shadowRoot!.querySelector(".preheat button.cancel")!;
+      expect(cancel().disabled).toBe(true);
+      // Another future schedule is not the requested one.
+      card.hass!.states["datetime.next_session"].state = "2099-06-16 10:00:00";
+      card.hass = { ...card.hass! };
+      await card.updateComplete;
+      await new Promise((r) => setTimeout(r, 0));
+      expect(cancel().disabled).toBe(true);
     } finally {
       card.remove();
     }
@@ -2382,7 +2406,7 @@ describe("smart preheat confirmation", () => {
       const cancel = (): HTMLButtonElement =>
         card.shadowRoot!.querySelector(".preheat button.cancel")!;
       expect(cancel().disabled).toBe(true);
-      card.hass!.states["datetime.next_session"].state = "2099-06-15 20:45:00";
+      card.hass!.states["datetime.next_session"].state = "2099-06-15 18:30:00";
       card.hass = { ...card.hass! };
       await vi.waitFor(() => expect(cancel().disabled).toBe(false));
     } finally {

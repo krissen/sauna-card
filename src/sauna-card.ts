@@ -57,7 +57,7 @@ import {
   monthSources,
   type MonthColumnKey,
 } from "./utils/month-table";
-import { validTimeZone } from "./utils/time-zone";
+import { validTimeZone, zonedTimeToUtc } from "./utils/time-zone";
 import {
   entityDisplayName,
   entityIcon,
@@ -912,9 +912,6 @@ export class SaunaCard extends LitElement {
   /** The ready-at a pending schedule asked for (shown while it waits). */
   @state() private _preheatRequested?: string;
   @state() private _preheatError?: string;
-  /** The schedule value when the request was sent: an old value must never
-   * confirm a new request. */
-  private _preheatBaseIso?: string;
   /** Bumped per request and per config change; a late answer for an earlier
    * request or another sauna is ignored. */
   private _preheatSeq = 0;
@@ -956,7 +953,7 @@ export class SaunaCard extends LitElement {
       return;
     }
 
-    this._beginPreheat("schedule", s.nextSessionIso, d.toISOString());
+    this._beginPreheat("schedule", d.toISOString());
     const seq = this._preheatSeq;
     const scheduled = await scheduleReadyAt(
       this.hass,
@@ -981,7 +978,7 @@ export class SaunaCard extends LitElement {
       this._preheatPending !== undefined
     )
       return;
-    this._beginPreheat("cancel", s.nextSessionIso);
+    this._beginPreheat("cancel");
     const seq = this._preheatSeq;
     const cancelled = await cancelPreheat(this.hass, s, this._debug);
     if (seq !== this._preheatSeq) return;
@@ -994,13 +991,11 @@ export class SaunaCard extends LitElement {
   /** Mark a preheat request as sent, and wait for it in a bounded way. */
   private _beginPreheat(
     action: "schedule" | "cancel",
-    baseIso: string | undefined,
     requested?: string,
   ): void {
     this._preheatSeq++;
     this._preheatError = undefined;
     this._preheatPending = action;
-    this._preheatBaseIso = baseIso;
     this._preheatRequested = requested;
     if (this._preheatTimer !== undefined) {
       window.clearTimeout(this._preheatTimer);
@@ -1010,7 +1005,6 @@ export class SaunaCard extends LitElement {
       if (this._preheatPending === undefined) return;
       this._preheatPending = undefined;
       this._preheatRequested = undefined;
-      this._preheatBaseIso = undefined;
       // What is shown then is the actual schedule; the user can try again.
       this._preheatError = this._t("warn.preheat_unconfirmed");
     }, 8000);
@@ -1023,14 +1017,48 @@ export class SaunaCard extends LitElement {
     }
     this._preheatPending = undefined;
     this._preheatRequested = undefined;
-    this._preheatBaseIso = undefined;
   }
 
-  /** The entity state moved away from the value the request was sent with:
-   * the request is confirmed, whatever it became. */
+  /** The instant a reported ISO or Home Assistant datetime string is, read in
+   * HA's time zone for the naive form the integration reports. */
+  private _instantOf(value: string | undefined): number | undefined {
+    if (!value) return undefined;
+    const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(
+      value,
+    );
+    if (m) {
+      return zonedTimeToUtc(
+        +m[1],
+        +m[2],
+        +m[3],
+        +m[4],
+        +m[5],
+        +(m[6] ?? 0),
+        this.hass?.config?.time_zone,
+      );
+    }
+    const direct = Date.parse(value);
+    return Number.isNaN(direct) ? undefined : direct;
+  }
+
+  /** Acknowledge the wait only with the result the action asked for: a cancel
+   * when the schedule is gone, a schedule when the reported time is the
+   * requested instant. Another future schedule may be shown, but it never
+   * counts as a successful wait. */
   private _settlePreheat(s: SaunaState): void {
-    if (this._preheatPending === undefined) return;
-    if (s.nextSessionIso !== this._preheatBaseIso) {
+    const pending = this._preheatPending;
+    if (pending === undefined) return;
+    const current = s.nextSessionIso;
+    if (pending === "cancel") {
+      if (current === undefined) this._clearPreheatPending();
+      return;
+    }
+    const requested = this._instantOf(this._preheatRequested);
+    if (
+      requested !== undefined &&
+      current !== undefined &&
+      this._instantOf(current) === requested
+    ) {
       this._clearPreheatPending();
     }
   }
