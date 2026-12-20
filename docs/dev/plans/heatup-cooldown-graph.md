@@ -5,7 +5,6 @@
 > and Stage B (recorder backfill). The two curves are independently toggleable
 > (`show_heatup_graph` / `show_cooldown_graph`, both default on). This document is
 > kept as the design record; the sections below describe the design as built.
-> Referenced from [`../ROADMAP.md`](../ROADMAP.md).
 >
 > Known v1 limitation: the cooldown window is held in memory, so a page reload
 > mid-cooldown does not restore it (heatup does restore from the recorder). The

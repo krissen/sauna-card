@@ -50,5 +50,4 @@ A pull request should build cleanly and pass `npm run test` and `npm run lint`.
 
 ## Direction
 
-[ROADMAP.md](ROADMAP.md) is the forward-looking plan — what's planned and what's
-shipped.
+The [open issues](https://github.com/krissen/sauna-card/issues) show what is planned, and [CHANGELOG.md](../../CHANGELOG.md) what has shipped.
