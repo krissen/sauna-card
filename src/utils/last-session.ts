@@ -785,7 +785,6 @@ export class LastSessionController {
           const opts = this._opts.cost ?? {};
           const num = numberDisplay(this._hass, this._opts.lang);
           const cost: CostDisplay = formatCost(change, {
-            lang: this._opts.lang,
             number: num,
             currency: opts.currency,
             showCurrency: opts.showCurrency,

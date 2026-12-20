@@ -83,7 +83,12 @@ import {
   lastSessionFieldOfItem,
 } from "./utils/last-session";
 import { PeriodStatsController } from "./utils/statistics";
-import { formatClock, formatSessionDate, timeDisplay } from "./utils/datetime";
+import {
+  formatClock,
+  formatLocale,
+  formatSessionDate,
+  timeDisplay,
+} from "./utils/datetime";
 import { formatNumber, numberDisplay } from "./utils/number-format";
 import { pickIntegration } from "./adapter-registry";
 import {
@@ -2411,7 +2416,7 @@ export class SaunaCard extends LitElement {
     timeZone: string | undefined,
     lang: string,
   ): string {
-    return new Intl.DateTimeFormat(lang, {
+    return new Intl.DateTimeFormat(formatLocale(this.hass, lang), {
       month: "short",
       year: "numeric",
       timeZone: validTimeZone(timeZone),

@@ -420,7 +420,6 @@ export function monthCostOptions(
   const month = cost?.month || undefined;
   const total = cost?.total || undefined;
   return {
-    lang,
     number: numberDisplay(hass, lang),
     currency: config.cost_currency,
     showCurrency: config.show_cost_currency,

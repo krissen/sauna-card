@@ -90,8 +90,6 @@ export function numericEntityState(
 }
 
 export interface CostFormatOptions {
-  /** The card's language, for Intl.NumberFormat. */
-  lang: string;
   /** How to write the number: the user's number format. Mandatory, so no
    * call site can forget it. */
   number: NumberDisplay;
@@ -112,7 +110,7 @@ export interface CostFormatOptions {
 function formatWithCurrency(
   value: number,
   currency: string,
-  lang: string,
+  lang: string | undefined,
   decimals: number,
   plain = false,
 ): string | undefined {
@@ -144,11 +142,10 @@ export function formatCost(
     Number.isInteger(opts.decimals) && (opts.decimals ?? 0) >= 0
       ? opts.decimals!
       : 0;
-  // The "none" number format: plain digits, no grouping, written in en-US
-  // (HA's rule), whatever the language.
-  const lang = opts.number.plain
-    ? "en-US"
-    : (opts.number.locale ?? opts.lang ?? "en");
+  // The number format's locale is the only tag: the "none" format is plain
+  // digits without grouping, written in en-US (HA's rule), and undefined is
+  // the runtime's locale.
+  const lang = opts.number.plain ? "en-US" : opts.number.locale;
   const plain = new Intl.NumberFormat(lang, {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
@@ -289,7 +286,6 @@ export class CostsController {
       // A negative amount is a correction, not a cost: leave it out.
       if (value === undefined || value < 0) continue;
       costs[key] = formatCost(value, {
-        lang: this._lang,
         currency: opts.currency,
         showCurrency: opts.showCurrency,
         decimals: opts.decimals,

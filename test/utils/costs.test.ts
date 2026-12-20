@@ -82,7 +82,6 @@ describe("formatCost", () => {
     expect(
       norm(
         formatCost(25.5, {
-          lang: "sv",
           number: { locale: "sv" },
           sensorUnit: "SEK",
         }).text,
@@ -91,7 +90,6 @@ describe("formatCost", () => {
     expect(
       norm(
         formatCost(25.5, {
-          lang: "en",
           number: { locale: "en" },
           currency: "USD",
         }).text,
@@ -100,7 +98,6 @@ describe("formatCost", () => {
     expect(
       norm(
         formatCost(25.5, {
-          lang: "de",
           number: { locale: "de" },
           currency: "EUR",
         }).text,
@@ -112,7 +109,6 @@ describe("formatCost", () => {
     expect(
       norm(
         formatCost(25.5, {
-          lang: "sv",
           number: { locale: "sv" },
           currency: "auto",
           sensorUnit: "SEK",
@@ -122,7 +118,6 @@ describe("formatCost", () => {
     expect(
       norm(
         formatCost(25.5, {
-          lang: "en",
           number: { locale: "en" },
           hassCurrency: "EUR",
         }).text,
@@ -133,7 +128,6 @@ describe("formatCost", () => {
   it("puts free text after the number", () => {
     expect(
       formatCost(25.5, {
-        lang: "sv",
         number: { locale: "sv" },
         currency: "mynt",
       }).text,
@@ -143,20 +137,18 @@ describe("formatCost", () => {
   it("never throws on an invalid code", () => {
     expect(
       formatCost(25.5, {
-        lang: "sv",
         number: { locale: "sv" },
         currency: "kronor",
       }).text,
     ).toBe("26 kronor");
     expect(() =>
-      formatCost(1, { lang: "sv", number: { locale: "sv" }, currency: "€€" }),
+      formatCost(1, { number: { locale: "sv" }, currency: "€€" }),
     ).not.toThrow();
   });
 
   it("hides the currency on request", () => {
     expect(
       formatCost(25.5, {
-        lang: "sv",
         number: { locale: "sv" },
         currency: "SEK",
         showCurrency: false,
@@ -168,7 +160,6 @@ describe("formatCost", () => {
     expect(
       norm(
         formatCost(25.5, {
-          lang: "sv",
           number: { locale: "sv" },
           currency: "SEK",
           decimals: 2,
@@ -179,10 +170,7 @@ describe("formatCost", () => {
 
   it("shows a real zero", () => {
     expect(
-      norm(
-        formatCost(0, { lang: "sv", number: { locale: "sv" }, currency: "SEK" })
-          .text,
-      ),
+      norm(formatCost(0, { number: { locale: "sv" }, currency: "SEK" }).text),
     ).toBe("0 kr");
   });
 });

@@ -7,6 +7,7 @@
 // the plain dot decimal, since they are not read by a person.
 
 import type { Hass, NumberDisplay } from "../types";
+import { formatLocale } from "./datetime";
 
 /** The Intl locale for a number format, by HA's rule. */
 export function numberFormatLocale(locale: {
@@ -34,10 +35,10 @@ export function numberDisplay(
   hass: Hass | undefined,
   lang: string,
 ): NumberDisplay {
-  // "language" (and a missing format) means the card's language: it is Home
-  // Assistant's language unless the user chose another for the card. The other
-  // formats are explicit choices and apply whatever the language.
-  const language = lang;
+  // "language" (and a missing format) means the card's language, with Home
+  // Assistant's region when it is the same language. The other formats are
+  // explicit choices and apply whatever the language.
+  const language = formatLocale(hass, lang);
   const format = hass?.locale?.number_format;
   const locale = numberFormatLocale({ language, number_format: format });
   return {
