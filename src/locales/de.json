@@ -244,5 +244,10 @@
   "editor.show_version": "Version in der Konsole protokollieren",
   "editor.debug": "Debug-Protokollierung",
   "editor.card_version": "Sauna Card-Version",
-  "editor.badge_version": "Sauna Badge-Version"
+  "editor.badge_version": "Sauna Badge-Version",
+  "action.scheduling_preheat": "Wird geplant…",
+  "action.cancelling_preheat": "Wird abgebrochen…",
+  "warn.preheat_failed": "Vorheizen konnte nicht geplant werden",
+  "warn.preheat_cancel_failed": "Vorheizen konnte nicht abgebrochen werden",
+  "warn.preheat_unconfirmed": "Nicht bestätigt: der angezeigte Plan ist der aktuelle"
 }
