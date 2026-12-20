@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { entityUnit, toHours, toKWh, toWatt } from "../../src/utils/units";
+import {
+  entityUnit,
+  toHours,
+  toKWh,
+  toMinutes,
+  toWatt,
+} from "../../src/utils/units";
 import { buildSaunaState } from "../../src/adapters/build-state";
 import type { Hass } from "../../src/types";
 
@@ -137,5 +143,11 @@ describe("build-state unit normalization", () => {
     expect(
       buildSaunaState(zero, "manual", "m", { energy: "sensor.energy" }).energy,
     ).toBe(0);
+  });
+});
+
+describe("toMinutes", () => {
+  it("leaves a reading in minutes exactly as it is", () => {
+    for (let v = 0; v <= 1440; v++) expect(toMinutes(v, "min")).toBe(v);
   });
 });

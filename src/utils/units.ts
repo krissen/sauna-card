@@ -74,7 +74,9 @@ export function toHours(value: number, unit?: string): number | undefined {
 
 /** Convert a duration reading to minutes from the unit it was reported in. */
 export function toMinutes(value: number, unit?: string): number | undefined {
-  if (unit === undefined) return value;
+  // Minutes pass through untouched: going by hours would turn 31 into
+  // 31.000000000000004.
+  if (unit === undefined || unit === "min") return value;
   const hours = DURATION_TO_H[unit];
   return hours === undefined ? undefined : hours(value) * 60;
 }
