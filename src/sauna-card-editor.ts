@@ -464,7 +464,11 @@ export class SaunaCardEditor extends LitElement {
       length !== undefined &&
       (sent !== undefined || newPeriod !== prevPeriod)
     ) {
-      const keptByChoice = sent === shown && explicit !== undefined;
+      // A partial event (only the period key) carries no length: it is the
+      // one the form showed, so it counts as unchanged too.
+      const unchanged =
+        sent === undefined ? newPeriod !== prevPeriod : sent === shown;
+      const keptByChoice = unchanged && explicit !== undefined;
       if (
         length < 1 ||
         length > maxLength ||

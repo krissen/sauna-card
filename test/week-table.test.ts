@@ -860,3 +860,29 @@ describe("the table length across a period switch", () => {
     expect(out.at(-1)!.table_length).toBeUndefined();
   });
 });
+
+describe("a partial period event keeps the chosen length", () => {
+  it("keeps 5 weeks across months and back", () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({
+      type: "custom:sauna-card",
+      table: true,
+      table_period: "week",
+      table_length: 5, // explicit, and the month default
+    });
+    const out: SaunaCardConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      out.push((e as CustomEvent).detail.config),
+    );
+    const change = (value: Record<string, unknown>): void =>
+      (
+        editor as unknown as { _valueChanged(e: CustomEvent): void }
+      )._valueChanged(new CustomEvent("value-changed", { detail: { value } }));
+    // Only the period key, as a partly rendered form can send.
+    change({ type: "custom:sauna-card", table_period: "month" });
+    expect(out.at(-1)!.table_length).toBe(5);
+    editor.setConfig(out.at(-1)!);
+    change({ type: "custom:sauna-card", table_period: "week" });
+    expect(out.at(-1)!.table_length).toBe(5);
+  });
+});
