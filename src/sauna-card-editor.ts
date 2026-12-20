@@ -436,32 +436,43 @@ export class SaunaCardEditor extends LitElement {
     if (patchRec.table_period === "month") {
       patchRec.table_period = undefined;
     }
-    // The table's length is one key for both periods. A period switch that
-    // leaves it out of range drops it, so the new period's default applies
-    // instead of an invalid config; a value valid in both follows the switch.
-    // A value equal to the period's default is not baked in.
-    // From the form's value: the default period is already stripped above.
-    const tablePeriod =
-      (value.table_period ?? this._config.table_period) === "week"
-        ? "week"
-        : "month";
-    const maxLength = tablePeriod === "week" ? 52 : 36;
+    // The table's length is one key for both periods, and the form shows it
+    // with the current period's default. ha-form sends the shown value back
+    // even when nothing changed, so on a period switch an unchanged value is
+    // kept only when it was an explicit, valid choice; otherwise it is
+    // dropped and the new period's default applies. A value the new period
+    // cannot hold is always dropped, also when the event carries only the
+    // period key. The period is read from the form's value: the patch's own
+    // key is already stripped above when it is the default.
+    const prevPeriod = this._config.table_period === "week" ? "week" : "month";
+    const newPeriod =
+      (value.table_period ?? prevPeriod) === "week" ? "week" : "month";
+    const maxLength = newPeriod === "week" ? 52 : 36;
     const defaultLength =
-      tablePeriod === "week"
+      newPeriod === "week"
         ? DEFAULT_MONTH_TABLE_WEEKS
         : DEFAULT_MONTH_TABLE_MONTHS;
-    const tableLength = (patchRec.table_length ?? this._config.table_length) as
-      | number
-      | undefined;
+    const explicit = this._config.table_length;
+    const shown =
+      explicit ??
+      (prevPeriod === "week"
+        ? DEFAULT_MONTH_TABLE_WEEKS
+        : DEFAULT_MONTH_TABLE_MONTHS);
+    const sent = patchRec.table_length as number | undefined;
+    const length = sent ?? explicit;
     if (
-      tableLength !== undefined &&
-      (patchRec.table_length !== undefined ||
-        patch.table_period !== undefined) &&
-      (tableLength < 1 ||
-        tableLength > maxLength ||
-        tableLength === defaultLength)
+      length !== undefined &&
+      (sent !== undefined || newPeriod !== prevPeriod)
     ) {
-      patchRec.table_length = undefined;
+      const keptByChoice = sent === shown && explicit !== undefined;
+      if (
+        length < 1 ||
+        length > maxLength ||
+        (length === defaultLength && !keptByChoice) ||
+        (!keptByChoice && sent === shown && newPeriod !== prevPeriod)
+      ) {
+        patchRec.table_length = undefined;
+      }
     }
     if (
       Array.isArray(patchRec.table_columns) &&

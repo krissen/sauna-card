@@ -747,3 +747,116 @@ describe("the editor's week options", () => {
     }
   });
 });
+
+describe("the table length across a period switch", () => {
+  const made: SaunaCardEditor[] = [];
+  afterEach(() => {
+    for (const el of made.splice(0)) el.remove();
+  });
+
+  /** The value ha-form is given by render(): the full form data it sends back
+   * unchanged when the user edits one field. */
+  const formData = async (
+    editor: SaunaCardEditor,
+  ): Promise<Record<string, unknown>> => {
+    if (!editor.isConnected) {
+      document.body.appendChild(editor);
+      made.push(editor);
+    }
+    editor.hass ??= {
+      states: {},
+      locale: { language: "en" },
+    } as unknown as Hass;
+    await editor.updateComplete;
+    const form = editor.shadowRoot!.querySelector("ha-form") as
+      | (HTMLElement & { data: Record<string, unknown> })
+      | null;
+    return { ...form!.data };
+  };
+
+  const emitted = (editor: SaunaCardEditor): SaunaCardConfig[] => {
+    const out: SaunaCardConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      out.push((e as CustomEvent).detail.config),
+    );
+    return out;
+  };
+
+  const change = (
+    editor: SaunaCardEditor,
+    value: Record<string, unknown>,
+  ): void =>
+    (
+      editor as unknown as { _valueChanged(e: CustomEvent): void }
+    )._valueChanged(new CustomEvent("value-changed", { detail: { value } }));
+
+  it("saves no length when the shown default is carried across a switch", async () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({ type: "custom:sauna-card", table: true });
+    const out = emitted(editor);
+    const data = await formData(editor);
+    // The form shows the month default; the user only switches the period.
+    expect(data.table_period).toBe("month");
+    expect(data.table_length).toBe(5);
+    change(editor, { ...data, table_period: "week" });
+    expect(out.at(-1)!.table_period).toBe("week");
+    expect(out.at(-1)!.table_length).toBeUndefined();
+
+    // And back from the week view, whose form shows 4.
+    editor.setConfig(out.at(-1)!);
+    const next = await formData(editor);
+    expect(next.table_period).toBe("week");
+    expect(next.table_length).toBe(4);
+    change(editor, { ...next, table_period: "month" });
+    expect(out.at(-1)!.table_length).toBeUndefined();
+  });
+
+  it("lets an explicit length follow two switches", async () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({
+      type: "custom:sauna-card",
+      table: true,
+      table_period: "week",
+      table_length: 3,
+    });
+    const out = emitted(editor);
+    const data = await formData(editor);
+    expect(data.table_length).toBe(3);
+    change(editor, { ...data, table_period: "month" });
+    expect(out.at(-1)!.table_length).toBe(3);
+
+    editor.setConfig(out.at(-1)!);
+    const next = await formData(editor);
+    expect(next.table_period).toBe("month");
+    change(editor, { ...next, table_period: "week" });
+    expect(out.at(-1)!.table_length).toBe(3);
+  });
+
+  it("keeps an explicit value that equals the new period's default", async () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({
+      type: "custom:sauna-card",
+      table: true,
+      table_period: "month",
+      table_length: 4, // explicit months, not the month default
+    });
+    const out = emitted(editor);
+    const data = await formData(editor);
+    change(editor, { ...data, table_period: "week" });
+    // 4 is the week default, but it was chosen: it follows.
+    expect(out.at(-1)!.table_length).toBe(4);
+  });
+
+  it("clears 40 weeks on a switch to month from a period-only event", () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({
+      type: "custom:sauna-card",
+      table: true,
+      table_period: "week",
+      table_length: 40,
+    });
+    const out = emitted(editor);
+    change(editor, { type: "custom:sauna-card", table_period: "month" });
+    expect(out.at(-1)!.table_length).toBeUndefined();
+  });
+});
