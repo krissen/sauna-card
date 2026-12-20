@@ -228,6 +228,8 @@ automation:
 
 ## Good to know
 
+- **Entity ids.** The template sensors' entity ids come from their names (`Sauna cost total` becomes `sensor.sauna_cost_total`), which is what the card examples refer to.
+
 - **Statistics lag.** Home Assistant writes statistics every few minutes, so a period can trail the total right after a session. The card keeps asking in the background and catches up by itself.
 - **Corrections.** When an invoice correction lowers the total, the period where it lands can turn negative. A negative amount is never shown as a cost: the figure is left out. Your own sensor for the period (section 4) is the way to keep a corrected number visible.
 - **Restarts.** Cost sensors created by a script may be missing right after a restart. Their figures are left out until they exist again, and come back without reloading the card.
