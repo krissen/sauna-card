@@ -131,6 +131,8 @@ export function monthSources(
       { energy: "kWh" },
       (v, id) => toKWh(v, entityUnit(hass, id)),
     ),
+    // Unlike the cost tile, an unreadable total does not empty the table: the
+    // months are already in the statistics.
     cost: {
       statisticId: costTotal,
       token: tokenOf(hass, costTotal),
