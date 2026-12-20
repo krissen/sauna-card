@@ -25,6 +25,7 @@ const thisMonth = monthWindowStart(now, 1, TZ);
 const lastMonth = monthWindowStart(now, 2, TZ);
 const tr = (key: string, vars?: Record<string, string | number>): string =>
   t(key, "en", vars);
+const number = { locale: "en" };
 
 function makeHass(
   o: {
@@ -356,19 +357,20 @@ describe("a cost cell's currency follows its source", () => {
     const config = configFor("sensor.m_cost");
     const current = monthCostOptions(hass, config, "en", true);
     expect(
-      formatMonthValue("cost", 12, { lang: "en", tr, cost: current }),
+      formatMonthValue("cost", 12, { lang: "en", tr, number, cost: current }),
     ).toBe("€12");
     expect(
       formatMonthValue("cost_per_session", 12, {
         lang: "en",
         tr,
+        number,
         cost: current,
       }),
     ).toBe("€12");
     const past = monthCostOptions(hass, config, "en", false);
-    expect(formatMonthValue("cost", 12, { lang: "en", tr, cost: past })).toBe(
-      "SEK\u00a012",
-    );
+    expect(
+      formatMonthValue("cost", 12, { lang: "en", tr, number, cost: past }),
+    ).toBe("SEK\u00a012");
   });
 
   it("keeps the configured currency above every source", () => {
@@ -380,9 +382,9 @@ describe("a cost cell's currency follows its source", () => {
       true,
     );
     expect(o.currency).toBe("GBP");
-    expect(formatMonthValue("cost", 12, { lang: "en", tr, cost: o })).toBe(
-      "£12",
-    );
+    expect(
+      formatMonthValue("cost", 12, { lang: "en", tr, number, cost: o }),
+    ).toBe("£12");
   });
 });
 

@@ -3,6 +3,7 @@
 // same status vocabulary without duplicating it.
 import type {
   CostKey,
+  NumberDisplay,
   EnergyStatKey,
   SaunaState,
   SaunaStatus,
@@ -14,6 +15,7 @@ import { sessionEntityKey } from "./utils/sessions";
 import { energyEntityKey } from "./utils/energy";
 import { timeEntityKey } from "./utils/time";
 import { formatClock } from "./utils/datetime";
+import { formatNumber } from "./utils/number-format";
 
 export const STATUS_ICON: Record<SaunaStatus, string> = {
   off: "mdi:power",
@@ -264,7 +266,12 @@ function heatProgress(s: SaunaState): number | undefined {
 const temp = (s: SaunaState, v: number | undefined): ItemValue | null =>
   v === undefined
     ? null
-    : { text: `${Math.round(fromCelsius(v, s.tempUnit))}°` };
+    : {
+        text: `${formatNumber(
+          Math.round(fromCelsius(v, s.tempUnit)),
+          s.numberDisplay,
+        )}°`,
+      };
 
 type Get<T> = (s: SaunaState) => T | undefined;
 
@@ -277,7 +284,12 @@ function numVal(
   return (s) => {
     const v = get(s);
     if (v === undefined) return null;
-    const text = dec ? v.toFixed(dec) : `${Math.round(v)}`;
+    const text = dec
+      ? formatNumber(v, s.numberDisplay, {
+          minimumFractionDigits: dec,
+          maximumFractionDigits: dec,
+        })
+      : formatNumber(Math.round(v), s.numberDisplay);
     return unit ? { text, unit } : { text };
   };
 }
@@ -293,7 +305,10 @@ const passLengthVal =
     const v = get(s);
     if (v === undefined) return null;
     return {
-      text: `${s.passLengthApprox ? "~" : ""}${Math.round(v)}`,
+      text: `${s.passLengthApprox ? "~" : ""}${formatNumber(
+        Math.round(v),
+        s.numberDisplay,
+      )}`,
       unit: "min",
     };
   };
@@ -365,7 +380,9 @@ function energyStatItem(
     labelKey,
     value: (s) => {
       const v = s.energyStats?.[key];
-      return v === undefined ? null : { text: formatEnergy(v), unit: "kWh" };
+      return v === undefined
+        ? null
+        : { text: formatEnergy(v, s.numberDisplay), unit: "kWh" };
     },
     entityKey: energyEntityKey(key),
   };
@@ -373,14 +390,17 @@ function energyStatItem(
 
 /** A session count as the tiles show it: whole visits. Shared with the month
  * table so the same number looks the same in both. */
-export function formatSessions(v: number): string {
-  return `${Math.round(v)}`;
+export function formatSessions(v: number, d?: NumberDisplay): string {
+  return formatNumber(Math.round(v), d);
 }
 
 /** An energy figure as the tiles show it: one decimal. The kWh unit is added
  * by the item. Shared with the month table. */
-export function formatEnergy(v: number): string {
-  return v.toFixed(1);
+export function formatEnergy(v: number, d?: NumberDisplay): string {
+  return formatNumber(v, d, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
 }
 
 /** A duration in hours as "45 min" under an hour, else "4 h 30 min", in the
@@ -430,7 +450,9 @@ function isoTimeVal(get: Get<string>): (s: SaunaState) => ItemValue | null {
  * so the item hides instead of showing 0. Resolved by the session layer. */
 function sessionsTotalValue(s: SaunaState): ItemValue | null {
   const v = s.sessionsTotal;
-  return v === undefined ? null : { text: `${Math.round(v)}` };
+  return v === undefined
+    ? null
+    : { text: formatNumber(Math.round(v), s.numberDisplay) };
 }
 
 export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
@@ -494,7 +516,10 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
       if (s.tempTrend === undefined) return null;
       const v = s.tempUnit === "°F" ? s.tempTrend * 1.8 : s.tempTrend;
       return {
-        text: `${v > 0 ? "+" : ""}${v.toFixed(1)}`,
+        text: `${v > 0 ? "+" : ""}${formatNumber(v, s.numberDisplay, {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        })}`,
         unit: "°/min",
       };
     },
@@ -515,9 +540,15 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     value: (s) => {
       const remaining = s.remainingMinutes;
       if (remaining !== undefined && remaining > 0)
-        return { text: `${Math.round(remaining)}`, unit: "min" };
+        return {
+          text: formatNumber(Math.round(remaining), s.numberDisplay),
+          unit: "min",
+        };
       if (s.status === "heating" && s.readyEtaMinutes !== undefined)
-        return { text: `${Math.round(s.readyEtaMinutes)}`, unit: "min" };
+        return {
+          text: formatNumber(Math.round(s.readyEtaMinutes), s.numberDisplay),
+          unit: "min",
+        };
       return null;
     },
     entityKey: "remainingTime",
@@ -584,7 +615,9 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     labelKey: "label.sessions_month",
     value: (s) => {
       const v = s.sessionStats?.month;
-      return v === undefined ? null : { text: formatSessions(v) };
+      return v === undefined
+        ? null
+        : { text: formatSessions(v, s.numberDisplay) };
     },
     entityKey: sessionEntityKey("month"),
   },
@@ -639,7 +672,15 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     labelKey: "label.average_energy",
     value: (s) => {
       const v = s.averages?.energy;
-      return v === undefined ? null : { text: v.toFixed(1), unit: "kWh" };
+      return v === undefined
+        ? null
+        : {
+            text: formatNumber(v, s.numberDisplay, {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1,
+            }),
+            unit: "kWh",
+          };
     },
   },
   average_cost: {

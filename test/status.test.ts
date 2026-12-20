@@ -17,6 +17,8 @@ const base: SaunaState = {
   available: true,
   status: "heating",
   entities: {},
+  // The card folds this in; English here so the expectations are stable.
+  numberDisplay: { locale: "en" },
 };
 
 describe("status item catalog", () => {
@@ -65,7 +67,11 @@ describe("status item catalog", () => {
       unit: "%",
     });
     expect(BADGE_ITEMS.wifi.value(s, tr)).toEqual({ text: "-56", unit: "dBm" });
-    expect(BADGE_ITEMS.power.value(s, tr)).toEqual({ text: "6800", unit: "W" });
+    // Grouped now, like Home Assistant writes 6800: "6,800".
+    expect(BADGE_ITEMS.power.value(s, tr)).toEqual({
+      text: "6,800",
+      unit: "W",
+    });
     expect(BADGE_ITEMS.energy.value(s, tr)).toEqual({
       text: "1.3",
       unit: "kWh",
@@ -95,7 +101,7 @@ describe("status item catalog", () => {
     };
     expect(BADGE_ITEMS.status_codes.value(s, tr)).toEqual({ text: "E1" });
     expect(BADGE_ITEMS.total_hours.value(s, tr)).toEqual({
-      text: "1234",
+      text: "1,234",
       unit: "h",
     });
     expect(BADGE_ITEMS.ph1_relay_counter.value(s, tr)).toEqual({ text: "5" });

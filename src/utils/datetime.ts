@@ -63,16 +63,36 @@ export function resolveTimeZone(
   return validTimeZone(serverTimeZone);
 }
 
+/**
+ * The locale tag to format with. Home Assistant's full tag (en-GB, de-CH) is
+ * used when it speaks the card's language, since the region decides the 12/24
+ * hour default, the date order, the month names, the separators and the
+ * currency notation. Otherwise the card's language is used (the user chose it,
+ * or HA has none), and an invalid tag never throws: the card's language is
+ * used then. Translations still use the short language.
+ */
+export function formatLocale(hass: Hass | undefined, lang: string): string {
+  const ha = hass?.locale?.language;
+  const base = (tag: string): string => tag.toLowerCase().split(/[-_]/)[0];
+  if (!ha || base(ha) !== base(lang)) return lang;
+  try {
+    return Intl.getCanonicalLocales(ha)[0];
+  } catch {
+    return lang;
+  }
+}
+
 /** Resolve the display settings from hass and the card's language. */
 export function timeDisplay(hass: Hass | undefined, lang: string): TimeDisplay {
   const locale: TimeLocale = {
-    // The card's language stands in when Home Assistant gives none.
-    language: hass?.locale?.language ?? lang,
+    // "language" follows the card's language, with HA's region when it is the
+    // same language.
+    language: formatLocale(hass, lang),
     time_format: hass?.locale?.time_format,
     time_zone: hass?.locale?.time_zone,
   };
   return {
-    lang,
+    lang: formatLocale(hass, lang),
     amPm: useAmPm(locale),
     // The server's zone is the sauna's own (schedules, statistics), and it is
     // always known, so it is the default when the user's choice is missing.

@@ -458,14 +458,24 @@ describe("trend unit", () => {
     const inF = buildSaunaState(trendHass("°F"), "manual", "m", {
       tempTrend: "sensor.trend",
     });
-    expect(BADGE_ITEMS.temp_trend.value(inF, tr)).toEqual({
+    expect(
+      BADGE_ITEMS.temp_trend.value(
+        { ...inF, numberDisplay: { locale: "en" } },
+        tr,
+      ),
+    ).toEqual({
       text: "+1.8",
       unit: "°/min",
     });
     const inC = buildSaunaState(trendHass("°C"), "manual", "m", {
       tempTrend: "sensor.trend",
     });
-    expect(BADGE_ITEMS.temp_trend.value(inC, tr)).toEqual({
+    expect(
+      BADGE_ITEMS.temp_trend.value(
+        { ...inC, numberDisplay: { locale: "en" } },
+        tr,
+      ),
+    ).toEqual({
       text: "+1.0",
       unit: "°/min",
     });

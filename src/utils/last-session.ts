@@ -22,6 +22,7 @@ import {
   lastIncreaseTime,
 } from "./statistics";
 import { entityUnit } from "./units";
+import { numberDisplay } from "./number-format";
 import { toNumber } from "./numeric";
 import { ENERGY_UNITS } from "./energy";
 import { formatSessionTime, timeDisplay } from "./datetime";
@@ -782,8 +783,9 @@ export class LastSessionController {
         const change = this._tracker.value("cost");
         if (change !== undefined && change >= 0) {
           const opts = this._opts.cost ?? {};
+          const num = numberDisplay(this._hass, this._opts.lang);
           const cost: CostDisplay = formatCost(change, {
-            lang: this._opts.lang,
+            number: num,
             currency: opts.currency,
             showCurrency: opts.showCurrency,
             decimals: opts.decimals,

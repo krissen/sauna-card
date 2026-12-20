@@ -25,6 +25,7 @@ import type {
   AverageKey,
   LastSessionField,
   TimeDisplay,
+  NumberDisplay,
   CustomTile,
   TileEntry,
 } from "./types";
@@ -82,7 +83,13 @@ import {
   lastSessionFieldOfItem,
 } from "./utils/last-session";
 import { PeriodStatsController } from "./utils/statistics";
-import { formatClock, formatSessionDate, timeDisplay } from "./utils/datetime";
+import {
+  formatClock,
+  formatLocale,
+  formatSessionDate,
+  timeDisplay,
+} from "./utils/datetime";
+import { formatNumber, numberDisplay } from "./utils/number-format";
 import { pickIntegration } from "./adapter-registry";
 import {
   STATUS_ICON,
@@ -747,6 +754,7 @@ export class SaunaCard extends LitElement {
       averages: this._averages.snapshot,
       lastSession: this._last.snapshot,
       timeDisplay: this._timeDisplay,
+      numberDisplay: this._numberDisplay,
     };
   }
 
@@ -771,7 +779,15 @@ export class SaunaCard extends LitElement {
   private _temp(value: number | undefined): string {
     return value === undefined
       ? "—"
-      : `${Math.round(fromCelsius(value, this._tempUnit()))}°`;
+      : `${formatNumber(
+          Math.round(fromCelsius(value, this._tempUnit())),
+          this._numberDisplay,
+        )}°`;
+  }
+
+  /** The number display: the user's number format and the card's language. */
+  private get _numberDisplay(): NumberDisplay {
+    return numberDisplay(this.hass, this._lang);
   }
 
   /** Whole degrees for the graph's aria text, in Home Assistant's unit. */
@@ -784,7 +800,10 @@ export class SaunaCard extends LitElement {
   private _heroTemp(value: number | undefined): TemplateResult {
     if (value === undefined) return html`—`;
     const unit = this._tempUnit();
-    const shown = Math.round(fromCelsius(value, unit));
+    const shown = formatNumber(
+      Math.round(fromCelsius(value, unit)),
+      this._numberDisplay,
+    );
     const letter = unit === "°F" ? "F" : "C";
     return html`${shown}°<span>${letter}</span>`;
   }
@@ -2397,7 +2416,7 @@ export class SaunaCard extends LitElement {
     timeZone: string | undefined,
     lang: string,
   ): string {
-    return new Intl.DateTimeFormat(lang, {
+    return new Intl.DateTimeFormat(formatLocale(this.hass, lang), {
       month: "short",
       year: "numeric",
       timeZone: validTimeZone(timeZone),
@@ -2414,6 +2433,7 @@ export class SaunaCard extends LitElement {
     return formatMonthValue(col, v, {
       lang: this._lang,
       tr: this._t,
+      number: this._numberDisplay,
       cost: monthCostOptions(this.hass, this._config, this._lang, current),
     });
   }

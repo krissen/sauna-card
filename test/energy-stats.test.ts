@@ -269,7 +269,9 @@ function expectedFor(
     "Energy last 365 days": readable ? "6.0 kWh" : undefined,
     // The total falls back to the sensor's own value while statistics are
     // unavailable.
-    "Energy in total": readable ? "7.0 kWh" : `${fallbackKwh.toFixed(1)} kWh`,
+    "Energy in total": readable
+      ? "7.0 kWh"
+      : `${new Intl.NumberFormat("en", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(fallbackKwh)} kWh`,
   };
 }
 

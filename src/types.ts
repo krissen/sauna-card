@@ -42,6 +42,9 @@ export interface Hass {
     language?: string;
     /** How to write times: "language", "system", "12" or "24". */
     time_format?: string;
+    /** How to write numbers: "language", "system", "comma_decimal",
+     * "decimal_comma", "quote_decimal", "space_comma" or "none". */
+    number_format?: string;
     /** "local" (the browser's zone) or "server" (Home Assistant's). */
     time_zone?: string;
   };
@@ -220,6 +223,16 @@ export interface TimeDisplay {
   lang?: string;
   amPm?: boolean;
   timeZone?: string;
+}
+
+/** How to write numbers: the Intl locale to use, and whether to skip
+ * grouping (Home Assistant's "none"). */
+export interface NumberDisplay {
+  /** The Intl locale, from the user's number format; undefined follows the
+   * runtime's, which is what "system" asks for. */
+  locale?: string;
+  /** True for the "none" format: plain digits, no grouping. */
+  plain?: boolean;
 }
 
 /** Card layout, per ADR design directions (status-dashboard is the default). */
@@ -504,6 +517,8 @@ export interface SaunaState {
   /** How to write times and dates, folded in by the card and badge so items
    * without hass can format them. */
   timeDisplay?: TimeDisplay;
+  /** How to write numbers, folded in the same way. */
+  numberDisplay?: NumberDisplay;
   /** Energy used by the most recent session (kWh, v2.8.0). */
   lastSessionEnergy?: number;
   /** Lifetime session count and its hottest/longest records (v2.8.0). */

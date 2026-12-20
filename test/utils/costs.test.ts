@@ -79,62 +79,99 @@ const norm = (s: string): string => s.replace(/\u00a0/g, " ");
 
 describe("formatCost", () => {
   it("uses the locale's currency notation for an ISO code", () => {
-    expect(norm(formatCost(25.5, { lang: "sv", sensorUnit: "SEK" }).text)).toBe(
-      "26 kr",
-    );
-    expect(norm(formatCost(25.5, { lang: "en", currency: "USD" }).text)).toBe(
-      "$26",
-    );
-    expect(norm(formatCost(25.5, { lang: "de", currency: "EUR" }).text)).toBe(
-      "26 €",
-    );
+    expect(
+      norm(
+        formatCost(25.5, {
+          number: { locale: "sv" },
+          sensorUnit: "SEK",
+        }).text,
+      ),
+    ).toBe("26 kr");
+    expect(
+      norm(
+        formatCost(25.5, {
+          number: { locale: "en" },
+          currency: "USD",
+        }).text,
+      ),
+    ).toBe("$26");
+    expect(
+      norm(
+        formatCost(25.5, {
+          number: { locale: "de" },
+          currency: "EUR",
+        }).text,
+      ),
+    ).toBe("26 €");
   });
 
   it("auto follows the sensor unit, then Home Assistant's currency", () => {
     expect(
       norm(
         formatCost(25.5, {
-          lang: "sv",
+          number: { locale: "sv" },
           currency: "auto",
           sensorUnit: "SEK",
         }).text,
       ),
     ).toBe("26 kr");
     expect(
-      norm(formatCost(25.5, { lang: "en", hassCurrency: "EUR" }).text),
+      norm(
+        formatCost(25.5, {
+          number: { locale: "en" },
+          hassCurrency: "EUR",
+        }).text,
+      ),
     ).toBe("€26");
   });
 
   it("puts free text after the number", () => {
-    expect(formatCost(25.5, { lang: "sv", currency: "mynt" }).text).toBe(
-      "26 mynt",
-    );
+    expect(
+      formatCost(25.5, {
+        number: { locale: "sv" },
+        currency: "mynt",
+      }).text,
+    ).toBe("26 mynt");
   });
 
   it("never throws on an invalid code", () => {
-    expect(formatCost(25.5, { lang: "sv", currency: "kronor" }).text).toBe(
-      "26 kronor",
-    );
-    expect(() => formatCost(1, { lang: "sv", currency: "€€" })).not.toThrow();
+    expect(
+      formatCost(25.5, {
+        number: { locale: "sv" },
+        currency: "kronor",
+      }).text,
+    ).toBe("26 kronor");
+    expect(() =>
+      formatCost(1, { number: { locale: "sv" }, currency: "€€" }),
+    ).not.toThrow();
   });
 
   it("hides the currency on request", () => {
     expect(
-      formatCost(25.5, { lang: "sv", currency: "SEK", showCurrency: false })
-        .text,
+      formatCost(25.5, {
+        number: { locale: "sv" },
+        currency: "SEK",
+        showCurrency: false,
+      }).text,
     ).toBe("26");
   });
 
   it("honours the decimal count", () => {
     expect(
-      norm(formatCost(25.5, { lang: "sv", currency: "SEK", decimals: 2 }).text),
+      norm(
+        formatCost(25.5, {
+          number: { locale: "sv" },
+          currency: "SEK",
+          decimals: 2,
+        }).text,
+      ),
     ).toBe("25,50 kr");
   });
 
   it("shows a real zero", () => {
-    expect(norm(formatCost(0, { lang: "sv", currency: "SEK" }).text)).toBe(
-      "0 kr",
-    );
+    expect(
+      norm(formatCost(0, { number: { locale: "sv" }, currency: "SEK" }).text),
+    ).toBe("0 kr");
   });
 });
 

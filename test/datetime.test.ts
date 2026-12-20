@@ -16,7 +16,16 @@ import type { Hass } from "../src/types";
 
 const FORMATS = ["language", "system", "12", "24", undefined] as const;
 const ZONES = ["local", "server", undefined] as const;
-const LANGS = ["sv", "en", "fi", "de"] as const;
+/** The card's language and Home Assistant's, including the two that differ:
+ * "language" follows the card's. */
+const PAIRS: Array<[card: string, ha: string]> = [
+  ["sv", "sv"],
+  ["en", "en"],
+  ["fi", "fi"],
+  ["de", "de"],
+  ["fi", "en"],
+  ["en", "fi"],
+];
 const KINDS = ["ready", "axis", "session", "date"] as const;
 
 /** A fixed clock, and a moment on another day and year. */
@@ -128,8 +137,8 @@ describe("the time matrix", () => {
     it(`${kind}: every format x zone x language`, () => {
       for (const timeFormat of FORMATS) {
         for (const timeZone of ZONES) {
-          for (const lang of LANGS) {
-            const hass = hassFor(lang, timeFormat, timeZone);
+          for (const [lang, haLang] of PAIRS) {
+            const hass = hassFor(haLang, timeFormat, timeZone);
             const display = timeDisplay(hass, lang);
             const amPm = wantAmPm(lang, timeFormat);
             const zone = wantZone(timeZone);
