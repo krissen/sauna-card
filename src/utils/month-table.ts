@@ -499,9 +499,9 @@ export function formatMonthValue(
 
 /** The configured columns, in order: the default when unset or emptied. */
 export function monthTableColumns(config: {
-  month_table_columns?: readonly MonthTableColumn[];
+  table_columns?: readonly MonthTableColumn[];
 }): readonly MonthTableColumn[] {
-  return config.month_table_columns?.length
-    ? config.month_table_columns
+  return config.table_columns?.length
+    ? config.table_columns
     : DEFAULT_MONTH_TABLE_COLUMNS;
 }

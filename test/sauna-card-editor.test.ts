@@ -357,18 +357,18 @@ describe("sauna-card-editor", () => {
       editor as unknown as { _valueChanged(e: CustomEvent): void }
     )._valueChanged(
       new CustomEvent("value-changed", {
-        detail: { value: { type: "custom:sauna-card", month_table_months: 5 } },
+        detail: { value: { type: "custom:sauna-card", table_length: 5 } },
       }),
     );
-    expect("month_table_months" in emitted.at(-1)!).toBe(false);
+    expect("table_length" in emitted.at(-1)!).toBe(false);
     (
       editor as unknown as { _valueChanged(e: CustomEvent): void }
     )._valueChanged(
       new CustomEvent("value-changed", {
-        detail: { value: { type: "custom:sauna-card", month_table_months: 8 } },
+        detail: { value: { type: "custom:sauna-card", table_length: 8 } },
       }),
     );
-    expect(emitted.at(-1)!.month_table_months).toBe(8);
+    expect(emitted.at(-1)!.table_length).toBe(8);
   });
 
   it("gives every field an accessible name", async () => {
@@ -834,19 +834,17 @@ describe("sauna-card-editor month table options", () => {
         ._schema()
         .map((s) => s.name);
     };
-    expect(names({})).toContain("month_table");
-    expect(names({})).not.toContain("month_table_months");
-    expect(names({ month_table: true })).toEqual(
-      expect.arrayContaining(["month_table_months", "month_table_columns"]),
+    expect(names({})).toContain("table");
+    expect(names({})).not.toContain("table_length");
+    expect(names({ table: true })).toEqual(
+      expect.arrayContaining(["table_length", "table_columns"]),
     );
-    expect(names({ layout: "compact", month_table: true })).not.toContain(
-      "month_table",
-    );
+    expect(names({ layout: "compact", table: true })).not.toContain("table");
   });
 
   it("shows the default columns and does not bake them in", () => {
     const editor = new SaunaCardEditor();
-    editor.setConfig({ type: "custom:sauna-card", month_table: true });
+    editor.setConfig({ type: "custom:sauna-card", table: true });
     const data = (editor as unknown as { render(): unknown }).render();
     expect(data).toBeTruthy();
     const emitted: SaunaCardConfig[] = [];
@@ -859,14 +857,14 @@ describe("sauna-card-editor month table options", () => {
       )._valueChanged(new CustomEvent("value-changed", { detail: { value } }));
     change({
       type: "custom:sauna-card",
-      month_table_columns: ["sessions", "energy", "cost"],
+      table_columns: ["sessions", "energy", "cost"],
     });
-    expect("month_table_columns" in emitted.at(-1)!).toBe(false);
+    expect("table_columns" in emitted.at(-1)!).toBe(false);
     change({
       type: "custom:sauna-card",
-      month_table_columns: ["cost", "sessions", "energy"],
+      table_columns: ["cost", "sessions", "energy"],
     });
-    expect(emitted.at(-1)!.month_table_columns).toEqual([
+    expect(emitted.at(-1)!.table_columns).toEqual([
       "cost",
       "sessions",
       "energy",

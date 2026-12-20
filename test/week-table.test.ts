@@ -247,8 +247,9 @@ describe("the week controller", () => {
 
   it("refetches at a week shift with no hass update", async () => {
     vi.useFakeTimers();
-    // Sunday 21 June 2026, 23:59:30 local.
-    vi.setSystemTime(new Date(2026, 5, 21, 23, 59, 30));
+    // Sunday 21 June 2026, 23:59:30 in Stockholm (explicit, so the process's
+    // own zone cannot move the instant to another day).
+    vi.setSystemTime(at("2026-06-21T21:59:30Z"));
     const ws = deferredWS();
     const c = new MonthTableController(() => {});
     c.sync(hass(ws.callWS), sources, 4, "week");
@@ -259,7 +260,8 @@ describe("the week controller", () => {
 
     // Monday begins a new week with no input: the old week's rows go before
     // the new answer.
-    vi.setSystemTime(new Date(2026, 5, 22, 0, 4, 30));
+    // Monday 22 June, 00:04:30 in Stockholm.
+    vi.setSystemTime(at("2026-06-21T22:04:30Z"));
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(c.rows).toEqual([]);
     expect(ws.calls()).toBe(2);
@@ -345,7 +347,7 @@ describe("the week table in the card", () => {
         totalBathingHours: "sensor.bathing",
       },
       dashboard_tiles: [],
-      month_table: true,
+      table: true,
       ...config,
     });
     document.body.appendChild(card);
@@ -432,7 +434,7 @@ describe("the week table in the card", () => {
     },
     time_entities: { week: "sensor.w_time", month: "sensor.m_time" },
   };
-  const ALL_COLUMNS: SaunaCardConfig["month_table_columns"] = [
+  const ALL_COLUMNS: SaunaCardConfig["table_columns"] = [
     "sessions",
     "energy",
     "cost",
@@ -451,8 +453,8 @@ describe("the week table in the card", () => {
     const ws = deferredWS();
     const card = await mount(
       {
-        month_table_period: "week",
-        month_table_columns: ALL_COLUMNS,
+        table_period: "week",
+        table_columns: ALL_COLUMNS,
         dashboard_tiles: [
           "sessions_week",
           "energy_week",
@@ -484,8 +486,8 @@ describe("the week table in the card", () => {
     const ws = deferredWS();
     const card = await mount(
       {
-        month_table_period: "week",
-        month_table_columns: ALL_COLUMNS,
+        table_period: "week",
+        table_columns: ALL_COLUMNS,
         session_entities: { month: "sensor.m_sessions" },
         energy_entities: { month: "sensor.m_energy" },
         cost_entities: { month: "sensor.m_cost", total: "sensor.cost" },
@@ -511,7 +513,7 @@ describe("the week table in the card", () => {
     const ws = deferredWS();
     const card = await mount(
       {
-        month_table_columns: ALL_COLUMNS,
+        table_columns: ALL_COLUMNS,
         dashboard_tiles: [
           "sessions_month",
           "energy_month",
@@ -547,7 +549,7 @@ describe("the week table in the card", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(at("2026-06-17T10:00:00Z"));
     const ws = deferredWS();
-    const card = await mount({ month_table_period: "week" }, ws.callWS);
+    const card = await mount({ table_period: "week" }, ws.callWS);
     ws.resolve(0, { "sensor.records": WEEKS });
     await flush();
     await card.updateComplete;
@@ -573,7 +575,7 @@ describe("the week table in the card", () => {
     vi.setSystemTime(at("2026-06-17T10:00:00Z"));
     const ws = deferredWS();
     const card = await mount(
-      { month_table_period: "week", month_table_weeks: 2 },
+      { table_period: "week", table_length: 2 },
       ws.callWS,
     );
     ws.resolve(0, { "sensor.records": WEEKS });
@@ -615,21 +617,42 @@ describe("the editor's week options", () => {
       .map((s) => s.name);
   };
 
-  it("offers the period, and weeks or months by the chosen one", () => {
-    expect(names({ month_table: true })).toContain("month_table_period");
-    expect(names({ month_table: true })).toContain("month_table_months");
-    expect(names({ month_table: true })).not.toContain("month_table_weeks");
-    expect(names({ month_table: true, month_table_period: "week" })).toContain(
-      "month_table_weeks",
-    );
-    expect(
-      names({ month_table: true, month_table_period: "week" }),
-    ).not.toContain("month_table_months");
+  it("offers the period and one length field, whatever the period", () => {
+    for (const cfg of [
+      {},
+      { table_period: "month" as const },
+      { table_period: "week" as const },
+    ]) {
+      const n = names({ table: true, ...cfg });
+      expect(n).toContain("table_period");
+      expect(n).toContain("table_length");
+      expect(n).toContain("table_columns");
+    }
+    expect(names({})).not.toContain("table_length");
   });
 
-  it("does not bake the defaults in, and keeps a chosen value", () => {
+  it("limits the length field to the period's range", () => {
+    const max = (cfg: Partial<SaunaCardConfig>): number | undefined => {
+      const editor = new SaunaCardEditor();
+      editor.setConfig({ type: "custom:sauna-card", table: true, ...cfg });
+      return (
+        editor as unknown as {
+          _schema(): Array<{
+            name: string;
+            selector?: { number?: { max?: number } };
+          }>;
+        }
+      )
+        ._schema()
+        .find((s) => s.name === "table_length")?.selector?.number?.max;
+    };
+    expect(max({})).toBe(36);
+    expect(max({ table_period: "week" })).toBe(52);
+  });
+
+  it("does not bake a default length in, and keeps a chosen one", () => {
     const editor = new SaunaCardEditor();
-    editor.setConfig({ type: "custom:sauna-card", month_table: true });
+    editor.setConfig({ type: "custom:sauna-card", table: true });
     const emitted: SaunaCardConfig[] = [];
     editor.addEventListener("config-changed", (e) =>
       emitted.push((e as CustomEvent).detail.config),
@@ -638,35 +661,89 @@ describe("the editor's week options", () => {
       (
         editor as unknown as { _valueChanged(e: CustomEvent): void }
       )._valueChanged(new CustomEvent("value-changed", { detail: { value } }));
-    change({ type: "custom:sauna-card", month_table_period: "month" });
-    expect("month_table_period" in emitted.at(-1)!).toBe(false);
-    change({ type: "custom:sauna-card", month_table_weeks: 4 });
-    expect("month_table_weeks" in emitted.at(-1)!).toBe(false);
-    change({ type: "custom:sauna-card", month_table_period: "week" });
-    expect(emitted.at(-1)!.month_table_period).toBe("week");
-    change({ type: "custom:sauna-card", month_table_weeks: 6 });
-    expect(emitted.at(-1)!.month_table_weeks).toBe(6);
+    // The period's default is not saved: 5 months, 4 weeks.
+    change({ type: "custom:sauna-card", table_length: 5 });
+    expect("table_length" in emitted.at(-1)!).toBe(false);
+    change({
+      type: "custom:sauna-card",
+      table_period: "week",
+      table_length: 4,
+    });
+    expect(emitted.at(-1)!.table_period).toBe("week");
+    expect("table_length" in emitted.at(-1)!).toBe(false);
+    // An explicit length is kept in both periods.
+    change({ type: "custom:sauna-card", table_length: 8 });
+    expect(emitted.at(-1)!.table_length).toBe(8);
+    change({
+      type: "custom:sauna-card",
+      table_period: "week",
+      table_length: 6,
+    });
+    expect(emitted.at(-1)!.table_length).toBe(6);
   });
 
-  it("rejects a bad period or week count", () => {
+  it("drops a length the new period cannot hold, and keeps a valid one", () => {
+    const editor = new SaunaCardEditor();
+    editor.setConfig({
+      type: "custom:sauna-card",
+      table: true,
+      table_period: "week",
+      table_length: 40,
+    });
+    const emitted: SaunaCardConfig[] = [];
+    editor.addEventListener("config-changed", (e) =>
+      emitted.push((e as CustomEvent).detail.config),
+    );
+    const change = (value: Record<string, unknown>): void =>
+      (
+        editor as unknown as { _valueChanged(e: CustomEvent): void }
+      )._valueChanged(new CustomEvent("value-changed", { detail: { value } }));
+    // 40 weeks is out of the month range: dropped, the month default applies.
+    change({
+      type: "custom:sauna-card",
+      table_period: "month",
+      table_length: 40,
+    });
+    expect(emitted.at(-1)!.table_period).toBeUndefined(); // month, the default
+    expect(emitted.at(-1)!.table_length).toBeUndefined();
+    // 3 is valid in both: it follows the switch.
+    editor.setConfig({
+      type: "custom:sauna-card",
+      table: true,
+      table_period: "week",
+      table_length: 3,
+    });
+    change({
+      type: "custom:sauna-card",
+      table_period: "month",
+      table_length: 3,
+    });
+    expect(emitted.at(-1)!.table_length).toBe(3);
+  });
+
+  it("rejects a bad period or a length out of the period's range", () => {
     const card = new SaunaCard();
     for (const bad of [
-      { month_table_period: "year" },
-      { month_table_weeks: 0 },
-      { month_table_weeks: 53 },
-      { month_table_weeks: 1.5 },
-      { month_table_weeks: "4" },
+      { table_period: "year" },
+      { table_length: 0 },
+      { table_length: 37 }, // the month range
+      { table_length: 53 },
+      { table_length: 1.5 },
+      { table_length: "4" },
+      { table_period: "month", table_length: 37 },
     ]) {
       expect(() =>
         card.setConfig({ type: "custom:sauna-card", ...bad }),
       ).toThrow();
     }
-    expect(() =>
-      card.setConfig({
-        type: "custom:sauna-card",
-        month_table_period: "week",
-        month_table_weeks: 52,
-      }),
-    ).not.toThrow();
+    for (const good of [
+      { table_period: "week", table_length: 52 },
+      { table_period: "week", table_length: 37 },
+      { table_period: "month", table_length: 36 },
+    ]) {
+      expect(() =>
+        card.setConfig({ type: "custom:sauna-card", ...good }),
+      ).not.toThrow();
+    }
   });
 });

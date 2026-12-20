@@ -59,11 +59,10 @@ const LABEL_KEY: Record<string, string> = {
   cost_currency: "editor.cost_currency",
   show_cost_currency: "editor.show_cost_currency",
   cost_decimals: "editor.cost_decimals",
-  month_table: "editor.month_table",
-  month_table_period: "editor.month_table_period",
-  month_table_months: "editor.month_table_months",
-  month_table_weeks: "editor.month_table_weeks",
-  month_table_columns: "editor.month_table_columns",
+  table: "editor.table",
+  table_period: "editor.table_period",
+  table_length: "editor.table_length",
+  table_columns: "editor.table_columns",
   average_period: "editor.average_period",
   language: "editor.language",
 };
@@ -281,40 +280,34 @@ export class SaunaCardEditor extends LitElement {
       ...(layout === "compact"
         ? []
         : [
-            { name: "month_table", selector: { boolean: {} } },
-            ...(this._config.month_table === true
+            { name: "table", selector: { boolean: {} } },
+            ...(this._config.table === true
               ? [
                   {
-                    name: "month_table_period",
+                    name: "table_period",
                     selector: {
                       select: {
                         mode: "dropdown",
                         options: (["month", "week"] as const).map((v) => ({
                           value: v,
-                          label: t(`editor.month_table_period_${v}`, lang),
+                          label: t(`editor.table_period_${v}`, lang),
                         })),
                       },
                     },
                   },
-                  ...(this._config.month_table_period === "week"
-                    ? [
-                        {
-                          name: "month_table_weeks",
-                          selector: {
-                            number: { min: 1, max: 52, step: 1, mode: "box" },
-                          },
-                        },
-                      ]
-                    : [
-                        {
-                          name: "month_table_months",
-                          selector: {
-                            number: { min: 1, max: 36, step: 1, mode: "box" },
-                          },
-                        },
-                      ]),
                   {
-                    name: "month_table_columns",
+                    name: "table_length",
+                    selector: {
+                      number: {
+                        min: 1,
+                        max: this._config.table_period === "week" ? 52 : 36,
+                        step: 1,
+                        mode: "box",
+                      },
+                    },
+                  },
+                  {
+                    name: "table_columns",
                     selector: {
                       select: {
                         multiple: true,
@@ -440,24 +433,44 @@ export class SaunaCardEditor extends LitElement {
     }
     // The months and columns fields show their defaults; an unchanged value
     // is not baked in.
-    if (patchRec.month_table_period === "month") {
-      patchRec.month_table_period = undefined;
+    if (patchRec.table_period === "month") {
+      patchRec.table_period = undefined;
     }
-    if (patchRec.month_table_months === DEFAULT_MONTH_TABLE_MONTHS) {
-      patchRec.month_table_months = undefined;
-    }
-    if (patchRec.month_table_weeks === DEFAULT_MONTH_TABLE_WEEKS) {
-      patchRec.month_table_weeks = undefined;
+    // The table's length is one key for both periods. A period switch that
+    // leaves it out of range drops it, so the new period's default applies
+    // instead of an invalid config; a value valid in both follows the switch.
+    // A value equal to the period's default is not baked in.
+    // From the form's value: the default period is already stripped above.
+    const tablePeriod =
+      (value.table_period ?? this._config.table_period) === "week"
+        ? "week"
+        : "month";
+    const maxLength = tablePeriod === "week" ? 52 : 36;
+    const defaultLength =
+      tablePeriod === "week"
+        ? DEFAULT_MONTH_TABLE_WEEKS
+        : DEFAULT_MONTH_TABLE_MONTHS;
+    const tableLength = (patchRec.table_length ?? this._config.table_length) as
+      | number
+      | undefined;
+    if (
+      tableLength !== undefined &&
+      (patchRec.table_length !== undefined ||
+        patch.table_period !== undefined) &&
+      (tableLength < 1 ||
+        tableLength > maxLength ||
+        tableLength === defaultLength)
+    ) {
+      patchRec.table_length = undefined;
     }
     if (
-      Array.isArray(patchRec.month_table_columns) &&
-      patchRec.month_table_columns.length ===
-        DEFAULT_MONTH_TABLE_COLUMNS.length &&
-      patchRec.month_table_columns.every(
+      Array.isArray(patchRec.table_columns) &&
+      patchRec.table_columns.length === DEFAULT_MONTH_TABLE_COLUMNS.length &&
+      patchRec.table_columns.every(
         (c, i) => c === DEFAULT_MONTH_TABLE_COLUMNS[i],
       )
     ) {
-      patchRec.month_table_columns = undefined;
+      patchRec.table_columns = undefined;
     }
     const was = this._config.integration;
     if (value.integration === "manual" && was !== "manual") {
@@ -788,13 +801,14 @@ export class SaunaCardEditor extends LitElement {
       include_heat_up: this._config.include_heat_up ?? true,
       tap_more_info: this._config.tap_more_info ?? true,
       show_start_cost: this._config.show_start_cost ?? true,
-      month_table_period: this._config.month_table_period ?? "month",
-      month_table_months:
-        this._config.month_table_months ?? DEFAULT_MONTH_TABLE_MONTHS,
-      month_table_weeks:
-        this._config.month_table_weeks ?? DEFAULT_MONTH_TABLE_WEEKS,
-      month_table_columns: this._config.month_table_columns?.length
-        ? this._config.month_table_columns
+      table_period: this._config.table_period ?? "month",
+      table_length:
+        this._config.table_length ??
+        (this._config.table_period === "week"
+          ? DEFAULT_MONTH_TABLE_WEEKS
+          : DEFAULT_MONTH_TABLE_MONTHS),
+      table_columns: this._config.table_columns?.length
+        ? this._config.table_columns
         : [...DEFAULT_MONTH_TABLE_COLUMNS],
       show_cost_currency: this._config.show_cost_currency ?? true,
     };

@@ -387,7 +387,7 @@ describe("the month table in the card", () => {
         entity_map: MANUAL.entity_map,
         cost_entities: { total: "sensor.cost" },
         dashboard_tiles: [],
-        month_table: true,
+        table: true,
       },
       hass,
     );
@@ -453,14 +453,12 @@ describe("the month table in the card", () => {
 
   it("treats an empty column list as the default, not an empty table", () => {
     expect(monthTableColumns({})).toEqual(["sessions", "energy", "cost"]);
-    expect(monthTableColumns({ month_table_columns: [] })).toEqual([
+    expect(monthTableColumns({ table_columns: [] })).toEqual([
       "sessions",
       "energy",
       "cost",
     ]);
-    expect(monthTableColumns({ month_table_columns: ["cost"] })).toEqual([
-      "cost",
-    ]);
+    expect(monthTableColumns({ table_columns: ["cost"] })).toEqual(["cost"]);
   });
 
   it("shows five months by default", () => {
@@ -614,7 +612,7 @@ describe("month table layout decision", () => {
       entity_map: MANUAL.entity_map,
       cost_entities: { month: "sensor.cost" },
       dashboard_tiles: [],
-      month_table: true,
+      table: true,
     });
     document.body.appendChild(card);
     // The tracker needs a callWS to fire; with only a current sensor the
@@ -707,31 +705,31 @@ describe("month table layout decision", () => {
   it("rejects invalid month table options", () => {
     const card = new SaunaCard();
     expect(() =>
-      card.setConfig({ type: "custom:sauna-card", month_table: "yes" }),
+      card.setConfig({ type: "custom:sauna-card", table: "yes" }),
     ).toThrow();
     for (const months of [0, 37, 1.5, "x"]) {
       expect(() =>
         card.setConfig({
           type: "custom:sauna-card",
-          month_table_months: months,
+          table_length: months,
         }),
       ).toThrow();
     }
     expect(() =>
       card.setConfig({
         type: "custom:sauna-card",
-        month_table_columns: ["nope"],
+        table_columns: ["nope"],
       }),
     ).toThrow();
     expect(() =>
-      card.setConfig({ type: "custom:sauna-card", month_table_columns: "x" }),
+      card.setConfig({ type: "custom:sauna-card", table_columns: "x" }),
     ).toThrow();
     expect(() =>
       card.setConfig({
         type: "custom:sauna-card",
-        month_table: true,
-        month_table_months: 5,
-        month_table_columns: ["cost"],
+        table: true,
+        table_length: 5,
+        table_columns: ["cost"],
       }),
     ).not.toThrow();
   });
@@ -773,7 +771,7 @@ describe("month table observer follows the element", () => {
     entity_map: MANUAL.entity_map,
     cost_entities: { month: "sensor.cost" },
     dashboard_tiles: [],
-    month_table: true,
+    table: true,
   };
 
   const mount = async (hass = makeHass()): Promise<SaunaCard> => {
@@ -829,11 +827,11 @@ describe("month table observer follows the element", () => {
     vi.unstubAllGlobals();
   });
 
-  it("follows the table when month_table is turned off and on", async () => {
+  it("follows the table when table is turned off and on", async () => {
     const card = await mount();
     expect(FakeRO.active).toBe(1);
     expect(await narrow(card)).toBe(true);
-    card.setConfig({ ...CONFIG, month_table: false });
+    card.setConfig({ ...CONFIG, table: false });
     await card.updateComplete;
     expect(FakeRO.active).toBe(0);
     card.setConfig(CONFIG);

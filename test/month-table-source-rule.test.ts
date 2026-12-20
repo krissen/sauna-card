@@ -527,8 +527,8 @@ const cardConfig = (c: SensorCase): Partial<SaunaCardConfig> => ({
     "cost_month",
     "time_month",
   ],
-  month_table: true,
-  month_table_columns: ["sessions", "energy", "cost", "sauna_time"],
+  table: true,
+  table_columns: ["sessions", "energy", "cost", "sauna_time"],
 });
 
 type Col = "sessions" | "energy" | "cost" | "sauna_time";
@@ -794,10 +794,10 @@ describe("a month with data only in hidden columns", () => {
       cost_entities: { month: "sensor.own_cost" },
     };
     const months = async (
-      month_table_columns: SaunaCardConfig["month_table_columns"],
+      table_columns: SaunaCardConfig["table_columns"],
     ): Promise<string[]> => {
       const card = await mountCard(
-        { ...config, month_table_columns },
+        { ...config, table_columns },
         cardHass(MONTH_STATES.readable, statsWS(series).callWS),
       );
       return [
