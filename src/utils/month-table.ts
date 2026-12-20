@@ -108,16 +108,21 @@ export function monthSources(
     units?: Record<string, string>,
     convert?: (v: number, id: string) => number | undefined,
   ): MonthSource => {
-    const statisticId = own?.total ?? fallbackId;
+    // An emptied field is not set, as in periodFigure (a falsy id).
+    const month = own?.month || undefined;
+    const total = own?.total || undefined;
+    const statisticId = total ?? fallbackId;
     return {
       statisticId,
       units,
       token: tokenOf(hass, statisticId),
-      currentId: own?.month,
-      current: direct(own?.month, convert),
+      currentId: month,
+      current: direct(month, convert),
     };
   };
   const cost: CostEntities | undefined = config.cost_entities;
+  const costMonth = cost?.month || undefined;
+  const costTotal = cost?.total || undefined;
   return {
     sessions: family(config.session_entities, state?.entities.records),
     energy: family(
@@ -127,10 +132,10 @@ export function monthSources(
       (v, id) => toKWh(v, entityUnit(hass, id)),
     ),
     cost: {
-      statisticId: cost?.total,
-      token: tokenOf(hass, cost?.total),
-      currentId: cost?.month,
-      current: direct(cost?.month),
+      statisticId: costTotal,
+      token: tokenOf(hass, costTotal),
+      currentId: costMonth,
+      current: direct(costMonth),
     },
     sauna_time: family(
       config.time_entities,
@@ -273,18 +278,32 @@ const unitsOf = (sources: MonthSources): Record<string, string> => {
  * like the cost controller.
  */
 export class MonthTableController {
-  private _tracker: StatisticTracker<MonthRow[]>;
+  // The tracker's value is the last statistics answer, not the finished rows:
+  // the rows are derived from it with the sources of the moment, so a live
+  // source that moves (or turns unavailable) shows at once, without waiting
+  // for a fetch, and a failed fetch never leaves its old cell behind.
+  private _tracker: StatisticTracker<
+    Record<string, MonthSeriesRow[] | undefined>
+  >;
   private _sources?: MonthSources;
   private _months = 12;
+  private _hass?: Hass;
 
   constructor(onUpdate: () => void) {
-    this._tracker = new StatisticTracker<MonthRow[]>(onUpdate, {
-      fetch: (hass) => this._fetch(hass),
-    });
+    this._tracker = new StatisticTracker<
+      Record<string, MonthSeriesRow[] | undefined>
+    >(onUpdate, { fetch: (hass) => this._fetch(hass) });
   }
 
   get rows(): MonthRow[] {
-    return this._tracker.value("table") ?? [];
+    if (!this._sources) return [];
+    return buildMonthRows(
+      this._tracker.value("table") ?? {},
+      this._sources,
+      this._months,
+      Date.now(),
+      this._hass?.config?.time_zone,
+    );
   }
 
   get disposed(): boolean {
@@ -303,6 +322,7 @@ export class MonthTableController {
   ): void {
     this._sources = sources;
     this._months = months;
+    this._hass = hass;
     const ids = sources
       ? [
           ...new Set(
@@ -343,7 +363,7 @@ export class MonthTableController {
 
   private async _fetch(
     hass: Hass | undefined,
-  ): Promise<FetchOutcome<MonthRow[]>> {
+  ): Promise<FetchOutcome<Record<string, MonthSeriesRow[] | undefined>>> {
     const sources = this._sources;
     if (!sources || !hass) return { status: "empty" };
     const months = this._months;
@@ -375,8 +395,9 @@ export class MonthTableController {
         return { status: "error" };
       }
     }
-    const rows = buildMonthRows(res, sources, months, now, tz);
-    return rows.length ? { status: "value", value: rows } : { status: "empty" };
+    return Object.keys(res).length
+      ? { status: "value", value: res }
+      : { status: "empty" };
   }
 }
 
@@ -392,15 +413,14 @@ export function monthCostOptions(
   current = false,
 ): CostFormatOptions {
   const cost = config.cost_entities;
+  const month = cost?.month || undefined;
+  const total = cost?.total || undefined;
   return {
     lang,
     currency: config.cost_currency,
     showCurrency: config.show_cost_currency,
     decimals: config.cost_decimals,
-    sensorUnit: entityUnit(
-      hass,
-      current ? (cost?.month ?? cost?.total) : cost?.total,
-    ),
+    sensorUnit: entityUnit(hass, current ? (month ?? total) : total),
     hassCurrency: hass?.config?.currency,
   };
 }
