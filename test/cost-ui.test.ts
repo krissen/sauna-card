@@ -252,7 +252,7 @@ describe("cost items in the card", () => {
     const btn = card.shadowRoot!.querySelector(".cta button")!;
     expect(btn.classList.contains("with-cost")).toBe(true);
     expect(norm(btn.querySelector(".cost")?.textContent)).toBe("(25 kr)");
-    expect(btn.textContent).toContain("Starta session");
+    expect(btn.textContent).toContain("Starta bastu");
     // label, a single spacing element, amount: the free width is split 5:2:5
     // (the middle gap is half of the sides' pair), not 1:1:1.
     const kids = [...btn.children] as HTMLElement[];
@@ -340,7 +340,7 @@ describe("cost items in the card", () => {
     expect(btn.querySelector(".cost")).toBeNull();
     expect(btn.querySelector(".cta-gap")).toBeNull();
     expect(btn.classList.contains("with-cost")).toBe(false);
-    expect(btn.textContent?.trim()).toBe("Starta session");
+    expect(btn.textContent?.trim()).toBe("Starta bastu");
   });
 
   it.each(["status-dashboard", "thermostat-hero", "compact"] as const)(

@@ -20,7 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **Fahrenheit support.** The card and badge now show temperatures in the unit set in Home Assistant, and the target steps by about 5 °F. Starting a session with Home Assistant set to °F could previously request a higher temperature than the one shown. Refs #41, thanks to @jcotney for the report.
 
 ### Fixed
-- **Energy and power units.** Every energy and power unit Home Assistant allows is now read correctly (an energy sensor shows in kWh, a power sensor in W), everywhere the card reads them, and a sensor with an unknown unit is left out instead of being shown as if it were kWh, W or hours. Refs #56.
+- **Clock and date format.** Times and dates now follow the user's time format (12 or 24 hours) and time zone from Home Assistant, in the ready time, the graph axis and now marker, the last session's start and end, and the average's date, instead of the browser's or a mix of them. Refs #50, #56.
+- **Energy, power and time units.** Every energy, power and duration unit Home Assistant allows is now read correctly (an energy sensor shows in kWh, a power sensor in W, a duration in minutes or hours), everywhere the card reads them. A sensor with a unit Home Assistant does not know, such as `minutes` instead of `min`, is left out instead of being shown as if it had the right one. Refs #56.
 - **Section view sizing.** The card now reports an automatic grid height, so in Home Assistant's section view it is as tall as its content and no longer overlaps the card below. Refs #54.
 - **Heat-up graph axis.** After a reload, or for a session started from the app or the device panel, the graph's axis could start up to two hours before the session because the session start was unknown. The start is now read from the running entity's history, and the axis never starts before the last continuous warm-up. Refs #50.
 - **Smart preheat confirmation.** Choosing a date or time could start
@@ -28,6 +29,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   thanks to @g33km4n for the report and the fix.
 
 ### Changed
+- **Language corrections.** The Finnish and German texts are more idiomatic: the idle state is Toimeton, the last session is Viimeisin saunominen, the ETA reads Lämpenee, and German says Kostenposten, Ein/Aus, Stunden gesamt and hyphenated relay labels. Three unused translation keys were removed. Refs #56.
+- **Label wording.** The session labels now use one word per language: pass in Swedish, Saunagang in German and saunominen in Finnish, the last session's peak label says what it measures, and the door text no longer promises that every heater refuses a start with the door open. Refs #56.
 - **Heads-up for Fahrenheit users:** `cooldown_target_temp` is now read in Home Assistant's unit. If you use °F and have set it in °C, convert it: 25 becomes 77. Nothing changes if you use °C.
 
 ## [0.4.1] - 2026-11-05

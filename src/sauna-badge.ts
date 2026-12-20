@@ -25,7 +25,6 @@ import { pickIntegration } from "./adapter-registry";
 import {
   STATUS_ICON,
   BADGE_ITEMS,
-  formatSessionDate,
   isBadgeItemKey,
   type BadgeItemKey,
   type ItemValue,
@@ -63,6 +62,7 @@ import {
   lastSessionFieldOfItem,
 } from "./utils/last-session";
 import { PeriodStatsController } from "./utils/statistics";
+import { formatSessionDate, timeDisplay } from "./utils/datetime";
 import {
   RunningLatch,
   SESSION_STOPPED_EVENT,
@@ -692,6 +692,7 @@ export class SaunaBadge extends LitElement {
       ...base,
       averages: this._averages.snapshot,
       lastSession: this._last.snapshot,
+      timeDisplay: timeDisplay(this.hass, this._lang),
     };
   }
 
@@ -873,11 +874,7 @@ export class SaunaBadge extends LitElement {
     if (since === undefined) return undefined;
     return {
       text: this._t("label.average_window", {
-        date: formatSessionDate(
-          since,
-          this._lang,
-          this.hass?.config?.time_zone,
-        ),
+        date: formatSessionDate(since, timeDisplay(this.hass, this._lang)),
       }),
       visible:
         this._config.average_period !== undefined &&

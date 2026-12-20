@@ -35,11 +35,11 @@ The companion **badge**, in several appearances:
   integration has presets configured), and an optional **"ready by" scheduler**
   that starts the heater so the sauna is hot when you want it.
 - **Door-aware start** — an open door disables starting (lock indicator, dimmed
-  controls) since the heater refuses to start with the door open; stopping is
+  controls) since many heaters refuse to start with the door open; stopping is
   never blocked.
-- **Three theme-first layouts** — `status-dashboard` (default), `thermostat-hero`
-  (a 270° dial) and `compact` — all styled with Home Assistant CSS variables, no
-  hard-coded colours.
+- **Three theme-first layouts** — `status-dashboard` (default), `compact` and
+  `thermostat-hero` (a 270° dial) — all styled with Home Assistant CSS
+  variables, no hard-coded colours.
 - **Configure what each layout shows.** Pick from **every** value the integration
   exposes (53 of them): temperatures, humidity, remaining time, power, energy,
   sessions (today/week), session records, door/heating/steam, cloud connection,
