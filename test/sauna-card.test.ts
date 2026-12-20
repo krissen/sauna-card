@@ -2287,7 +2287,17 @@ describe("smart preheat confirmation", () => {
         device_id: "d1",
         ready_at: new Date("2099-06-15T19:45").toISOString(),
       });
-      await vi.waitFor(() => expect(input.value).toBe(""));
+      await card.updateComplete;
+      // Requested, not confirmed: the cancel button waits for the entity.
+      const cancel = (): HTMLButtonElement =>
+        card.shadowRoot!.querySelector(".preheat button.cancel")!;
+      expect(cancel().disabled).toBe(true);
+      // The integration now reports the schedule.
+      card.hass!.states["datetime.next_session"].state = "2099-06-15 20:45:00";
+      card.hass = { ...card.hass! };
+      await card.updateComplete;
+      // The settle schedules one more render.
+      await vi.waitFor(() => expect(cancel().disabled).toBe(false));
     } finally {
       card.remove();
     }
@@ -2342,7 +2352,7 @@ describe("smart preheat confirmation", () => {
   });
 
   it("blocks duplicate submissions while the schedule request is pending", async () => {
-    const { card, input, form, button, callService } = await setup();
+    const { card, input, form, callService } = await setup();
     let resolve!: () => void;
     callService.mockReturnValue(
       new Promise<void>((done) => {
@@ -2361,10 +2371,20 @@ describe("smart preheat confirmation", () => {
       );
       expect(callService).toHaveBeenCalledTimes(1);
       await card.updateComplete;
-      expect(input.disabled).toBe(true);
-      expect(button.disabled).toBe(true);
+      // While it waits, the form is replaced by the requested schedule, so a
+      // second click has nothing to submit.
+      expect(
+        card.shadowRoot!.querySelector('.preheat input[type="datetime-local"]'),
+      ).toBeNull();
       resolve();
-      await vi.waitFor(() => expect(input.disabled).toBe(false));
+      await card.updateComplete;
+      // The service answered; the schedule is not confirmed yet.
+      const cancel = (): HTMLButtonElement =>
+        card.shadowRoot!.querySelector(".preheat button.cancel")!;
+      expect(cancel().disabled).toBe(true);
+      card.hass!.states["datetime.next_session"].state = "2099-06-15 20:45:00";
+      card.hass = { ...card.hass! };
+      await vi.waitFor(() => expect(cancel().disabled).toBe(false));
     } finally {
       resolve();
       card.remove();

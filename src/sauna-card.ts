@@ -552,6 +552,11 @@ export class SaunaCard extends LitElement {
       }
     }
     this._config = config as unknown as SaunaCardConfig;
+    // Another sauna or config: a late answer for the old request must not
+    // touch the new display.
+    this._preheatSeq++;
+    this._clearPreheatPending();
+    this._preheatError = undefined;
     // Log the version banner once per instance, unless explicitly opted out.
     // Absent flag ⇒ on, so existing configs keep logging.
     if (!this._versionLogged && this._config.show_version !== false) {
@@ -901,7 +906,19 @@ export class SaunaCard extends LitElement {
   }
 
   @state() private _preheatDraft = "";
-  @state() private _preheatSubmitting = false;
+  /** The preheat request in flight, shown until the entity state confirms it
+   * or the bounded timeout runs out. */
+  @state() private _preheatPending?: "schedule" | "cancel";
+  /** The ready-at a pending schedule asked for (shown while it waits). */
+  @state() private _preheatRequested?: string;
+  @state() private _preheatError?: string;
+  /** The schedule value when the request was sent: an old value must never
+   * confirm a new request. */
+  private _preheatBaseIso?: string;
+  /** Bumped per request and per config change; a late answer for an earlier
+   * request or another sauna is ignored. */
+  private _preheatSeq = 0;
+  private _preheatTimer?: number;
 
   private _onPreheatInput(ev: Event): void {
     const input = ev.target as HTMLInputElement;
@@ -917,7 +934,7 @@ export class SaunaCard extends LitElement {
     if (
       !this.hass ||
       this._controlsLocked(s) ||
-      this._preheatSubmitting ||
+      this._preheatPending !== undefined ||
       s.nextSessionIso
     )
       return;
@@ -939,22 +956,83 @@ export class SaunaCard extends LitElement {
       return;
     }
 
-    this._preheatSubmitting = true;
-    try {
-      const scheduled = await scheduleReadyAt(
-        this.hass,
-        s,
-        { ready_at: d.toISOString() },
-        this._debug,
-      );
-      if (scheduled) this._preheatDraft = "";
-    } finally {
-      this._preheatSubmitting = false;
+    this._beginPreheat("schedule", s.nextSessionIso, d.toISOString());
+    const seq = this._preheatSeq;
+    const scheduled = await scheduleReadyAt(
+      this.hass,
+      s,
+      { ready_at: d.toISOString() },
+      this._debug,
+    );
+    if (seq !== this._preheatSeq) return; // another request or sauna took over
+    if (scheduled) {
+      this._preheatDraft = "";
+      // Stay pending: the entity state, or the timeout, settles it.
+    } else {
+      this._clearPreheatPending();
+      this._preheatError = this._t("warn.preheat_failed");
     }
   }
 
-  private _onCancelPreheat(s: SaunaState): void {
-    if (this.hass) cancelPreheat(this.hass, s, this._debug);
+  private async _onCancelPreheat(s: SaunaState): Promise<void> {
+    if (
+      !this.hass ||
+      this._controlsLocked(s) ||
+      this._preheatPending !== undefined
+    )
+      return;
+    this._beginPreheat("cancel", s.nextSessionIso);
+    const seq = this._preheatSeq;
+    const cancelled = await cancelPreheat(this.hass, s, this._debug);
+    if (seq !== this._preheatSeq) return;
+    if (!cancelled) {
+      this._clearPreheatPending();
+      this._preheatError = this._t("warn.preheat_cancel_failed");
+    }
+  }
+
+  /** Mark a preheat request as sent, and wait for it in a bounded way. */
+  private _beginPreheat(
+    action: "schedule" | "cancel",
+    baseIso: string | undefined,
+    requested?: string,
+  ): void {
+    this._preheatSeq++;
+    this._preheatError = undefined;
+    this._preheatPending = action;
+    this._preheatBaseIso = baseIso;
+    this._preheatRequested = requested;
+    if (this._preheatTimer !== undefined) {
+      window.clearTimeout(this._preheatTimer);
+    }
+    this._preheatTimer = window.setTimeout(() => {
+      this._preheatTimer = undefined;
+      if (this._preheatPending === undefined) return;
+      this._preheatPending = undefined;
+      this._preheatRequested = undefined;
+      this._preheatBaseIso = undefined;
+      // What is shown then is the actual schedule; the user can try again.
+      this._preheatError = this._t("warn.preheat_unconfirmed");
+    }, 8000);
+  }
+
+  private _clearPreheatPending(): void {
+    if (this._preheatTimer !== undefined) {
+      window.clearTimeout(this._preheatTimer);
+      this._preheatTimer = undefined;
+    }
+    this._preheatPending = undefined;
+    this._preheatRequested = undefined;
+    this._preheatBaseIso = undefined;
+  }
+
+  /** The entity state moved away from the value the request was sent with:
+   * the request is confirmed, whatever it became. */
+  private _settlePreheat(s: SaunaState): void {
+    if (this._preheatPending === undefined) return;
+    if (s.nextSessionIso !== this._preheatBaseIso) {
+      this._clearPreheatPending();
+    }
   }
 
   private _step(s: SaunaState, dir: 1 | -1): void {
@@ -1062,6 +1140,8 @@ export class SaunaCard extends LitElement {
   protected override updated(changed: PropertyValues): void {
     this._maybeMeasureMonth();
     if (!changed.has("hass") || !this.hass) return;
+    const settled = this._state();
+    if (settled) this._settlePreheat(settled);
     const s = this._state();
     if (s && pendingTargetSettled(this._pendingTarget, s.targetTemp)) {
       this._pendingTarget = undefined;
@@ -2166,7 +2246,13 @@ export class SaunaCard extends LitElement {
    * cancel button. */
   private _preheat(s: SaunaState): TemplateResult {
     const locked = this._controlsLocked(s);
-    const scheduled = !!s.nextSessionIso;
+    const pending = this._preheatPending;
+    // A sent schedule request is shown at once (requested, not confirmed); an
+    // old entity value never stands in for it.
+    const scheduledIso =
+      s.nextSessionIso ??
+      (pending === "schedule" ? this._preheatRequested : undefined);
+    const scheduled = !!scheduledIso;
     const fmt = (iso?: string): string => {
       if (!iso) return "";
       const d = new Date(iso);
@@ -2182,8 +2268,7 @@ export class SaunaCard extends LitElement {
       ${scheduled
         ? html`<div class="preheat-info">
             <span
-              >${this._t("label.preheat_ready_by")}:
-              ${fmt(s.nextSessionIso)}</span
+              >${this._t("label.preheat_ready_by")}: ${fmt(scheduledIso)}</span
             >
             ${s.plannedStartIso
               ? html`<span
@@ -2198,11 +2283,13 @@ export class SaunaCard extends LitElement {
               : nothing}
             <button
               type="button"
-              class="btn"
-              ?disabled=${locked}
+              class="btn cancel"
+              ?disabled=${locked || pending !== undefined}
               @click=${() => this._onCancelPreheat(s)}
             >
-              ${this._t("action.cancel_preheat")}
+              ${pending === "cancel"
+                ? this._t("action.cancelling_preheat")
+                : this._t("action.cancel_preheat")}
             </button>
           </div>`
         : html`<form
@@ -2213,7 +2300,7 @@ export class SaunaCard extends LitElement {
               type="datetime-local"
               required
               .value=${this._preheatDraft}
-              ?disabled=${locked || this._preheatSubmitting}
+              ?disabled=${locked || pending !== undefined}
               aria-label=${this._t("label.preheat_ready_by")}
               @input=${this._onPreheatInput}
               @change=${this._onPreheatInput}
@@ -2222,12 +2309,17 @@ export class SaunaCard extends LitElement {
               type="submit"
               class="btn"
               ?disabled=${locked ||
-              this._preheatSubmitting ||
+              pending !== undefined ||
               !this._preheatDraft}
             >
-              ${this._t("action.schedule_preheat")}
+              ${pending === "schedule"
+                ? this._t("action.scheduling_preheat")
+                : this._t("action.schedule_preheat")}
             </button>
           </form>`}
+      ${this._preheatError
+        ? html`<div class="warn" role="alert">${this._preheatError}</div>`
+        : nothing}
     </div>`;
   }
 
@@ -3493,6 +3585,10 @@ export class SaunaCard extends LitElement {
     .preheat-info .btn {
       flex: 0 0 auto;
       padding: 6px 12px;
+    }
+    /* Cancel sits at the right end of the preheat row. */
+    .preheat-info .btn.cancel {
+      margin-left: auto;
     }
     .preheat-cal {
       color: var(--secondary-text-color);
