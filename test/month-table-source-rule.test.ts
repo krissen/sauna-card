@@ -775,3 +775,37 @@ describe("an emptied field is not a source", () => {
     expect(monthCostOptions(hass, none, "en", true).sensorUnit).toBeUndefined();
   });
 });
+
+describe("a month with data only in hidden columns", () => {
+  it("gets no row", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const series = {
+      "sensor.records": [
+        { start: lastMonth, change: 3 },
+        { start: thisMonth, change: 4 },
+      ],
+    };
+    const config = {
+      ...cardConfig("readable"),
+      session_entities: undefined,
+      cost_entities: { month: "sensor.own_cost" },
+    };
+    const months = async (
+      month_table_columns: SaunaCardConfig["month_table_columns"],
+    ): Promise<string[]> => {
+      const card = await mountCard(
+        { ...config, month_table_columns },
+        cardHass(MONTH_STATES.readable, statsWS(series).callWS),
+      );
+      return [
+        ...card.shadowRoot!.querySelectorAll("table.month-table tbody th"),
+      ].map((th) => norm(th.textContent));
+    };
+    expect(await months(["cost"])).toEqual(["Jun 2026 (so far)"]);
+    expect(await months(["cost", "sessions"])).toEqual([
+      "Jun 2026 (so far)",
+      "May 2026",
+    ]);
+  });
+});

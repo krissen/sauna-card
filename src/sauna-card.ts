@@ -2329,13 +2329,16 @@ export class SaunaCard extends LitElement {
   /** The month-by-month table, when enabled and it has rows. */
   private _monthTableBlock(): TemplateResult | typeof nothing {
     if (this._config.month_table !== true) return nothing;
-    const rows = this._monthTable.rows;
-    if (!rows.length) return nothing;
+    const all = this._monthTable.rows;
     const lang = this._lang;
     const columns = monthTableColumns(this._config).filter((c) =>
-      rows.some((r) => r.values[c] !== undefined),
+      all.some((r) => r.values[c] !== undefined),
     );
     if (!columns.length) return nothing;
+    // A month with data only in hidden columns would be an empty row.
+    const rows = all.filter((r) =>
+      columns.some((c) => r.values[c] !== undefined),
+    );
     const timeZone = this.hass?.config?.time_zone;
     // Explicit roles: the narrow layout sets display: block, which drops the
     // implicit table roles in the browser, so every part names its role.
