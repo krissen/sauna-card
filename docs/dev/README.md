@@ -42,6 +42,7 @@ npm install
 npm run dev        # Vite dev server with hot reload
 npm run build      # production bundle to dist/sauna-card.js
 npm run test       # Vitest
+SHIFT_DAYS=30 npm run test  # the same, with the clock 30 days ahead
 npm run typecheck  # tsc --noEmit
 npm run lint       # eslint + prettier --check
 ```

@@ -47,5 +47,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: ["test/**/*.test.ts"],
+    // Finds tests that only pass on today's date.
+    setupFiles: process.env.SHIFT_DAYS ? ["./test/shift-clock.ts"] : [],
   },
 });

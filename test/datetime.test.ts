@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   formatClock,
   formatDate,
@@ -22,6 +22,13 @@ const KINDS = ["ready", "axis", "session", "date"] as const;
 /** A fixed clock, and a moment on another day and year. */
 const T = Date.parse("2026-12-19T20:05:00Z");
 const OTHER_DAY = Date.parse("2025-06-14T09:30:00Z");
+// "This year" is the fixed clock's year, whenever the suite runs.
+beforeEach(() => {
+  vi.spyOn(Date, "now").mockReturnValue(T);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const BROWSER = Intl.DateTimeFormat().resolvedOptions().timeZone;
 /** A server zone that provably differs from the browser's. */
