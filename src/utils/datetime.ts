@@ -1,0 +1,167 @@
+// Clock times and dates, one way for the whole card: the user's time format
+// (12 or 24 hours) and time zone from Home Assistant, resolved as its own
+// frontend does (home-assistant/frontend, src/common/datetime/use_am_pm.ts,
+// resolve-time-zone.ts and format_time.ts).
+//
+// Display only: statistics period boundaries (day, week, month) keep using
+// Home Assistant's time zone, see utils/statistics.
+
+import type { Hass, TimeDisplay } from "../types";
+import { validTimeZone } from "./time-zone";
+
+/** The locale data the card follows, a subset of HA's FrontendLocaleData. */
+export interface TimeLocale {
+  language?: string;
+  /** "language" | "system" | "12" | "24". */
+  time_format?: string;
+  /** "local" | "server". */
+  time_zone?: string;
+}
+
+/**
+ * Whether times use AM/PM, by Home Assistant's rule: for "language" or
+ * "system", Intl's own 12-hour decision for that language (or the runtime's),
+ * otherwise the explicit "12" or "24".
+ */
+export function useAmPm(locale: TimeLocale): boolean | undefined {
+  if (locale.time_format === "language" || locale.time_format === "system") {
+    const testLanguage =
+      locale.time_format === "language" ? locale.language : undefined;
+    try {
+      return !!new Intl.DateTimeFormat(testLanguage, {
+        hour: "numeric",
+      }).resolvedOptions().hour12;
+    } catch {
+      return undefined;
+    }
+  }
+  if (locale.time_format === "12") return true;
+  if (locale.time_format === "24") return false;
+  // Unknown or missing: the language's own choice, like "language".
+  try {
+    return !!new Intl.DateTimeFormat(locale.language, {
+      hour: "numeric",
+    }).resolvedOptions().hour12;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The zone to display in: the browser's when the user chose local and it
+ * resolves to a known zone, otherwise Home Assistant's (the server's). An
+ * invalid or missing zone falls back to the runtime's, never throwing.
+ */
+export function resolveTimeZone(
+  locale: TimeLocale,
+  serverTimeZone?: string,
+): string | undefined {
+  if (locale.time_zone === "local") {
+    const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (validTimeZone(local)) return local;
+  }
+  return validTimeZone(serverTimeZone);
+}
+
+/** Resolve the display settings from hass and the card's language. */
+export function timeDisplay(hass: Hass | undefined, lang: string): TimeDisplay {
+  const locale: TimeLocale = {
+    // The card's language stands in when Home Assistant gives none.
+    language: hass?.locale?.language ?? lang,
+    time_format: hass?.locale?.time_format,
+    time_zone: hass?.locale?.time_zone,
+  };
+  return {
+    lang,
+    amPm: useAmPm(locale),
+    // The server's zone is the sauna's own (schedules, statistics), and it is
+    // always known, so it is the default when the user's choice is missing.
+    timeZone: resolveTimeZone(locale, hass?.config?.time_zone),
+  };
+}
+
+/** A clock time: "14:05" or "2:05 PM", in the display's zone. */
+export function formatClock(t: number, d: TimeDisplay): string {
+  try {
+    return new Intl.DateTimeFormat(d.lang, {
+      hour: d.amPm === undefined ? "2-digit" : d.amPm ? "numeric" : "2-digit",
+      minute: "2-digit",
+      ...(d.amPm === undefined ? {} : { hourCycle: d.amPm ? "h12" : "h23" }),
+      timeZone: d.timeZone,
+    }).format(t);
+  } catch {
+    return new Intl.DateTimeFormat("en", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(t);
+  }
+}
+
+/** The calendar day (and year) of a moment in the display's zone, for
+ * comparing days and years. */
+function parts(t: number, d: TimeDisplay): { day: string; year: string } {
+  try {
+    const p = new Intl.DateTimeFormat("en-CA", {
+      timeZone: d.timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(t);
+    const get = (type: string): string =>
+      p.find((x) => x.type === type)?.value ?? "";
+    return {
+      day: `${get("year")}-${get("month")}-${get("day")}`,
+      year: get("year"),
+    };
+  } catch {
+    return { day: "", year: "" };
+  }
+}
+
+/**
+ * A short date: day and month name, and the year only when asked to or when it
+ * is not the current one.
+ */
+export function formatDate(
+  t: number,
+  d: TimeDisplay,
+  opts: { year?: "auto" | "never" } = {},
+): string {
+  const year =
+    opts.year === "never"
+      ? {}
+      : opts.year === "auto"
+        ? parts(t, d).year === parts(Date.now(), d).year
+          ? {}
+          : { year: "numeric" as const }
+        : { year: "numeric" as const };
+  try {
+    return new Intl.DateTimeFormat(d.lang, {
+      timeZone: d.timeZone,
+      day: "numeric",
+      month: "short",
+      ...year,
+    }).format(t);
+  } catch {
+    return new Intl.DateTimeFormat("en", {
+      day: "numeric",
+      month: "short",
+      ...year,
+    }).format(t);
+  }
+}
+
+/** A session time: the clock time for today, otherwise the date and the
+ * clock time. */
+export function formatSessionTime(t: number, d: TimeDisplay): string {
+  const clock = formatClock(t, d);
+  return parts(t, d).day === parts(Date.now(), d).day
+    ? clock
+    : `${formatDate(t, d, { year: "auto" })} ${clock}`;
+}
+
+/** A session date: day and month, with the year when it is not the current
+ * one. No clock time. */
+export function formatSessionDate(t: number, d: TimeDisplay): string {
+  return formatDate(t, d, { year: "auto" });
+}

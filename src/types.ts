@@ -38,7 +38,13 @@ export interface Hass {
   states: Record<string, HassEntityState>;
   entities?: Record<string, HassRegistryEntry>;
   devices?: Record<string, HassDevice>;
-  locale?: { language?: string };
+  locale?: {
+    language?: string;
+    /** How to write times: "language", "system", "12" or "24". */
+    time_format?: string;
+    /** "local" (the browser's zone) or "server" (Home Assistant's). */
+    time_zone?: string;
+  };
   language?: string;
   /** The frontend config subset the card reads. `unit_system.temperature` is
    * Home Assistant's display unit (e.g. "°C" or "°F"); absent in older stubs.
@@ -199,6 +205,14 @@ export type TimeStatKey =
   | "30d"
   | "365d"
   | "total";
+
+/** Everything a formatted time or date needs: the card's language, whether to
+ * use a 12-hour clock, and the zone to show it in. */
+export interface TimeDisplay {
+  lang?: string;
+  amPm?: boolean;
+  timeZone?: string;
+}
 
 /** Card layout, per ADR design directions (status-dashboard is the default). */
 export type SaunaLayout = "status-dashboard" | "thermostat-hero" | "compact";
@@ -471,6 +485,9 @@ export interface SaunaState {
   /** The most recent session, folded in by the last-session layer (see
    * utils/last-session). */
   lastSession?: LastSessionSnapshot;
+  /** How to write times and dates, folded in by the card and badge so items
+   * without hass can format them. */
+  timeDisplay?: TimeDisplay;
   /** Energy used by the most recent session (kWh, v2.8.0). */
   lastSessionEnergy?: number;
   /** Lifetime session count and its hottest/longest records (v2.8.0). */

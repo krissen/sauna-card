@@ -24,6 +24,7 @@ import type {
   TimeStatKey,
   AverageKey,
   LastSessionField,
+  TimeDisplay,
   CustomTile,
   TileEntry,
 } from "./types";
@@ -70,12 +71,12 @@ import {
   lastSessionFieldOfItem,
 } from "./utils/last-session";
 import { PeriodStatsController } from "./utils/statistics";
+import { formatClock, formatSessionDate, timeDisplay } from "./utils/datetime";
 import { pickIntegration } from "./adapter-registry";
 import {
   STATUS_ICON,
   STATUS_KEY,
   BADGE_ITEMS,
-  formatSessionDate,
   isBadgeItemKey,
   type BadgeItemKey,
 } from "./status";
@@ -688,6 +689,7 @@ export class SaunaCard extends LitElement {
       ...base,
       averages: this._averages.snapshot,
       lastSession: this._last.snapshot,
+      timeDisplay: this._timeDisplay,
     };
   }
 
@@ -1706,10 +1708,12 @@ export class SaunaCard extends LitElement {
 
   /** Wall-clock HH:mm in the card's locale. */
   private _timeLabel(t: number): string {
-    return new Date(t).toLocaleTimeString(this._lang, {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    return formatClock(t, this._timeDisplay);
+  }
+
+  /** The display settings: language, 12/24 hour choice and time zone. */
+  private get _timeDisplay(): TimeDisplay {
+    return timeDisplay(this.hass, this._lang);
   }
 
   /** Ready-ETA derived from our own observed temperature samples. */
@@ -2037,10 +2041,7 @@ export class SaunaCard extends LitElement {
       const d = new Date(iso);
       return Number.isNaN(d.getTime())
         ? ""
-        : d.toLocaleString(undefined, {
-            hour: "2-digit",
-            minute: "2-digit",
-          });
+        : formatClock(d.getTime(), this._timeDisplay);
     };
     return html`<div class="preheat">
       <div class="preheat-head">
@@ -2140,11 +2141,7 @@ export class SaunaCard extends LitElement {
         ? undefined
         : {
             text: this._t("label.average_window", {
-              date: formatSessionDate(
-                since,
-                this._lang,
-                this.hass?.config?.time_zone,
-              ),
+              date: formatSessionDate(since, this._timeDisplay),
             }),
             visible:
               this._config.average_period !== undefined &&

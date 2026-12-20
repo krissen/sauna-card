@@ -24,7 +24,7 @@ import {
 import { entityUnit } from "./units";
 import { toNumber } from "./numeric";
 import { ENERGY_UNITS } from "./energy";
-import { formatSessionTime } from "../status";
+import { formatSessionTime, timeDisplay } from "./datetime";
 
 /** Every field, in catalog order. */
 export const LAST_SESSION_FIELDS: readonly LastSessionField[] = [
@@ -768,7 +768,7 @@ export class LastSessionController {
     const out: LastSessionSnapshot = {};
     if (w) {
       const text = (t: number): string =>
-        formatSessionTime(t, this._opts.lang, this._hass?.config?.time_zone);
+        formatSessionTime(t, timeDisplay(this._hass, this._opts.lang));
       if (this._visible.has("start")) {
         out.start = w.start;
         out.startText = text(w.start);
