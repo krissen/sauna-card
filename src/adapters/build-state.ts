@@ -7,7 +7,7 @@ import type { Hass, SaunaState, SaunaStatus } from "../types";
 import { dlog } from "../log";
 import { entityTempUnit, hassTempUnit, toCelsius } from "../utils/temperature";
 import { toNumber } from "../utils/numeric";
-import { entityUnit, toKWh, toWatt } from "../utils/units";
+import { entityUnit, toHours, toKWh, toMinutes, toWatt } from "../utils/units";
 
 const UNAVAILABLE = new Set(["unavailable", "unknown", "none", ""]);
 
@@ -135,6 +135,22 @@ export function buildSaunaState(
   // be used" case, e.g. a pollen sensor mapped as temperature). Unmapped keys are
   // skipped, and the manual adapter has already pruned truly-missing entities.
   const raw = (id?: string) => (id ? hass.states[id]?.state : undefined);
+  // A reading with a unit is converted here, once, so SaunaState always holds
+  // the internal unit (kWh, W, minutes, hours) whatever the entity reports.
+  // A missing unit keeps the field's own unit as before; an unknown one gives
+  // no value rather than a wrong one.
+  const inUnit = (
+    key: string,
+    id: string | undefined,
+    convert: (v: number, unit?: string) => number | undefined,
+  ): number | undefined => {
+    const v = n(key, id);
+    return v === undefined ? undefined : convert(v, entityUnit(hass, id));
+  };
+  const durMin = (key: string, id?: string) => inUnit(key, id, toMinutes);
+  const durHours = (key: string, id?: string) => inUnit(key, id, toHours);
+  const energyKWh = (key: string, id?: string) => inUnit(key, id, toKWh);
+  const powerW = (key: string, id?: string) => inUnit(key, id, toWatt);
   const n = (key: string, id?: string): number | undefined => {
     const v = num(hass, id);
     if (debug && id && hass.states[id] && v === undefined)
@@ -276,7 +292,7 @@ export function buildSaunaState(
   // value even while the sauna is off). When `time_to_ready` is absent (Harvia
   // sensor disabled, or the manual adapter) fall back to a local estimate from
   // the temperature trend (current → target at the current °C/min).
-  const timeToReady = n("timeToReady", e.timeToReady);
+  const timeToReady = durMin("timeToReady", e.timeToReady);
   let readyEtaMinutes: number | undefined;
   if (timeToReady !== undefined && timeToReady > 0) {
     readyEtaMinutes = Math.round(timeToReady);
@@ -338,7 +354,7 @@ export function buildSaunaState(
     targetTemp,
     tempUnit: haTempUnit,
     humidity: n("humidity", e.humidity),
-    remainingMinutes: n("remainingTime", e.remainingTime),
+    remainingMinutes: durMin("remainingTime", e.remainingTime),
     readyEtaMinutes,
     ready,
     readyAtIso: s("readyAt", e.readyAt),
@@ -352,7 +368,7 @@ export function buildSaunaState(
         : toKWh(energyRaw, entityUnit(hass, e.energy)),
     sessionsToday: n("sessionsToday", e.sessionsToday),
     sessionsWeek: n("sessionsWeek", e.sessionsWeek),
-    lastSessionEnergy: n("lastSessionEnergy", e.lastSessionEnergy),
+    lastSessionEnergy: energyKWh("lastSessionEnergy", e.lastSessionEnergy),
     recordsTotal: n("records", e.records),
     recordMaxTemp: attr("recordMaxTemp", e.records, "hottest_session_c"),
     recordDurationMin: attr(
@@ -376,12 +392,15 @@ export function buildSaunaState(
     steamActive: b("steam", e.steam),
     targetHumidity: n("targetHumidity", e.targetHumidity),
     aromaLevel: n("aromaLevelSet", e.aromaLevelSet),
-    sessionLength: n("sessionLength", e.sessionLength),
-    heatUpMinutes: n("heatUpTime", e.heatUpTime),
-    estimatedHeatUpMinutes: n("estimatedHeatUpTime", e.estimatedHeatUpTime),
-    lastSessionDuration: n("lastSessionDuration", e.lastSessionDuration),
+    sessionLength: durMin("sessionLength", e.sessionLength),
+    heatUpMinutes: durMin("heatUpTime", e.heatUpTime),
+    estimatedHeatUpMinutes: durMin(
+      "estimatedHeatUpTime",
+      e.estimatedHeatUpTime,
+    ),
+    lastSessionDuration: durMin("lastSessionDuration", e.lastSessionDuration),
     lastSessionMaxTemp: temp("lastSessionMaxTemp", e.lastSessionMaxTemp),
-    heaterPowerActual: n("heaterPowerActual", e.heaterPowerActual),
+    heaterPowerActual: powerW("heaterPowerActual", e.heaterPowerActual),
     mainSensorTemp: temp("mainSensorTemp", e.mainSensorTemp),
     extSensorTemp: temp("extSensorTemp", e.extSensorTemp),
     panelTemp: temp("panelTemp", e.panelTemp),
@@ -392,8 +411,8 @@ export function buildSaunaState(
     ph1RelayCounter: n("ph1RelayCounter", e.ph1RelayCounter),
     ph2RelayCounter: n("ph2RelayCounter", e.ph2RelayCounter),
     ph3RelayCounter: n("ph3RelayCounter", e.ph3RelayCounter),
-    totalHours: n("totalHours", e.totalHours),
-    totalBathingHours: n("totalBathingHours", e.totalBathingHours),
+    totalHours: durHours("totalHours", e.totalHours),
+    totalBathingHours: durHours("totalBathingHours", e.totalBathingHours),
     totalSessions: n("totalSessions", e.totalSessions),
     remoteAllowed: b("remoteAllowed", e.remoteAllowed),
     safetyRelay: b("safetyRelay", e.safetyRelay),

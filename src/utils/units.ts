@@ -72,6 +72,13 @@ export function toHours(value: number, unit?: string): number | undefined {
   return DURATION_TO_H[unit]?.(value);
 }
 
+/** Convert a duration reading to minutes from the unit it was reported in. */
+export function toMinutes(value: number, unit?: string): number | undefined {
+  if (unit === undefined) return value;
+  const hours = DURATION_TO_H[unit];
+  return hours === undefined ? undefined : hours(value) * 60;
+}
+
 /** An entity's unit_of_measurement, when it has one. */
 export function entityUnit(
   hass: Hass | undefined,

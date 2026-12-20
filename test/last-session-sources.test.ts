@@ -39,6 +39,8 @@ function makeHass(
     durationUpdated?: number;
     energyId?: string;
     energyUnit?: string;
+    lastEnergy?: string;
+    lastEnergyUnit?: string;
   } = {},
 ): Hass {
   const reg: Record<string, [string, string]> = {
@@ -69,7 +71,14 @@ function makeHass(
       attributes: {},
       last_updated: new Date(opts.durationUpdated ?? on).toISOString(),
     },
-    [LAST_ENERGY]: { entity_id: LAST_ENERGY, state: "6.0", attributes: {} },
+    [LAST_ENERGY]: {
+      entity_id: LAST_ENERGY,
+      state: opts.lastEnergy ?? "6.0",
+      attributes:
+        opts.lastEnergyUnit === undefined
+          ? {}
+          : { unit_of_measurement: opts.lastEnergyUnit },
+    },
     [COST]: { entity_id: COST, state: "100", attributes: {} },
   };
   const entities: Record<string, HassRegistryEntry> = {};
@@ -250,6 +259,7 @@ describe("last session sources", () => {
       energy: ENERGY,
       lastSessionEnergy: LAST_ENERGY,
     },
+    opts: Parameters<typeof makeHass>[1] = {},
   ): Promise<SaunaCard> {
     const card = new SaunaCard();
     card.setConfig({
@@ -260,7 +270,7 @@ describe("last session sources", () => {
     } as Partial<SaunaCardConfig>);
     document.body.appendChild(card);
     mounted.push(card);
-    card.hass = makeHass(callWS);
+    card.hass = makeHass(callWS, opts);
     await settle(card);
     return card;
   }
@@ -307,6 +317,23 @@ describe("last session sources", () => {
       expect(snapshot(card).end).toBeUndefined();
     });
   }
+
+  for (const [unit, value] of [
+    ["Wh", "6000"],
+    ["MWh", "0.006"],
+  ] as const)
+    it(`accepts the last session energy given in ${unit}`, async () => {
+      const ws = deferredEnergyWS();
+      const card = await mountWithoutLength(ws.callWS, undefined, {
+        lastEnergy: value,
+        lastEnergyUnit: unit,
+      });
+      ws.resolveEnergy({ change: 6 });
+      await settle(card);
+      // 6000 Wh and 0.006 MWh are the 6 kWh the statistics report.
+      expect(snapshot(card).start).toBe(on);
+      expect(snapshot(card).end).toBe(off);
+    });
 
   it("drops the energy check after a disconnection", async () => {
     const ws = deferredEnergyWS();

@@ -67,10 +67,8 @@ export function timeFigures(
 ): Array<PeriodStatQuery<TimeStatKey>> {
   const bathingId = state?.entities.totalBathingHours;
   const bathingValue = numericEntityState(hass, bathingId);
-  const bathingHours =
-    bathingValue === undefined
-      ? undefined
-      : toHours(bathingValue, entityUnit(hass, bathingId));
+  // SaunaState already holds it in hours: never convert a second time.
+  const bathingHours = state?.totalBathingHours;
   const figures: Array<PeriodStatQuery<TimeStatKey>> = [];
   for (const key of TIME_STAT_KEYS) {
     if (!visible.has(key)) continue;
