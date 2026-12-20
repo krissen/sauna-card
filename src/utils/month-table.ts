@@ -63,6 +63,9 @@ export interface MonthSource {
   statisticId?: string;
   /** Display units to request, keyed by unit class. */
   units?: Record<string, string>;
+  /** The own period sensor's entity id when one is configured: it is then the
+   * only source for the current month, even when it has no usable value. */
+  currentId?: string;
   /** The current month read directly, like the tile's own period sensor. */
   current?: number;
   /** Identity of the source's live value, so a moved total refetches. */
@@ -110,6 +113,7 @@ export function monthSources(
       statisticId,
       units,
       token: tokenOf(hass, statisticId),
+      currentId: own?.month,
       current: direct(own?.month, convert),
     };
   };
@@ -125,6 +129,7 @@ export function monthSources(
     cost: {
       statisticId: cost?.total,
       token: tokenOf(hass, cost?.total),
+      currentId: cost?.month,
       current: direct(cost?.month),
     },
     sauna_time: family(
@@ -203,9 +208,18 @@ export function buildMonthRows(
         rowFor(start).values[col] = v;
       }
     }
-    // The current month's own sensor wins, so its cell matches the tile. A
-    // negative cost is left out here too, like the cost tile.
-    if (
+    // The current month follows the tile's source rule: an own month sensor,
+    // once configured, is the only source for its cell. An unreadable,
+    // unconvertible or negative-cost value leaves the cell empty; the total's
+    // statistics are never borrowed for it. Without one, the statistic stands
+    // and a directly read value overrides it.
+    if (src.currentId !== undefined && currentStart !== undefined) {
+      const row = rowFor(currentStart);
+      delete row.values[col];
+      if (src.current !== undefined && !(col === "cost" && src.current < 0)) {
+        row.values[col] = src.current;
+      }
+    } else if (
       src.current !== undefined &&
       currentStart !== undefined &&
       !(col === "cost" && src.current < 0)
@@ -303,7 +317,12 @@ export class MonthTableController {
           months,
           ids,
           (Object.entries(sources) as Array<[string, MonthSource | undefined]>)
-            .map(([k, s]) => [k, s?.current ?? null, s?.token ?? null])
+            .map(([k, s]) => [
+              k,
+              s?.currentId ?? null,
+              s?.current ?? null,
+              s?.token ?? null,
+            ])
             .sort(),
         ])
       : undefined;
@@ -361,18 +380,27 @@ export class MonthTableController {
   }
 }
 
-/** The cost options for a table cell, matching the cost tiles. */
+/**
+ * The cost options for a table cell, matching the cost tiles. The currency is
+ * the unit of the entity the amount came from: the own month sensor in the
+ * current month when one is configured, else the total.
+ */
 export function monthCostOptions(
   hass: Hass | undefined,
   config: SaunaCardConfig,
   lang: string,
+  current = false,
 ): CostFormatOptions {
+  const cost = config.cost_entities;
   return {
     lang,
     currency: config.cost_currency,
     showCurrency: config.show_cost_currency,
     decimals: config.cost_decimals,
-    sensorUnit: entityUnit(hass, config.cost_entities?.total),
+    sensorUnit: entityUnit(
+      hass,
+      current ? (cost?.month ?? cost?.total) : cost?.total,
+    ),
     hassCurrency: hass?.config?.currency,
   };
 }

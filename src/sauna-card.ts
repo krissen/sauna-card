@@ -2372,7 +2372,7 @@ export class SaunaCard extends LitElement {
                     : nothing}
                 </th>
                 ${columns.map((c) => {
-                  const text = this._monthCell(c, r.values[c]);
+                  const text = this._monthCell(c, r.values[c], r.partial);
                   return html`<td
                     role="cell"
                     data-label=${text === undefined
@@ -2404,15 +2404,16 @@ export class SaunaCard extends LitElement {
   }
 
   /** One cell as its tile would show it, or undefined when there is no
-   * value. */
+   * value. The current month's cost is labelled with its own source. */
   private _monthCell(
     col: MonthColumnKey,
     v: number | undefined,
+    current: boolean,
   ): string | undefined {
     return formatMonthValue(col, v, {
       lang: this._lang,
       tr: this._t,
-      cost: monthCostOptions(this.hass, this._config, this._lang),
+      cost: monthCostOptions(this.hass, this._config, this._lang, current),
     });
   }
 

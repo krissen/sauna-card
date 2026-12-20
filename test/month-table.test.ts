@@ -885,11 +885,16 @@ describe("month table observer follows the element", () => {
       expect(await narrow(card)).toBe(true);
       widths(card, 500, 400); // would fit
       if (setting === "currency") {
+        // The own sensor has a unit, so make it unitless to see the HA currency.
+        const cost = card.hass!.states["sensor.cost"];
         card.hass = {
           ...card.hass!,
           config: { ...card.hass!.config, currency: "EUR" },
+          states: {
+            ...card.hass!.states,
+            "sensor.cost": { ...cost, attributes: {} },
+          },
         };
-        // The own sensor has a unit, so make it unitless to see the HA currency.
       } else {
         card.setConfig({
           ...CONFIG,
