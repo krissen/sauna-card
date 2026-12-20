@@ -6,6 +6,11 @@
 // window) lives here too, so the card has one owner per curve. No element
 // state lives here, so it is testable without the card.
 import { mergeHistory, thinTo, type TempSample } from "../graph-phase";
+import { FetchGate } from "./fetch-gate";
+
+/** How long after a failed backfill the curve asks again: the tracker's own
+ * revalidation pace. */
+const RETRY_MS = 5 * 60_000;
 
 /** Fetch states: not fetched, in progress, done. */
 type FetchState = "idle" | "pending" | "done";
@@ -30,6 +35,8 @@ export class PassHistory {
   // One number per fetch: a reply from an older fetch (after a reset, a new
   // identity or an earlier from) must not touch the state of a newer one.
   private _seq = 0;
+  /** When the next backfill attempt may start, counted from the last answer. */
+  private _gate = new FetchGate(RETRY_MS);
   private readonly _maxPoints: number;
   private readonly _onChange: boolean;
   private readonly _minGapMs: number;
@@ -63,6 +70,7 @@ export class PassHistory {
     if (identity !== this._identity) {
       this._identity = identity;
       this._seq++;
+      this._gate.reset();
       this._from = from;
       this._points = [];
       this._fetch = "idle";
@@ -79,6 +87,7 @@ export class PassHistory {
       this._fetch = "idle";
       this._fetchedFrom = undefined;
       this._seq++;
+      this._gate.reset();
     }
   }
 
@@ -106,14 +115,17 @@ export class PassHistory {
   /**
    * Backfill [from, now] once per identity when nothing is fetched yet. A reply
    * is merged only while the identity still holds, whether or not the caller
-   * shows the curve right now. An error or empty reply is not retried on every
-   * update: only a new identity or an earlier `from` tries again.
+   * shows the curve right now. An empty answer is final for the curve (the
+   * card's own samples keep filling it in), while a failed one is retried
+   * after the gate's interval, never on every update.
    */
   backfill(
     fetch: (from: number, to: number) => Promise<TempSample[]>,
     now: number,
   ): Promise<void> | undefined {
     if (this._fetch !== "idle" || this._from === undefined) return undefined;
+    if (!this._gate.mayAsk(now)) return undefined;
+    this._gate.asked();
     const from = this._from;
     const seq = ++this._seq;
     this._fetch = "pending";
@@ -121,6 +133,7 @@ export class PassHistory {
     return fetch(from, now)
       .then((remote) => {
         if (seq !== this._seq) return;
+        this._gate.settled(Date.now());
         this._fetch = "done";
         if (remote.length) {
           this._points = thinTo(
@@ -130,13 +143,18 @@ export class PassHistory {
         }
       })
       .catch(() => {
-        if (seq === this._seq) this._fetch = "done";
+        if (seq !== this._seq) return;
+        this._gate.settled(Date.now());
+        // An error is not an answer: ask again after the interval.
+        this._fetch = "idle";
+        this._fetchedFrom = undefined;
       });
   }
 
   /** Forget everything (the element was disconnected or re-pointed). */
   reset(): void {
     this._seq++;
+    this._gate.reset();
     this._identity = undefined;
     this._from = undefined;
     this._points = [];

@@ -1,10 +1,23 @@
 import { LitElement, html, css, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import type { CostEntities, Hass, SaunaBadgeConfig, TileEntry } from "./types";
+import type {
+  CostEntities,
+  Hass,
+  PeriodicEntities,
+  SaunaBadgeConfig,
+  TileEntry,
+} from "./types";
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
 import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
-import { renderCostEntities } from "./editor/cost-entities";
+import { AVERAGE_PERIOD_CHOICES, averageKeyOfItem } from "./utils/averages";
+import {
+  ENERGY_MAP_ROWS,
+  SESSION_MAP_ROWS,
+  TIME_MAP_ROWS,
+  renderCostEntities,
+  renderEntityMapSection,
+} from "./editor/cost-entities";
 import { renderTileList, tileListStyles } from "./editor/tile-list";
 import { tileEntry } from "./utils/tile-entries";
 
@@ -29,6 +42,7 @@ const LABEL_KEY: Record<string, string> = {
   cost_currency: "editor.cost_currency",
   show_cost_currency: "editor.show_cost_currency",
   cost_decimals: "editor.cost_decimals",
+  average_period: "editor.average_period",
   language: "editor.language",
 };
 
@@ -143,6 +157,20 @@ export class SaunaBadgeEditor extends LitElement {
       name: "scale",
       selector: { number: { min: 0.5, max: 3, step: 0.1, mode: "slider" } },
     });
+    if (this._hasAverageItem()) {
+      schema.push({
+        name: "average_period",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: AVERAGE_PERIOD_CHOICES.map((v) => ({
+              value: v,
+              label: t(`editor.average_${v}`, lang),
+            })),
+          },
+        },
+      });
+    }
     schema.push({ name: "cost_currency", selector: { text: {} } });
     schema.push({ name: "show_cost_currency", selector: { boolean: {} } });
     schema.push({
@@ -166,6 +194,19 @@ export class SaunaBadgeEditor extends LitElement {
     });
 
     return schema;
+  }
+
+  /** Whether the shown items include an average, so its period applies. */
+  private _hasAverageItem(): boolean {
+    const items =
+      this._config.content === "single"
+        ? [this._config.single_item]
+        : this._config.content === "row"
+          ? (this._config.items ?? [])
+          : [];
+    return items.some(
+      (k) => typeof k === "string" && averageKeyOfItem(k) !== undefined,
+    );
   }
 
   private _languageCodes(): string[] {
@@ -353,6 +394,45 @@ export class SaunaBadgeEditor extends LitElement {
     );
   }
 
+  private _setPeriodicEntities(
+    key: "session_entities" | "energy_entities" | "time_entities",
+    next: Record<string, string>,
+  ): void {
+    this._emit({
+      [key]: Object.keys(next).length ? (next as PeriodicEntities) : undefined,
+    } as Partial<SaunaBadgeConfig>);
+  }
+
+  private _periodicSections(): TemplateResult {
+    return html`${renderEntityMapSection({
+      titleKey: "editor.session_entities",
+      hintKey: "editor.session_entities_hint",
+      rows: SESSION_MAP_ROWS,
+      map: this._config.session_entities ?? {},
+      hass: this.hass,
+      lang: this._lang,
+      onChange: (next) => this._setPeriodicEntities("session_entities", next),
+    })}
+    ${renderEntityMapSection({
+      titleKey: "editor.energy_entities",
+      hintKey: "editor.energy_entities_hint",
+      rows: ENERGY_MAP_ROWS,
+      map: this._config.energy_entities ?? {},
+      hass: this.hass,
+      lang: this._lang,
+      onChange: (next) => this._setPeriodicEntities("energy_entities", next),
+    })}
+    ${renderEntityMapSection({
+      titleKey: "editor.time_entities",
+      hintKey: "editor.time_entities_hint",
+      rows: TIME_MAP_ROWS,
+      map: this._config.time_entities ?? {},
+      hass: this.hass,
+      lang: this._lang,
+      onChange: (next) => this._setPeriodicEntities("time_entities", next),
+    })}`;
+  }
+
   // ---- advanced section ----
 
   /** Folded-by-default section with the version banner toggle, debug toggle and
@@ -394,6 +474,7 @@ export class SaunaBadgeEditor extends LitElement {
         @value-changed=${this._valueChanged}
       ></ha-form>
       ${this._manualSection()} ${this._costSection()}
+      ${this._periodicSections()}
       <ha-form
         .hass=${this.hass}
         .data=${data}

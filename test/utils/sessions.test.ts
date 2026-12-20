@@ -1,12 +1,18 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import {
+  SESSION_FIGURE_PERIODS,
   SESSION_STAT_PERIODS,
-  SessionStatsController,
+  type SessionFigureKey,
   sessionEntityKey,
+  sessionFigureOfItem,
+  sessionFigures,
   sessionStatKeyOfItem,
   withSessions,
 } from "../../src/utils/sessions";
-import { STATISTIC_PERIODS } from "../../src/utils/statistics";
+import {
+  PeriodStatsController,
+  STATISTIC_PERIODS,
+} from "../../src/utils/statistics";
 import type { Hass, HassWsMessage, SaunaState } from "../../src/types";
 
 const RECORDS = "sensor.records";
@@ -71,7 +77,21 @@ function deferredWS(): {
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
-describe("sessionStatKeyOfItem", () => {
+const controller = (): PeriodStatsController<SessionFigureKey> =>
+  new PeriodStatsController<SessionFigureKey>(() => {});
+
+const sync = (
+  c: PeriodStatsController<SessionFigureKey>,
+  hass: Hass,
+  state: SaunaState | null,
+  visible: Iterable<SessionFigureKey>,
+  own?: Record<string, string>,
+  at = now,
+): void => {
+  c.sync(hass, sessionFigures(hass, state, new Set(visible), own), at);
+};
+
+describe("sessionStatKeyOfItem / sessionFigureOfItem", () => {
   it("maps the statistics-backed items, including the old records name", () => {
     expect(sessionStatKeyOfItem("sessions_month")).toBe("month");
     expect(sessionStatKeyOfItem("sessions_year")).toBe("year");
@@ -82,15 +102,15 @@ describe("sessionStatKeyOfItem", () => {
     expect(sessionStatKeyOfItem("records")).toBe("total");
   });
 
-  it("returns nothing for items that do not read statistics", () => {
-    for (const k of [
-      "sessions",
-      "sessions_week",
-      "humidity",
-      "total_sessions",
-      undefined,
-    ]) {
-      expect(sessionStatKeyOfItem(k)).toBeUndefined();
+  it("adds today and this week for the figure", () => {
+    expect(sessionFigureOfItem("sessions")).toBe("today");
+    expect(sessionFigureOfItem("sessions_week")).toBe("week");
+    expect(sessionFigureOfItem("sessions_month")).toBe("month");
+  });
+
+  it("returns nothing for items that are not session counts", () => {
+    for (const k of ["humidity", "total_sessions", "energy_week", undefined]) {
+      expect(sessionFigureOfItem(k)).toBeUndefined();
     }
   });
 
@@ -110,18 +130,138 @@ describe("sessionStatKeyOfItem", () => {
       expect(SESSION_STAT_PERIODS[k]).toBe(STATISTIC_PERIODS[k]);
     }
   });
+
+  it("reads today as a calendar day and this week as a week", () => {
+    expect(SESSION_FIGURE_PERIODS.today).toEqual({ calendar: "day" });
+    expect(SESSION_FIGURE_PERIODS.week).toEqual({ calendar: "week" });
+  });
 });
 
-describe("SessionStatsController", () => {
+describe("sessionFigures", () => {
+  it("reads the records sensor for the visible figures only", () => {
+    const figures = sessionFigures(
+      hassWith(undefined, "42"),
+      stateWith(),
+      new Set(["month"]),
+      undefined,
+    );
+    expect(figures).toEqual([
+      {
+        key: "month",
+        statisticId: RECORDS,
+        period: { calendar: "month" },
+        token: "42",
+        source: RECORDS,
+        value: undefined,
+      },
+    ]);
+  });
+
+  it("asks for the total without a period, and points it at the records sensor", () => {
+    const figures = sessionFigures(
+      hassWith(undefined, "42"),
+      stateWith(),
+      new Set(["total"]),
+      undefined,
+    );
+    expect(figures[0]).toMatchObject({
+      key: "total",
+      statisticId: RECORDS,
+      period: { all: true },
+      source: RECORDS,
+    });
+  });
+
+  it("shows today and this week from the integration by default", () => {
+    const state = stateWith({
+      sessionsToday: 1,
+      sessionsWeek: 3,
+      entities: { sessionsToday: "sensor.today", sessionsWeek: "sensor.week" },
+    });
+    const figures = sessionFigures(
+      hassWith(undefined, "42"),
+      state,
+      new Set(["today", "week"]),
+      undefined,
+    );
+    expect(figures).toEqual([
+      {
+        key: "today",
+        period: { calendar: "day" },
+        source: "sensor.today",
+        value: 1,
+      },
+      {
+        key: "week",
+        period: { calendar: "week" },
+        source: "sensor.week",
+        value: 3,
+      },
+    ]);
+  });
+
+  it("prefers an own sensor for a period", () => {
+    const figures = sessionFigures(
+      hassWith(undefined, "42"),
+      stateWith(),
+      new Set(["month", "today"]),
+      { month: "sensor.own_month", today: "sensor.own_today" },
+    );
+    expect(figures).toEqual([
+      {
+        key: "today",
+        period: { calendar: "day" },
+        source: "sensor.own_today",
+        value: undefined,
+      },
+      {
+        key: "month",
+        period: { calendar: "month" },
+        source: "sensor.own_month",
+        value: undefined,
+      },
+    ]);
+  });
+
+  it("reads the own total's statistics and never the integration's", () => {
+    const hass = {
+      ...hassWith(undefined, "42"),
+      states: {
+        [RECORDS]: { entity_id: RECORDS, state: "42", attributes: {} },
+        "sensor.own_total": {
+          entity_id: "sensor.own_total",
+          state: "99",
+          attributes: {},
+        },
+      },
+    } as unknown as Hass;
+    const state = stateWith({ totalSessions: 100, sessionsWeek: 3 });
+    const figures = sessionFigures(hass, state, new Set(["week", "total"]), {
+      total: "sensor.own_total",
+    });
+    expect(figures).toEqual([
+      {
+        key: "week",
+        statisticId: "sensor.own_total",
+        period: { calendar: "week" },
+        token: "99",
+        source: "sensor.own_total",
+      },
+      {
+        key: "total",
+        period: { all: true },
+        source: "sensor.own_total",
+        value: 99,
+      },
+    ]);
+  });
+});
+
+describe("PeriodStatsController with the session figures", () => {
   it("fetches only the visible figures, one request each", () => {
     const ws = deferredWS();
-    const c = new SessionStatsController(() => {});
-    c.sync(
-      hassWith(ws.callWS, "42"),
-      stateWith(),
-      new Set(["month", "year"]),
-      now,
-    );
+    const c = controller();
+    sync(c, hassWith(ws.callWS, "42"), stateWith(), ["month", "year"]);
     expect(ws.messages).toHaveLength(2);
     expect(ws.messages[0]).toMatchObject({
       type: "recorder/statistic_during_period",
@@ -133,194 +273,120 @@ describe("SessionStatsController", () => {
     c.dispose();
   });
 
-  it("asks for the whole range (no period) for the total", () => {
-    const ws = deferredWS();
-    const c = new SessionStatsController(() => {});
-    c.sync(hassWith(ws.callWS, "42"), stateWith(), new Set(["total"]), now);
-    expect(ws.messages).toEqual([
-      {
-        type: "recorder/statistic_during_period",
-        statistic_id: RECORDS,
-        types: ["change"],
-      },
-    ]);
-    c.dispose();
-  });
-
-  it("does not fetch the total when the integration has a lifetime counter", () => {
-    const ws = deferredWS();
-    const c = new SessionStatsController(() => {});
-    c.sync(
-      hassWith(ws.callWS, "42"),
-      stateWith({ totalSessions: 100 }),
-      new Set(["total"]),
-      now,
-    );
-    expect(ws.messages).toHaveLength(0);
-    c.dispose();
-  });
-
-  it("makes no request for a hidden figure", () => {
-    const ws = deferredWS();
-    const c = new SessionStatsController(() => {});
-    c.sync(hassWith(ws.callWS, "42"), stateWith(), new Set(), now);
-    expect(ws.messages).toHaveLength(0);
-    c.dispose();
-  });
-
-  it("makes no request without a readable records sensor", () => {
-    const ws = deferredWS();
-    const c = new SessionStatsController(() => {});
-    c.sync(
-      hassWith(ws.callWS),
-      stateWith({ entities: {} }),
-      new Set(["month"]),
-      now,
-    );
-    c.sync(
-      hassWith(ws.callWS, "unavailable"),
-      stateWith(),
-      new Set(["month"]),
-      now,
-    );
-    c.sync(hassWith(undefined, "42"), stateWith(), new Set(["month"]), now);
-    expect(ws.messages).toHaveLength(0);
-    c.dispose();
-  });
-
   it("exposes readable answers, keeps a real zero, and hides missing or failed ones", async () => {
     const ws = deferredWS();
-    const c = new SessionStatsController(() => {});
-    c.sync(
-      hassWith(ws.callWS, "42"),
-      stateWith(),
-      new Set(["month", "year", "total"]),
-      now,
-    );
+    const c = controller();
+    sync(c, hassWith(ws.callWS, "42"), stateWith(), ["month", "year", "total"]);
     ws.resolve(0, { change: 0 });
     ws.resolve(1, { change: null });
     ws.reject(2, new Error("boom"));
     await flush();
-    expect(c.snapshot.stats).toEqual({ month: 0 });
+    expect(c.snapshot.values).toEqual({ month: 0 });
+    // Only the figure that can show exposes its source.
+    expect(c.snapshot.entities).toEqual({ month: RECORDS });
     c.dispose();
   });
 
   it("refetches once when the records sensor changes, not on every update", async () => {
     const ws = deferredWS();
-    const c = new SessionStatsController(() => {});
-    c.sync(hassWith(ws.callWS, "42"), stateWith(), new Set(["month"]), now);
+    const c = controller();
+    sync(c, hassWith(ws.callWS, "42"), stateWith(), ["month"]);
     ws.resolve(0, { change: 5 });
     await flush();
-    // Same value again: nothing new goes out.
-    c.sync(hassWith(ws.callWS, "42"), stateWith(), new Set(["month"]), now + 1);
+    sync(
+      c,
+      hassWith(ws.callWS, "42"),
+      stateWith(),
+      ["month"],
+      undefined,
+      now + 1,
+    );
     expect(ws.messages).toHaveLength(1);
-    // A finished session: one new request after the throttle, with the new token.
-    c.sync(
+    sync(
+      c,
       hassWith(ws.callWS, "43"),
       stateWith(),
-      new Set(["month"]),
+      ["month"],
+      undefined,
       now + 10_000,
     );
     expect(ws.messages).toHaveLength(2);
     ws.resolve(1, { change: 6 });
     await flush();
-    expect(c.snapshot.stats).toEqual({ month: 6 });
+    expect(c.snapshot.values).toEqual({ month: 6 });
+    c.dispose();
+  });
+
+  it("clears a figure that leaves the screen", async () => {
+    const ws = deferredWS();
+    const c = controller();
+    sync(c, hassWith(ws.callWS, "42"), stateWith(), ["month"]);
+    ws.resolve(0, { change: 5 });
+    await flush();
+    expect(c.snapshot.values.month).toBe(5);
+    sync(c, hassWith(ws.callWS, "42"), stateWith(), []);
+    expect(c.snapshot.values.month).toBeUndefined();
     c.dispose();
   });
 
   it("stops fetching after dispose", () => {
     const ws = deferredWS();
-    const c = new SessionStatsController(() => {});
+    const c = controller();
     c.dispose();
-    c.sync(hassWith(ws.callWS, "42"), stateWith(), new Set(["month"]), now);
+    sync(c, hassWith(ws.callWS, "42"), stateWith(), ["month"]);
     expect(ws.messages).toHaveLength(0);
-  });
-
-  it("points month and year at the records sensor", () => {
-    const ws = deferredWS();
-    const c = new SessionStatsController(() => {});
-    c.sync(
-      hassWith(ws.callWS, "42"),
-      stateWith(),
-      new Set(["month", "year"]),
-      now,
-    );
-    expect(c.snapshot.entities).toEqual({
-      sessionsMonth: RECORDS,
-      sessionsYear: RECORDS,
-    });
-    c.dispose();
-  });
-
-  it("points the total at the records sensor when there is no lifetime counter", () => {
-    const ws = deferredWS();
-    const c = new SessionStatsController(() => {});
-    c.sync(hassWith(ws.callWS, "42"), stateWith(), new Set(["total"]), now);
-    expect(c.snapshot.entities).toEqual({ sessionsTotal: RECORDS });
-    c.dispose();
-  });
-
-  it("points the total at the lifetime counter when there is one", () => {
-    const ws = deferredWS();
-    const c = new SessionStatsController(() => {});
-    c.sync(
-      hassWith(ws.callWS, "42"),
-      stateWith({
-        totalSessions: 100,
-        entities: { records: RECORDS, totalSessions: "sensor.lifetime" },
-      }),
-      new Set(["total"]),
-      now,
-    );
-    expect(c.snapshot.entities).toEqual({ sessionsTotal: "sensor.lifetime" });
-    c.dispose();
-  });
-
-  it("resolves a lifetime counter even when records is not mapped", () => {
-    const c = new SessionStatsController(() => {});
-    c.sync(
-      undefined,
-      stateWith({
-        totalSessions: 100,
-        entities: { totalSessions: "sensor.lifetime" },
-      }),
-      new Set(["total"]),
-      now,
-    );
-    expect(c.snapshot.entities).toEqual({ sessionsTotal: "sensor.lifetime" });
-    c.dispose();
-  });
-
-  it("resolves nothing for a hidden figure", () => {
-    const ws = deferredWS();
-    const c = new SessionStatsController(() => {});
-    c.sync(hassWith(ws.callWS, "42"), stateWith(), new Set(), now);
-    expect(c.snapshot.entities).toEqual({});
-    c.dispose();
   });
 });
 
 describe("sessionEntityKey", () => {
   it("names the source key per figure", () => {
+    expect(sessionEntityKey("today")).toBe("sessionsToday");
+    expect(sessionEntityKey("week")).toBe("sessionsWeek");
     expect(sessionEntityKey("month")).toBe("sessionsMonth");
-    expect(sessionEntityKey("year")).toBe("sessionsYear");
+    expect(sessionEntityKey("7d")).toBe("sessions7d");
     expect(sessionEntityKey("total")).toBe("sessionsTotal");
   });
 });
 
 describe("withSessions", () => {
+  const snapshot = (
+    values: Partial<Record<SessionFigureKey, number>>,
+    entities: Partial<Record<SessionFigureKey, string>> = {},
+  ): {
+    values: Partial<Record<SessionFigureKey, number>>;
+    entities: Partial<Record<SessionFigureKey, string>>;
+  } => ({ values, entities });
+
   it("folds the statistics onto the state without touching the rest", () => {
     const s = stateWith({ sessionsToday: 1, recordsTotal: 42 });
     expect(
-      withSessions(s, {
-        stats: { month: 5 },
-        entities: { sessionsTotal: "sensor.lifetime" },
-      }),
+      withSessions(s, snapshot({ month: 5 }, { total: "sensor.lifetime" })),
     ).toMatchObject({
       sessionsToday: 1,
       recordsTotal: 42,
       sessionStats: { month: 5 },
-      entities: { records: RECORDS, sessionsTotal: "sensor.lifetime" },
+      sessionsTotal: 42,
+      entities: { records: RECORDS, sessionsTotal: RECORDS },
     });
+  });
+
+  it("keeps the lifetime counter over the statistics", () => {
+    const s = stateWith({ totalSessions: 100, recordsTotal: 42 });
+    expect(withSessions(s, snapshot({ total: 150 })).sessionsTotal).toBe(100);
+  });
+
+  it("shows only the own total when one is chosen", () => {
+    const s = stateWith({ totalSessions: 100, recordsTotal: 42 });
+    const out = withSessions(s, snapshot({ total: 99 }), {
+      total: "sensor.own",
+    });
+    expect(out.sessionsTotal).toBe(99);
+    expect(out.entities.sessionsTotal).toBe("sensor.own");
+  });
+
+  it("mixes nothing from the integration into today with an own total", () => {
+    const s = stateWith({ sessionsToday: 1 });
+    const out = withSessions(s, snapshot({}), { total: "sensor.own" });
+    expect(out.sessionsToday).toBeUndefined();
   });
 });

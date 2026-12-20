@@ -2,7 +2,9 @@ import { describe, it, expect } from "vitest";
 import { BADGE_ITEMS, BADGE_ITEM_KEYS, isBadgeItemKey } from "../src/status";
 import { HARVIA_ENTITIES } from "../src/adapters/harvia";
 import { COST_KEYS, costEntityKey } from "../src/utils/costs";
-import { SESSION_STAT_KEYS, sessionEntityKey } from "../src/utils/sessions";
+import { SESSION_FIGURE_KEYS, sessionEntityKey } from "../src/utils/sessions";
+import { ENERGY_STAT_KEYS, energyEntityKey } from "../src/utils/energy";
+import { TIME_STAT_KEYS, timeEntityKey } from "../src/utils/time";
 import type { SaunaState } from "../src/types";
 
 // Identity translate: returns the key, so on/off assertions read "common.on".
@@ -179,14 +181,29 @@ describe("status item catalog", () => {
   // resolves (HARVIA_ENTITIES), a cost item's key the cost layer fills in
   // (costStart, costWeek, …), or a session key the session layer fills in
   // (sessionsMonth, …); a typo would silently make a readout dead.
-  it("maps every item to a resolvable entity key", () => {
+  it("maps every item to a resolvable entity key, or is derived", () => {
     const valid = new Set([
       ...Object.keys(HARVIA_ENTITIES),
       ...COST_KEYS.map(costEntityKey),
-      ...SESSION_STAT_KEYS.map(sessionEntityKey),
+      ...SESSION_FIGURE_KEYS.map(sessionEntityKey),
+      ...ENERGY_STAT_KEYS.map(energyEntityKey),
+      ...TIME_STAT_KEYS.map(timeEntityKey),
+    ]);
+    // Derived items have no single backing entity to open.
+    const derived = new Set([
+      "average_length",
+      "average_energy",
+      "average_cost",
+      "last_session_start",
+      "last_session_end",
+      "last_session_cost",
     ]);
     for (const k of BADGE_ITEM_KEYS) {
       const ek = BADGE_ITEMS[k].entityKey;
+      if (derived.has(k)) {
+        expect(ek, `${k} is derived`).toBeUndefined();
+        continue;
+      }
       expect(ek, `${k} should have an entityKey`).toBeTruthy();
       expect(valid.has(ek as string), `${k} → ${ek} unknown`).toBe(true);
     }

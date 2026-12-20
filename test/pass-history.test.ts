@@ -216,3 +216,45 @@ describe("PassHistory sampling", () => {
     ]);
   });
 });
+
+describe("PassHistory answer gate", () => {
+  for (const first of ["value", "empty", "error"] as const)
+    for (const second of ["value", "empty", "error"] as const)
+      it(`first ${first} × second ${second}`, async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(T));
+        try {
+          const answers = [first, second];
+          let calls = 0;
+          const fetch = (): Promise<TempSample[]> => {
+            calls++;
+            const a = answers.shift() ?? "empty";
+            if (a === "error") return Promise.reject(new Error("boom"));
+            if (a === "empty") return Promise.resolve([]);
+            return Promise.resolve(reply(T));
+          };
+          const h = new PassHistory();
+          h.open(A, T);
+          void h.backfill(fetch, T);
+          await flush();
+          // 20 attempts inside the wait: nothing extra.
+          for (let i = 0; i < 20; i++) void h.backfill(fetch, T + MIN);
+          expect(calls).toBe(1);
+          // Exactly one after the interval (an error is not an answer).
+          void h.backfill(fetch, T + 5 * MIN);
+          await flush();
+          expect(calls).toBe(first === "error" ? 2 : 1);
+          // A known value is never lost by an empty or failed answer, and a
+          // retry that succeeds fills the curve.
+          expect(h.points).toEqual(
+            first === "value" || (first === "error" && second === "value")
+              ? reply(T)
+              : [],
+          );
+          // An empty answer is final for the curve: own samples fill in.
+          if (first !== "error") expect(h.fetchState).toBe("done");
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+});

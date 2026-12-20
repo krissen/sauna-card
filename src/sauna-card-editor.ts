@@ -3,6 +3,7 @@ import { property, state } from "lit/decorators.js";
 import type {
   CostEntities,
   Hass,
+  PeriodicEntities,
   SaunaCardConfig,
   SaunaLayout,
   TileEntry,
@@ -12,10 +13,17 @@ import { isBadgeItemKey, type BadgeItemKey } from "./status";
 import { DEFAULT_DASHBOARD_TILES, DEFAULT_COMPACT_SLOTS } from "./sauna-card";
 import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
-import { renderCostEntities } from "./editor/cost-entities";
+import {
+  ENERGY_MAP_ROWS,
+  SESSION_MAP_ROWS,
+  TIME_MAP_ROWS,
+  renderCostEntities,
+  renderEntityMapSection,
+} from "./editor/cost-entities";
 import { renderTileList, tileListStyles } from "./editor/tile-list";
 import { isCustomTile } from "./utils/tile-entries";
 import { hassTempUnit } from "./utils/temperature";
+import { AVERAGE_PERIOD_CHOICES, averageKeyOfItem } from "./utils/averages";
 
 interface SchemaItem {
   name: string;
@@ -45,6 +53,7 @@ const LABEL_KEY: Record<string, string> = {
   cost_currency: "editor.cost_currency",
   show_cost_currency: "editor.show_cost_currency",
   cost_decimals: "editor.cost_decimals",
+  average_period: "editor.average_period",
   language: "editor.language",
 };
 
@@ -259,6 +268,22 @@ export class SaunaCardEditor extends LitElement {
             { name: "include_heat_up", selector: { boolean: {} } },
           ]),
       { name: "tap_more_info", selector: { boolean: {} } },
+      ...(this._hasAverageItem()
+        ? [
+            {
+              name: "average_period",
+              selector: {
+                select: {
+                  mode: "dropdown",
+                  options: AVERAGE_PERIOD_CHOICES.map((v) => ({
+                    value: v,
+                    label: t(`editor.average_${v}`, lang),
+                  })),
+                },
+              },
+            },
+          ]
+        : []),
       { name: "cost_currency", selector: { text: {} } },
       { name: "show_cost_currency", selector: { boolean: {} } },
       {
@@ -281,6 +306,21 @@ export class SaunaCardEditor extends LitElement {
         },
       },
     ];
+  }
+
+  /** Whether any layout's list holds an average item, so its period applies. */
+  private _hasAverageItem(): boolean {
+    const items = [
+      ...(this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES),
+      ...(this._config.hero_items ?? []),
+      ...Object.values({
+        ...DEFAULT_COMPACT_SLOTS,
+        ...this._config.compact_slots,
+      }),
+    ];
+    return items.some(
+      (k) => typeof k === "string" && averageKeyOfItem(k) !== undefined,
+    );
   }
 
   private _languageCodes(): string[] {
@@ -542,6 +582,47 @@ export class SaunaCardEditor extends LitElement {
     );
   }
 
+  // ---- own sensors for sessions, energy and time ----
+
+  private _setPeriodicEntities(
+    key: "session_entities" | "energy_entities" | "time_entities",
+    next: Record<string, string>,
+  ): void {
+    this._emit({
+      [key]: Object.keys(next).length ? (next as PeriodicEntities) : undefined,
+    } as Partial<SaunaCardConfig>);
+  }
+
+  private _periodicSections(): TemplateResult {
+    return html`${renderEntityMapSection({
+      titleKey: "editor.session_entities",
+      hintKey: "editor.session_entities_hint",
+      rows: SESSION_MAP_ROWS,
+      map: this._config.session_entities ?? {},
+      hass: this.hass,
+      lang: this._lang,
+      onChange: (next) => this._setPeriodicEntities("session_entities", next),
+    })}
+    ${renderEntityMapSection({
+      titleKey: "editor.energy_entities",
+      hintKey: "editor.energy_entities_hint",
+      rows: ENERGY_MAP_ROWS,
+      map: this._config.energy_entities ?? {},
+      hass: this.hass,
+      lang: this._lang,
+      onChange: (next) => this._setPeriodicEntities("energy_entities", next),
+    })}
+    ${renderEntityMapSection({
+      titleKey: "editor.time_entities",
+      hintKey: "editor.time_entities_hint",
+      rows: TIME_MAP_ROWS,
+      map: this._config.time_entities ?? {},
+      hass: this.hass,
+      lang: this._lang,
+      onChange: (next) => this._setPeriodicEntities("time_entities", next),
+    })}`;
+  }
+
   private _tilesSection(): TemplateResult | typeof nothing {
     const spec = this._activeSpec;
     if (!spec) return nothing;
@@ -640,6 +721,7 @@ export class SaunaCardEditor extends LitElement {
         @value-changed=${this._valueChanged}
       ></ha-form>
       ${this._manualSection()} ${this._costSection()}
+      ${this._periodicSections()}
       <ha-form
         .hass=${this.hass}
         .data=${data}

@@ -10,6 +10,7 @@
 // `{ change?: number | null, mean?, min?, max? }`.
 
 import type { Hass, HassWsMessage } from "../types";
+import { zonedParts, zonedTimeToUtc } from "./time-zone";
 
 /**
  * A period to aggregate over: a local calendar period, a rolling window, or the
@@ -17,9 +18,10 @@ import type { Hass, HassWsMessage } from "../types";
  * recorder sums since statistics began).
  */
 export type StatisticPeriod =
-  | { calendar: "week" | "month" | "year" }
+  | { calendar: "day" | "week" | "month" | "year" }
   | { days: number }
-  | { all: true };
+  | { all: true }
+  | { fixed: { start: number; end?: number } };
 
 /**
  * The calendar and rolling periods offered to statistic-backed items, by short
@@ -44,16 +46,27 @@ export type StatisticPeriodKey = keyof typeof STATISTIC_PERIODS;
 export function statisticRequest(
   statisticId: string,
   period: StatisticPeriod,
+  units?: Record<string, string>,
 ): HassWsMessage {
   return {
     type: "recorder/statistic_during_period",
     statistic_id: statisticId,
     types: ["change"],
+    ...(units ? { units } : {}),
     ...("calendar" in period
       ? { calendar: { period: period.calendar } }
       : "days" in period
         ? { rolling_window: { duration: { days: period.days } } }
-        : {}),
+        : "fixed" in period
+          ? {
+              fixed_period: {
+                start_time: new Date(period.fixed.start).toISOString(),
+                ...(period.fixed.end !== undefined
+                  ? { end_time: new Date(period.fixed.end).toISOString() }
+                  : {}),
+              },
+            }
+          : {}),
   };
 }
 
@@ -77,12 +90,13 @@ export async function fetchStatisticChange(
   hass: Hass | undefined,
   statisticId: string,
   period: StatisticPeriod,
+  units?: Record<string, string>,
 ): Promise<StatisticChange> {
   if (!hass?.callWS) return { status: "error" };
   let res: { change?: number | null } | undefined;
   try {
     res = await hass.callWS<{ change?: number | null } | undefined>(
-      statisticRequest(statisticId, period),
+      statisticRequest(statisticId, period, units),
     );
   } catch {
     return { status: "error" };
@@ -112,47 +126,18 @@ export function periodKey(
 ): string {
   if ("all" in period) return "all";
   if ("days" in period) return `rolling:${period.days}`;
-  const { year, month, day } = zonedDate(now, timeZone);
+  if ("fixed" in period)
+    return `fixed:${period.fixed.start}:${period.fixed.end ?? ""}`;
+  const { year, month, day } = zonedParts(now, timeZone);
   if (period.calendar === "year") return `year:${year}`;
   // 0-based month, like Date.getMonth(), so the key format is unchanged.
   if (period.calendar === "month") return `month:${year}-${month - 1}`;
+  if (period.calendar === "day") return `day:${year}-${month - 1}-${day}`;
   // Week: Monday-based, matching the recorder (`weekday()` in statistics.py and
   // WEEKDAYS[0] == "mon" as resolve_period's default).
   const d = new Date(Date.UTC(year, month - 1, day));
   d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
   return `week:${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`;
-}
-
-/** The calendar date `now` has in a time zone (the browser's when absent or
- * invalid). */
-function zonedDate(
-  now: Date,
-  timeZone?: string,
-): { year: number; month: number; day: number } {
-  const opts: Intl.DateTimeFormatOptions = {
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-  };
-  let fmt: Intl.DateTimeFormat;
-  try {
-    fmt = new Intl.DateTimeFormat(
-      "en-US",
-      timeZone ? { ...opts, timeZone } : opts,
-    );
-  } catch {
-    // An invalid IANA name must not break the card: use the browser's zone.
-    fmt = new Intl.DateTimeFormat("en-US", opts);
-  }
-  const parts: Record<string, string> = {};
-  for (const p of fmt.formatToParts(now)) {
-    if (p.type !== "literal") parts[p.type] = p.value;
-  }
-  return {
-    year: Number(parts.year),
-    month: Number(parts.month),
-    day: Number(parts.day),
-  };
 }
 
 /** What one tracker slot should show. */
@@ -164,6 +149,15 @@ export interface StatisticQuery {
    * fetched again; when it does not, a request already made is reused.
    */
   token?: string;
+  /**
+   * Display units to request, keyed by unit class (e.g. `{ energy: "kWh" }`).
+   * The recorder converts the answer to them, so a sensor in Wh or MWh still
+   * reads correctly. Verified in HA core: `recorder/statistic_during_period`
+   * takes `units` (recorder/websocket_api.py, UNIT_SCHEMA) and
+   * `statistic_during_period` converts the change to the requested unit of its
+   * unit class (recorder/statistics.py, _get_statistic_to_display_unit_converter).
+   */
+  units?: Record<string, string>;
 }
 
 export interface StatisticTrackerOptions {
@@ -340,6 +334,7 @@ export class StatisticTracker {
       hass,
       slot.query.statisticId,
       slot.query.period,
+      slot.query.units,
     ).then((v) => {
       if (slot.inflight !== rk) return;
       slot.inflight = undefined;
@@ -391,5 +386,335 @@ export class StatisticTracker {
       slot.fired = undefined;
       this._maybeFetch(slotId, slot, Date.now());
     }, this._refreshInterval);
+  }
+}
+
+/**
+ * One figure a controller should keep: a slot key, the statistic to read and
+ * how. Figures that are not on screen are simply not passed.
+ */
+export interface PeriodStatQuery<K extends string> {
+  key: K;
+  /** The statistic to read; omit to register only the source entity (the
+   * figure then shows another value, such as a lifetime counter). */
+  statisticId?: string;
+  period: StatisticPeriod;
+  /** Extra identity, such as a sensor value that moved. */
+  token?: string;
+  /** Display units to request, keyed by unit class (e.g. `{ energy: "kWh" }`). */
+  units?: Record<string, string>;
+  /** Source entity exposed for more-info while the figure is shown. */
+  source?: string;
+  /** A value read straight from `source`, shown when no statistic answers
+   * (an own period sensor, or the integration's last fallback). */
+  value?: number;
+}
+
+export interface PeriodStatsSnapshot<K extends string> {
+  values: Partial<Record<K, number>>;
+  entities: Partial<Record<K, string>>;
+}
+
+/**
+ * Keeps a set of statistics figures up to date, one StatisticTracker slot per
+ * key: only the figures passed in sync() are fetched, at most one request per
+ * slot and change, and each figure's source entity is exposed for more-info.
+ * Feature modules (sessions, energy) build the queries and fold the snapshot
+ * into SaunaState, so they share this controller instead of copying it.
+ */
+export class PeriodStatsController<K extends string> {
+  private _tracker: StatisticTracker;
+  private _queries = new Map<K, PeriodStatQuery<K>>();
+  private _snapshot: PeriodStatsSnapshot<K> = { values: {}, entities: {} };
+
+  constructor(private _onUpdate: () => void) {
+    this._tracker = new StatisticTracker(() => {
+      this._recompute();
+      this._onUpdate();
+    });
+  }
+
+  get snapshot(): PeriodStatsSnapshot<K> {
+    return this._snapshot;
+  }
+
+  get disposed(): boolean {
+    return this._tracker.disposed;
+  }
+
+  /** Point the slots at the figures on screen (called on every hass update). */
+  sync(
+    hass: Hass | undefined,
+    queries: readonly PeriodStatQuery<K>[],
+    now = Date.now(),
+  ): void {
+    const next = new Map<K, PeriodStatQuery<K>>();
+    for (const q of queries) next.set(q.key, q);
+    // Clear a slot that left the screen, so its value cannot linger.
+    for (const key of this._queries.keys()) {
+      if (!next.has(key)) this._tracker.sync(hass, key, undefined, now);
+    }
+    for (const q of queries) {
+      this._tracker.sync(
+        hass,
+        q.key,
+        q.statisticId === undefined
+          ? undefined
+          : {
+              statisticId: q.statisticId,
+              period: q.period,
+              token: q.token,
+              units: q.units,
+            },
+        now,
+      );
+    }
+    this._queries = next;
+    this._recompute();
+  }
+
+  dispose(): void {
+    this._tracker.dispose();
+  }
+
+  private _recompute(): void {
+    const values: Partial<Record<K, number>> = {};
+    const entities: Partial<Record<K, string>> = {};
+    for (const [key, q] of this._queries) {
+      // A statistic answer wins over the figure's direct fallback; a real
+      // zero is kept.
+      const v = this._tracker.value(key) ?? q.value;
+      if (v !== undefined) values[key] = v;
+      // Expose the source only for a figure that can show, like the costs.
+      if (v !== undefined && q.source) entities[key] = q.source;
+    }
+    this._snapshot = { values, entities };
+  }
+}
+
+const HOUR_MS = 3600_000;
+
+/** The local midnight after the day `ts` is in (DST and month lengths safe). */
+function nextDayStart(ts: number, timeZone?: string): number {
+  const p = zonedParts(ts, timeZone);
+  return zonedTimeToUtc(p.year, p.month, p.day + 1, 0, 0, 0, timeZone);
+}
+
+/** The local first midnight of the month after `ts`'s month. */
+function nextMonthStart(ts: number, timeZone?: string): number {
+  const p = zonedParts(ts, timeZone);
+  return zonedTimeToUtc(p.year, p.month + 1, 1, 0, 0, 0, timeZone);
+}
+
+/**
+ * The first moment of a period, in local time, or undefined for a period with
+ * no start (the whole range). Fixed periods return their own start.
+ */
+export function periodStart(
+  period: StatisticPeriod,
+  now: number,
+  timeZone?: string,
+): number | undefined {
+  if ("all" in period) return undefined;
+  if ("fixed" in period) return period.fixed.start;
+  if ("days" in period) return now - period.days * 86_400_000;
+  const { year, month, day } = zonedParts(now, timeZone);
+  if (period.calendar === "year") {
+    return zonedTimeToUtc(year, 1, 1, 0, 0, 0, timeZone);
+  }
+  if (period.calendar === "month") {
+    return zonedTimeToUtc(year, month, 1, 0, 0, 0, timeZone);
+  }
+  if (period.calendar === "day") {
+    return zonedTimeToUtc(year, month, day, 0, 0, 0, timeZone);
+  }
+  // Week: the Monday of the zoned calendar date.
+  const d = new Date(Date.UTC(year, month - 1, day));
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return zonedTimeToUtc(
+    d.getUTCFullYear(),
+    d.getUTCMonth() + 1,
+    d.getUTCDate(),
+    0,
+    0,
+    0,
+    timeZone,
+  );
+}
+
+/** One row lookup: its start, or whether the request failed. */
+interface RowLookup {
+  start?: number;
+  failed: boolean;
+}
+
+/** The start of the first statistics row in [from, to), or at/after `from`
+ * when `to` is omitted. */
+async function firstRowStart(
+  hass: Hass,
+  statisticId: string,
+  period: "month" | "day" | "hour",
+  from: number,
+  to?: number,
+): Promise<RowLookup> {
+  const callWS = hass.callWS;
+  if (!callWS) return { failed: false };
+  try {
+    const res = await callWS<
+      Record<string, Array<{ start?: number | string }>> | undefined
+    >({
+      type: "recorder/statistics_during_period",
+      start_time: new Date(from).toISOString(),
+      // Bounded to the row already found: without it the day and hour queries
+      // return everything from the first month to now.
+      ...(to === undefined ? {} : { end_time: new Date(to).toISOString() }),
+      statistic_ids: [statisticId],
+      period,
+      types: ["change"],
+    });
+    const start = res?.[statisticId]?.[0]?.start;
+    if (typeof start === "number") return { start, failed: false };
+    return {
+      start: typeof start === "string" ? Date.parse(start) : undefined,
+      failed: false,
+    };
+  } catch {
+    return { failed: true };
+  }
+}
+
+/** One first-statistic answer: where the data safely begins, whether it exists
+ * at all, and whether a request failed (worth trying again later). */
+export interface FirstStatistic {
+  at?: number;
+  found: boolean;
+  failed: boolean;
+}
+
+/**
+ * The moment a statistic's data begins, as a safe lower bound: the first row is
+ * found by narrowing month, day and hour from the epoch, and the next hour is
+ * returned so the bound lies after the true beginning (a period row starts
+ * before the data it aggregates). Callers cache a found answer; a failure is
+ * told apart from "no statistics" so it can be retried.
+ */
+export async function firstStatisticTime(
+  hass: Hass | undefined,
+  statisticId: string,
+): Promise<FirstStatistic> {
+  if (!hass?.callWS) return { found: false, failed: false };
+  const timeZone = hass.config?.time_zone;
+  const month = await firstRowStart(hass, statisticId, "month", 0);
+  if (month.failed) return { found: false, failed: true };
+  if (month.start === undefined) return { found: false, failed: false };
+  const day = await firstRowStart(
+    hass,
+    statisticId,
+    "day",
+    month.start,
+    nextMonthStart(month.start, timeZone),
+  );
+  if (day.failed) return { found: false, failed: true };
+  if (day.start === undefined) {
+    return { at: month.start + HOUR_MS, found: true, failed: false };
+  }
+  const hour = await firstRowStart(
+    hass,
+    statisticId,
+    "hour",
+    day.start,
+    nextDayStart(day.start, timeZone),
+  );
+  if (hour.failed) return { found: false, failed: true };
+  return {
+    at: (hour.start ?? day.start) + HOUR_MS,
+    found: true,
+    failed: false,
+  };
+}
+
+/** One last-increase answer: the hour's end, or whether the request failed. */
+export interface IncreaseAnswer {
+  at?: number;
+  failed: boolean;
+}
+
+/**
+ * The end of the last hour in which a statistic increased, within `searchMs`
+ * back from now. Two requests: the day rows (at most one per day) find the last
+ * day that moved, then its hour rows find the hour. A failed request is told
+ * apart from no increase, so the caller can retry it.
+ */
+export async function lastIncreaseTime(
+  hass: Hass | undefined,
+  statisticId: string,
+  now: number,
+  searchMs = 365 * 86_400_000,
+): Promise<IncreaseAnswer> {
+  const callWS = hass?.callWS;
+  if (!callWS) return { failed: false };
+  const rowStart = (row: { start?: number | string }): number | undefined => {
+    const start = row.start;
+    if (typeof start === "number") return start;
+    return typeof start === "string" ? Date.parse(start) : undefined;
+  };
+  let day: number | undefined;
+  try {
+    const res = await callWS<
+      | Record<
+          string,
+          Array<{ start?: number | string; change?: number | null }>
+        >
+      | undefined
+    >({
+      type: "recorder/statistics_during_period",
+      start_time: new Date(now - searchMs).toISOString(),
+      statistic_ids: [statisticId],
+      period: "day",
+      types: ["change"],
+    });
+    const rows = res?.[statisticId] ?? [];
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (typeof rows[i].change === "number" && rows[i].change! > 0) {
+        day = rowStart(rows[i]);
+        break;
+      }
+    }
+  } catch {
+    return { failed: true };
+  }
+  if (day === undefined) return { failed: false };
+  // The day's end is the next local midnight, not day + 24 h: a DST day is 23
+  // or 25 hours long, and the next day's first hour must never be read.
+  const timeZone = hass.config?.time_zone;
+  const p = zonedParts(day, timeZone);
+  const dayEnd = zonedTimeToUtc(p.year, p.month, p.day + 1, 0, 0, 0, timeZone);
+  try {
+    const res = await callWS<
+      | Record<
+          string,
+          Array<{ start?: number | string; change?: number | null }>
+        >
+      | undefined
+    >({
+      type: "recorder/statistics_during_period",
+      start_time: new Date(day).toISOString(),
+      end_time: new Date(dayEnd).toISOString(),
+      statistic_ids: [statisticId],
+      period: "hour",
+      types: ["change"],
+    });
+    const rows = res?.[statisticId] ?? [];
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (typeof rows[i].change === "number" && rows[i].change! > 0) {
+        const at = rowStart(rows[i]);
+        return at === undefined
+          ? { failed: false }
+          : { at: at + HOUR_MS, failed: false };
+      }
+    }
+    return { failed: false };
+  } catch {
+    return { failed: true };
   }
 }

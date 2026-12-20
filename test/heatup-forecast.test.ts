@@ -1189,9 +1189,16 @@ describe("session boundaries in card and badge", () => {
                 expect(startOf(card), "final start").toBe(expected);
                 expect(startOfBadge(badge), "final badge start").toBe(expected);
               }
-              // At most one history call per pass, per element.
-              expect(heatCalls(cardLog, sc)).toBeLessThanOrEqual(sc.passes);
-              expect(heatCalls(badgeLog, sc)).toBeLessThanOrEqual(sc.passes);
+              // One history call per pass when the answer is usable. An
+              // unusable one (empty or error) is retried, but no faster than
+              // every five minutes, never on every update.
+              const span = end - mountAt + (mode === "late" ? 40 : 0);
+              const maxCalls =
+                mode === "empty" || mode === "error" || mode === "earlier only"
+                  ? sc.passes + Math.ceil(span / 5) + 1
+                  : sc.passes;
+              expect(heatCalls(cardLog, sc)).toBeLessThanOrEqual(maxCalls);
+              expect(heatCalls(badgeLog, sc)).toBeLessThanOrEqual(maxCalls);
               document.body.removeChild(card);
               document.body.removeChild(badge);
             } finally {
@@ -1205,6 +1212,40 @@ describe("session boundaries in card and badge", () => {
 });
 
 describe("SessionStartTracker boundaries", () => {
+  it("keeps asking after an answer that looks ended", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      const onAt = T0 - 3 * 3600_000;
+      const offAt = T0 - 2.5 * 3600_000;
+      let rows = [
+        { s: "on", lu: onAt / 1000 },
+        { s: "off", lu: offAt / 1000 },
+      ];
+      const callWS = vi.fn(() => Promise.resolve({ "switch.power": rows }));
+      const hass = { callWS } as unknown as Hass;
+      const now = (): number => Date.now();
+      const tracker = new SessionStartTracker(() => {});
+      // Mounted mid-pass: no live start, only the history can give one.
+      tracker.track("d1", "switch.power", true, now());
+      tracker.maybeFetch(hass, now());
+      await flush();
+      // The old pass looks finished: not usable, so not final.
+      expect(tracker.start).toBeUndefined();
+      expect(callWS).toHaveBeenCalledTimes(1);
+      // The recorder writes the new on row.
+      const newOn = T0 - 60_000;
+      rows = [...rows, { s: "on", lu: newOn / 1000 }];
+      vi.advanceTimersByTime(5 * MIN);
+      tracker.maybeFetch(hass, now());
+      await flush();
+      expect(callWS).toHaveBeenCalledTimes(2);
+      expect(tracker.start).toBe(newOn);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   const T = 1_700_000_000_000;
   const ENTITY = "binary_sensor.heat";
   const tracker = (): SessionStartTracker => new SessionStartTracker(() => {});
@@ -3654,5 +3695,74 @@ describe("a temporarily missing entity is not a new device", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("cooldown reconstruction retry", () => {
+  const settle = async (card: SaunaCard): Promise<void> => {
+    await card.updateComplete;
+    await flush();
+    await card.updateComplete;
+  };
+  const anchorOf = (card: SaunaCard): unknown =>
+    (card as unknown as { _cooldownAnchor?: unknown })._cooldownAnchor;
+
+  async function run(
+    answer: (n: number) => Promise<unknown>,
+  ): Promise<{ switchCalls: number; anchor: unknown }> {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    try {
+      let n = 0;
+      const switchCalls: number[] = [];
+      const callWS = vi.fn((msg: { entity_ids?: string[] }) => {
+        if (msg.entity_ids?.[0] !== "switch.power") return Promise.resolve({});
+        switchCalls.push(Date.now());
+        n++;
+        return answer(n);
+      });
+      const h = hassAt(80, { power: "off" });
+      h.states["sensor.cur"] = {
+        entity_id: "sensor.cur",
+        state: "70",
+        attributes: { unit_of_measurement: "°C" },
+      };
+      (h as { callWS?: unknown }).callWS = callWS;
+      const card = mountCard({ ...CONFIG, cooldown_target_temp: 25 });
+      card.hass = h;
+      await settle(card);
+      // Within the interval nothing is retried.
+      card.hass = { ...h };
+      await settle(card);
+      vi.advanceTimersByTime(5 * MIN);
+      card.hass = { ...h };
+      await settle(card);
+      const out = { switchCalls: switchCalls.length, anchor: anchorOf(card) };
+      document.body.removeChild(card);
+      return out;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("a failed reconstruction is retried after five minutes", async () => {
+    const { switchCalls, anchor } = await run((n) =>
+      n === 1
+        ? Promise.reject(new Error("boom"))
+        : Promise.resolve({
+            "switch.power": [
+              { s: "on", lu: (T0 - 60 * MIN) / 1000 },
+              { s: "off", lu: (T0 - 10 * MIN) / 1000 },
+            ],
+          }),
+    );
+    expect(switchCalls).toBe(2);
+    expect(anchor).toBeDefined();
+  });
+
+  it("an empty reconstruction answer is final", async () => {
+    const { switchCalls, anchor } = await run(() => Promise.resolve({}));
+    expect(switchCalls).toBe(1);
+    expect(anchor).toBeUndefined();
   });
 });

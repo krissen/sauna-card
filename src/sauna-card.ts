@@ -20,9 +20,12 @@ import type {
   RemoteOffAction,
   TempUnit,
   CostKey,
+  EnergyStatKey,
+  TimeStatKey,
+  AverageKey,
+  LastSessionField,
   CustomTile,
   TileEntry,
-  SessionStatKey,
 } from "./types";
 import {
   graphPhase,
@@ -35,6 +38,7 @@ import {
 } from "./graph-phase";
 import { fetchHistory, fetchLastSession } from "./utils/history";
 import { PassHistory } from "./utils/pass-history";
+import { FetchGate } from "./utils/fetch-gate";
 import { withPassLengths } from "./utils/duration";
 import { forecastReadyAt, SessionStartTracker } from "./utils/ready-time";
 import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
@@ -49,15 +53,29 @@ import {
   visibleEntityState,
 } from "./utils/tile-entries";
 import {
-  SessionStatsController,
-  sessionStatKeyOfItem,
+  sessionFigures,
+  sessionFigureOfItem,
   withSessions,
+  type SessionFigureKey,
 } from "./utils/sessions";
+import {
+  energyFigures,
+  energyStatKeyOfItem,
+  withEnergyStats,
+} from "./utils/energy";
+import { timeFigures, timeStatKeyOfItem, withTimeStats } from "./utils/time";
+import { AverageController, averageKeyOfItem } from "./utils/averages";
+import {
+  LastSessionController,
+  lastSessionFieldOfItem,
+} from "./utils/last-session";
+import { PeriodStatsController } from "./utils/statistics";
 import { pickIntegration } from "./adapter-registry";
 import {
   STATUS_ICON,
   STATUS_KEY,
   BADGE_ITEMS,
+  formatSessionDate,
   isBadgeItemKey,
   type BadgeItemKey,
 } from "./status";
@@ -262,10 +280,13 @@ export class SaunaCard extends LitElement {
   // A re-attachment must restart the pass state even when hass and the config
   // are the same objects (no property change would otherwise trigger it).
   private _reconnected = false;
-  // Whether we've already tried to reconstruct a cooldown for the current
-  // off-episode from the recorder (so we attempt it once, not every update).
-  // Reset when the sauna is powered on again.
-  private _cooldownReconstructAttempted = false;
+  // The off-episode a cooldown reconstruction was tried for: the switch and
+  // its last change, so a new off transition is a new episode even when the
+  // tab slept through it (and the old boolean would have said "already tried").
+  private _cooldownReconstructFor?: string;
+  /** When the cooldown reconstruction may try again: a failed lookup is
+   * retried after five minutes, an empty one is final. */
+  private _reconstructGate = new FetchGate(5 * 60_000);
   // The anchor's start lookup: at most one per anchor. An empty answer is
   // final; a failed one is retried sparsely, never on every update.
   private _startLookup?: {
@@ -292,13 +313,19 @@ export class SaunaCard extends LitElement {
     return new CostsController(() => this.requestUpdate());
   }
 
-  // Session counts: today and this week come from the integration, month/year
-  // and the lifetime total from the records sensor's recorder statistics.
-  // Disposed and remade with the cost controller (same lifecycle).
-  private _sessions = this._newSessionsController();
+  // Statistics-backed figures, one controller per catalog family so their slot
+  // keys stay apart: session counts (records sensor) and energy per period
+  // (energy sensor). Disposed and remade with the cost controller.
+  private _sessions = this._newStatsController<SessionFigureKey>();
+  private _energy = this._newStatsController<EnergyStatKey>();
+  private _time = this._newStatsController<TimeStatKey>();
 
-  private _newSessionsController(): SessionStatsController {
-    return new SessionStatsController(() => this.requestUpdate());
+  // Averages and the most recent session, each with its own controller.
+  private _averages = new AverageController(() => this.requestUpdate());
+  private _last = new LastSessionController(() => this.requestUpdate());
+
+  private _newStatsController<K extends string>(): PeriodStatsController<K> {
+    return new PeriodStatsController<K>(() => this.requestUpdate());
   }
 
   // Set once the version banner has been printed, so re-renders don't spam it.
@@ -397,16 +424,21 @@ export class SaunaCard extends LitElement {
     ) {
       throw new Error('sauna-card: "cooldown_target_temp" must be a number');
     }
-    if (
-      config.cost_entities !== undefined &&
-      !isPlainObject(config.cost_entities)
-    ) {
-      throw new Error('sauna-card: "cost_entities" must be an object');
-    }
-    if (isPlainObject(config.cost_entities)) {
-      for (const [k, v] of Object.entries(config.cost_entities)) {
-        if (typeof v !== "string") {
-          throw new Error(`sauna-card: "cost_entities.${k}" must be a string`);
+    for (const key of [
+      "cost_entities",
+      "session_entities",
+      "energy_entities",
+      "time_entities",
+    ]) {
+      const map = config[key];
+      if (map !== undefined && !isPlainObject(map)) {
+        throw new Error(`sauna-card: "${key}" must be an object`);
+      }
+      if (isPlainObject(map)) {
+        for (const [k, v] of Object.entries(map)) {
+          if (typeof v !== "string") {
+            throw new Error(`sauna-card: "${key}.${k}" must be a string`);
+          }
         }
       }
     }
@@ -634,15 +666,28 @@ export class SaunaCard extends LitElement {
 
   // The state all rendering and tracking reads: raw state corrected by the
   // hold-phase latch (read-only, so it's safe to call many times per update),
-  // with the cost and session readouts folded in for their items.
+  // with the cost, session, energy, time, average and last-session readouts
+  // folded in for their items.
   private _state(): SaunaState | null {
     const s = this._runningLatch.apply(this._rawState());
-    return s
-      ? withSessions(
+    if (!s) return s;
+    const base = withTimeStats(
+      withEnergyStats(
+        withSessions(
           withCosts(s, this._costs.snapshot),
           this._sessions.snapshot,
-        )
-      : s;
+          this._config.session_entities,
+        ),
+        this._energy.snapshot,
+        this._config.energy_entities,
+      ),
+      this._time.snapshot,
+    );
+    return {
+      ...base,
+      averages: this._averages.snapshot,
+      lastSession: this._last.snapshot,
+    };
   }
 
   // Arrow field so it stays bound when passed as a callback (e.g. to a catalog
@@ -850,7 +895,15 @@ export class SaunaCard extends LitElement {
     // edited or the card moves).
     if (this._costs.disposed) this._costs = this._newCostsController();
     this._reconnected = true;
-    if (this._sessions.disposed) this._sessions = this._newSessionsController();
+    if (this._sessions.disposed) this._sessions = this._newStatsController();
+    if (this._energy.disposed) this._energy = this._newStatsController();
+    if (this._time.disposed) this._time = this._newStatsController();
+    if (this._averages.disposed) {
+      this._averages = new AverageController(() => this.requestUpdate());
+    }
+    if (this._last.disposed) {
+      this._last = new LastSessionController(() => this.requestUpdate());
+    }
     this.requestUpdate();
     window.addEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
   }
@@ -864,6 +917,10 @@ export class SaunaCard extends LitElement {
     this._prevDeviceKey = undefined;
     this._costs.dispose();
     this._sessions.dispose();
+    this._energy.dispose();
+    this._time.dispose();
+    this._averages.dispose();
+    this._last.dispose();
     super.disconnectedCallback();
   }
 
@@ -882,12 +939,14 @@ export class SaunaCard extends LitElement {
     this._heatup.reset();
     this._cooldown.reset();
     this._cooldownAnchor = undefined;
-    this._cooldownReconstructAttempted = false;
+    this._cooldownReconstructFor = undefined;
+    this._reconstructGate.reset();
     this._startLookup = undefined;
     this._prevGraphPhase = undefined;
     this._prevStatus = undefined;
     this._tempSamples = [];
     this._trendCtx = undefined;
+    this._trendTarget = undefined;
     this._pendingTarget = undefined;
     this._startFailed = undefined;
     this._clearStartTimer();
@@ -927,6 +986,10 @@ export class SaunaCard extends LitElement {
     const s = this._runningLatch.apply(this._rawState());
     this._syncCosts(s);
     this._syncSessions(s);
+    this._syncEnergy(s);
+    this._syncTime(s);
+    this._syncAverages(s);
+    this._syncLastSession(s);
   }
 
   // Advance the hold-phase latch once from the raw state, then drive the graph
@@ -987,18 +1050,136 @@ export class SaunaCard extends LitElement {
   // Feed the session layer with the statistics-backed figures this layout
   // actually shows, so no request is made for a hidden item.
   private _syncSessions(s: SaunaState | null): void {
-    this._sessions.sync(this.hass, s, this._visibleSessionStats(s));
+    this._sessions.sync(
+      this.hass,
+      sessionFigures(
+        this.hass,
+        s,
+        this._visibleSessionStats(s),
+        this._config.session_entities,
+      ),
+    );
   }
 
   /** Statistics-backed session figures on screen: the active layout's items. */
-  private _visibleSessionStats(s: SaunaState | null): Set<SessionStatKey> {
-    const figures = new Set<SessionStatKey>();
+  private _visibleSessionStats(s: SaunaState | null): Set<SessionFigureKey> {
+    const figures = new Set<SessionFigureKey>();
     const layout = s ? this._effectiveLayout(s) : this._layout;
     for (const item of this._shownItemKeys(layout)) {
-      const figure = sessionStatKeyOfItem(item);
+      const figure = sessionFigureOfItem(item);
       if (figure) figures.add(figure);
     }
     return figures;
+  }
+
+  // Same for the energy figures: only what the layout shows is requested.
+  private _syncEnergy(s: SaunaState | null): void {
+    this._energy.sync(
+      this.hass,
+      energyFigures(
+        this.hass,
+        s,
+        this._visibleEnergyStats(s),
+        this._config.energy_entities,
+      ),
+    );
+  }
+
+  /** Statistics-backed energy figures on screen: the active layout's items. */
+  private _visibleEnergyStats(s: SaunaState | null): Set<EnergyStatKey> {
+    const figures = new Set<EnergyStatKey>();
+    const layout = s ? this._effectiveLayout(s) : this._layout;
+    for (const item of this._shownItemKeys(layout)) {
+      const figure = energyStatKeyOfItem(item);
+      if (figure) figures.add(figure);
+    }
+    return figures;
+  }
+
+  // Same for the sauna time figures.
+  private _syncTime(s: SaunaState | null): void {
+    this._time.sync(
+      this.hass,
+      timeFigures(
+        this.hass,
+        s,
+        this._visibleTimeStats(s),
+        this._config.time_entities,
+      ),
+    );
+  }
+
+  /** Sauna time figures on screen: the active layout's items. */
+  private _visibleTimeStats(s: SaunaState | null): Set<TimeStatKey> {
+    const figures = new Set<TimeStatKey>();
+    const layout = s ? this._effectiveLayout(s) : this._layout;
+    for (const item of this._shownItemKeys(layout)) {
+      const figure = timeStatKeyOfItem(item);
+      if (figure) figures.add(figure);
+    }
+    return figures;
+  }
+
+  // Averages over the period the user chose, only for the shown items.
+  private _syncAverages(s: SaunaState | null): void {
+    this._averages.sync(
+      this.hass,
+      {
+        count: this._config.session_entities?.total ?? s?.entities.records,
+        length:
+          this._config.time_entities?.total ?? s?.entities.totalBathingHours,
+        energy: this._config.energy_entities?.total ?? s?.entities.energy,
+        cost: this._config.cost_entities?.total,
+      },
+      this._visibleAverageKeys(s),
+      {
+        choice: this._config.average_period,
+        lang: this._lang,
+        cost: {
+          entities: this._config.cost_entities,
+          currency: this._config.cost_currency,
+          showCurrency: this._config.show_cost_currency,
+          decimals: this._config.cost_decimals,
+        },
+      },
+    );
+  }
+
+  /** Average figures on screen: the active layout's items. */
+  private _visibleAverageKeys(s: SaunaState | null): Set<AverageKey> {
+    const keys = new Set<AverageKey>();
+    const layout = s ? this._effectiveLayout(s) : this._layout;
+    for (const item of this._shownItemKeys(layout)) {
+      const key = averageKeyOfItem(item);
+      if (key) keys.add(key);
+    }
+    return keys;
+  }
+
+  // The most recent session, only for the shown fields.
+  private _syncLastSession(s: SaunaState | null): void {
+    this._last.sync(this.hass, s, this._visibleLastSessionFields(s), {
+      lang: this._lang,
+      cost: {
+        entities: this._config.cost_entities,
+        currency: this._config.cost_currency,
+        showCurrency: this._config.show_cost_currency,
+        decimals: this._config.cost_decimals,
+      },
+    });
+  }
+
+  /** Last-session fields on screen: the active layout's items. */
+  private _visibleLastSessionFields(
+    s: SaunaState | null,
+  ): Set<LastSessionField> {
+    const fields = new Set<LastSessionField>();
+    const layout = s ? this._effectiveLayout(s) : this._layout;
+    for (const item of this._shownItemKeys(layout)) {
+      const field = lastSessionFieldOfItem(item);
+      if (field) fields.add(field);
+    }
+    return fields;
   }
   // Reflect a latch release that happened outside an update cycle: the grace
   // timer firing, or an explicit user stop. Both can occur with no hass change,
@@ -1074,6 +1255,7 @@ export class SaunaCard extends LitElement {
         this._startEntity(s),
         s.powerOn,
         now,
+        s.powerChangedAt,
       );
     }
     // The heat-up curve belongs to one pass. Its identity is everything that
@@ -1127,13 +1309,16 @@ export class SaunaCard extends LitElement {
     // "off" (power off). We require a captured _sessionStartTemp, so this only
     // fires after a real heating session (the true pre-heat baseline) and never
     // on a mid-session mount, where we can't know how far the sauna has to cool.
+    // The window opens when the sauna stopped, not when the tab saw it: the
+    // session tracker dates the off edge (and never trusts a timestamp that
+    // cannot be it), so one rule serves here and for the start.
     const opened = cooldownAnchorOnStop(
       prev,
       status,
       this._sessionStartTemp,
       this._cooldownTargetC(),
       DEFAULT_COOLDOWN_TARGET,
-      now,
+      this._sessionStart.offAt ?? now,
     );
     if (opened) {
       // Carry the heat-up start on the anchor: the tracker forgets it after a
@@ -1177,10 +1362,6 @@ export class SaunaCard extends LitElement {
       }
     }
 
-    // A new session (powered on) lets the next off-episode reconstruct afresh.
-    if (status === "heating" || status === "ready" || status === "idle") {
-      this._cooldownReconstructAttempted = false;
-    }
     // No live anchor but possibly still cooling after a reload — rebuild it from
     // the recorder (the in-memory anchor doesn't survive a reload).
     if (s && !this._cooldownAnchor) this._maybeReconstructCooldown(s, now);
@@ -1260,7 +1441,10 @@ export class SaunaCard extends LitElement {
    * back to DEFAULT_COOLDOWN_TARGET when not explicitly configured.
    */
   private _maybeReconstructCooldown(s: SaunaState, now: number): void {
-    if (this._cooldownAnchor || this._cooldownReconstructAttempted) return;
+    if (this._cooldownAnchor) return;
+    // The conditions above already stop a retry by themselves (an anchor or a
+    // powered-on sauna), so the gate only paces a failed lookup.
+    if (!this._reconstructGate.mayAsk(now)) return;
     // The reconstructed window only feeds the graph; skip the recorder calls
     // when the main area (and with it every graph) is hidden.
     if (!this._showMain) return;
@@ -1277,11 +1461,18 @@ export class SaunaCard extends LitElement {
     if (!this.hass?.callWS) return;
     const switchId = s.entities.power;
     if (!switchId) return;
-    this._cooldownReconstructAttempted = true;
+    // Once per off-episode: the switch and its last change identify it, so a
+    // tab that slept does not take a new episode for the old attempt.
+    const episode = `${switchId}|${this.hass.states[switchId]?.last_changed ?? ""}`;
+    if (this._cooldownReconstructFor === episode) return;
+    this._cooldownReconstructFor = episode;
+    this._reconstructGate.asked();
 
     const since = new Date(now - COOLDOWN_MAX_MS);
     fetchLastSession(this.hass, switchId, since, new Date(now))
       .then((session) => {
+        this._reconstructGate.settled(Date.now());
+        // An empty answer is final: there is no session to reconstruct.
         if (session === null) return;
         // Re-validate against the latest state — nothing flipped under us, and
         // the card still points at the same device and switch.
@@ -1315,7 +1506,11 @@ export class SaunaCard extends LitElement {
         // opens the window, samples and backfills it.
         this._trackGraph(this._runningLatch.apply(this._rawState()));
       })
-      .catch(() => undefined);
+      .catch(() => {
+        // An error is not "nothing recorded": try again after the interval.
+        this._reconstructGate.settled(Date.now());
+        this._cooldownReconstructFor = undefined;
+      });
   }
 
   /** Backfill a curve from the recorder once its window is shown; re-renders
@@ -1909,12 +2104,20 @@ export class SaunaCard extends LitElement {
     entityId?: string,
     icon?: string | TemplateResult,
     className = "tile",
+    note?: { text: string; visible: boolean },
   ): TemplateResult | typeof nothing {
     if (value === nothing) return nothing;
+    // A hidden note is still offered as a tooltip and to screen readers.
     const inner = html`<div class="k">
         ${icon ? iconTemplate(icon) : nothing}<span>${label}</span>
       </div>
-      <div class="v">${value}</div>`;
+      <div class="v" title=${note && !note.visible ? note.text : nothing}>
+        ${value}
+      </div>
+      ${note?.visible ? html`<div class="note">${note.text}</div>` : nothing}
+      ${note && !note.visible
+        ? html`<span class="sr">${note.text}</span>`
+        : nothing}`;
     return this._readout(MI_TAG.div, className, entityId, label, inner);
   }
 
@@ -1926,11 +2129,33 @@ export class SaunaCard extends LitElement {
     const def = BADGE_ITEMS[key];
     const v = def.value(this._displayState(s), this._t);
     if (!v) return nothing;
+    // An average can cover less than the chosen period; say since when, per
+    // figure. Visibly only for a chosen period: for the whole history the date
+    // is a tooltip.
+    const average = averageKeyOfItem(key);
+    const since = average ? s.averages?.since?.[average] : undefined;
+    const note =
+      since === undefined
+        ? undefined
+        : {
+            text: this._t("label.average_window", {
+              date: formatSessionDate(
+                since,
+                this._lang,
+                this.hass?.config?.time_zone,
+              ),
+            }),
+            visible:
+              this._config.average_period !== undefined &&
+              this._config.average_period !== "total",
+          };
     return this._tile(
       this._t(def.labelKey),
       `${v.text}${v.unit ? ` ${v.unit}` : ""}`,
       this._miId(s, def.entityKey),
       this._config.show_tile_icons === true ? def.icon(s) : undefined,
+      "tile",
+      note,
     );
   }
 
@@ -2739,6 +2964,20 @@ export class SaunaCard extends LitElement {
       font-size: 1.05rem;
       font-weight: 600;
       margin-top: 2px;
+    }
+    .tile .note {
+      font-size: 0.7rem;
+      color: var(--secondary-text-color);
+      margin-top: 2px;
+    }
+    /* Read by screen readers, not shown. */
+    .sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
     }
     /* Long names or values wrap instead of blowing the box open. */
     .tile .k span,

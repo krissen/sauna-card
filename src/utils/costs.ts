@@ -16,6 +16,8 @@ import {
   type StatisticPeriod,
 } from "./statistics";
 import { toNumber } from "./numeric";
+import { entityUnit } from "./units";
+import { periodFigure } from "./period-figures";
 
 /** Every cost figure, in catalog order. */
 export const COST_KEYS: readonly CostKey[] = [
@@ -83,17 +85,6 @@ export function numericEntityState(
   const st = hass.states[entityId];
   if (!st || UNAVAILABLE.has(st.state)) return undefined;
   return toNumber(st.state);
-}
-
-/** An entity's unit_of_measurement, when it has one. */
-export function entityUnit(
-  hass: Hass | undefined,
-  entityId: string | undefined,
-): string | undefined {
-  const unit = entityId
-    ? hass?.states[entityId]?.attributes?.unit_of_measurement
-    : undefined;
-  return typeof unit === "string" && unit ? unit : undefined;
 }
 
 export interface CostFormatOptions {
@@ -226,13 +217,29 @@ export class CostsController {
     const total = ents.total;
     const totalValue = numericEntityState(hass, total);
     for (const key of COST_PERIOD_KEYS) {
-      const hasOwn = !!ents[key];
-      const query =
-        !hasOwn && visible.has(key) && total && totalValue !== undefined
-          ? {
-              statisticId: total,
+      // An own sensor for the period wins; otherwise the total's statistics,
+      // when the total is readable.
+      const figure =
+        visible.has(key) && totalValue !== undefined
+          ? periodFigure({
+              hass,
+              own: ents,
+              key,
+              configKey: key,
               period: COST_PERIODS[key],
-              token: String(totalValue),
+              fallback: {
+                statisticId: total,
+                token: String(totalValue),
+                source: total,
+              },
+            })
+          : undefined;
+      const query =
+        figure?.statisticId !== undefined
+          ? {
+              statisticId: figure.statisticId,
+              period: figure.period,
+              token: figure.token,
             }
           : undefined;
       this._tracker.sync(hass, key, query, now);
@@ -253,18 +260,20 @@ export class CostsController {
     for (const key of COST_KEYS) {
       // Nothing is looked up for a figure that is not on screen.
       if (!this._visible.has(key)) continue;
-      const own = ents[key];
-      let value: number | undefined;
-      let source: string | undefined;
-      if (own) {
-        // The chosen sensor is the source, even while it is unavailable: no
-        // silent fallback to the statistics of another figure.
-        value = numericEntityState(hass, own);
-        source = own;
-      } else if (isPeriodKey(key)) {
-        value = this._tracker.value(key);
-        source = value === undefined ? undefined : ents.total;
-      }
+      const figure = periodFigure({
+        hass,
+        own: ents,
+        key,
+        configKey: key,
+        period: isPeriodKey(key) ? COST_PERIODS[key] : { all: true },
+        fallback: { statisticId: ents.total, source: ents.total },
+      });
+      // The chosen sensor is the source, even while it is unavailable: no
+      // silent fallback to the statistics of another figure.
+      const value = isPeriodKey(key)
+        ? (figure.value ?? this._tracker.value(key))
+        : figure.value;
+      const source = value === undefined ? undefined : figure.source;
       // A negative amount is a correction, not a cost: leave it out.
       if (value === undefined || value < 0) continue;
       costs[key] = formatCost(value, {

@@ -2,11 +2,13 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   StatisticTracker,
   fetchStatisticChange,
+  firstStatisticTime,
+  lastIncreaseTime,
   periodKey,
   statisticRequest,
   type StatisticPeriod,
 } from "../../src/utils/statistics";
-import type { Hass } from "../../src/types";
+import type { Hass, HassWsMessage } from "../../src/types";
 
 const hassWith = (callWS?: Hass["callWS"]): Hass =>
   ({ states: {}, callWS }) as unknown as Hass;
@@ -51,6 +53,22 @@ describe("statisticRequest", () => {
       type: "recorder/statistic_during_period",
       statistic_id: "sensor.records",
       types: ["change"],
+    });
+  });
+
+  it("asks for a display unit by unit class when given one", () => {
+    expect(
+      statisticRequest(
+        "sensor.energy",
+        { calendar: "month" },
+        { energy: "kWh" },
+      ),
+    ).toEqual({
+      type: "recorder/statistic_during_period",
+      statistic_id: "sensor.energy",
+      types: ["change"],
+      units: { energy: "kWh" },
+      calendar: { period: "month" },
     });
   });
 });
@@ -104,6 +122,41 @@ describe("fetchStatisticChange", () => {
         await fetchStatisticChange(hassWith(callWS), "sensor.t", { days: 7 }),
       ).toEqual({ status: "empty" });
     }
+  });
+});
+
+describe("lastIncreaseTime", () => {
+  it("covers a whole DST day when narrowing to the hour", async () => {
+    // 2026-10-25 is the autumn shift in Stockholm: 25 hours long.
+    const messages: HassWsMessage[] = [];
+    const callWS = vi.fn((msg: HassWsMessage) => {
+      messages.push(msg);
+      const id = (msg.statistic_ids as string[])[0];
+      if (msg.period === "day") {
+        return Promise.resolve({
+          [id]: [{ start: Date.parse("2026-10-25T00:00:00+02:00"), change: 1 }],
+        });
+      }
+      return Promise.resolve({
+        [id]: [{ start: Date.parse("2026-10-25T10:00:00+01:00"), change: 1 }],
+      });
+    });
+    const hass = {
+      states: {},
+      config: { time_zone: "Europe/Stockholm" },
+      callWS,
+    } as unknown as Hass;
+    const answer = await lastIncreaseTime(
+      hass,
+      "sensor.records",
+      Date.parse("2026-10-27T12:00:00Z"),
+    );
+    expect(answer.at).toBe(Date.parse("2026-10-25T11:00:00+01:00"));
+    const hour = messages.find((m) => m.period === "hour")!;
+    // The next local midnight, 25 hours after the day began.
+    expect(Date.parse(hour.end_time as string)).toBe(
+      Date.parse("2026-10-26T00:00:00+01:00"),
+    );
   });
 });
 
@@ -967,6 +1020,65 @@ describe("StatisticTracker answer kinds", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(ws.calls()).toBe(calls + 1);
       tr.dispose();
+    },
+  );
+});
+
+// ---- first statistic lookup ----
+
+describe("firstStatisticTime bounds its queries", () => {
+  const H = 3600_000;
+  // An hour row three years ago, on a DST change day for each zone (the day
+  // is 25 hours long in both).
+  const STARTS: Record<string, number> = {
+    "Europe/Stockholm": Date.parse("2025-10-26T00:30:00Z"),
+    "America/New_York": Date.parse("2025-11-02T05:30:00Z"),
+  };
+
+  function fakeRecorder(timeZone: string) {
+    const first = STARTS[timeZone];
+    const calls: Array<{ msg: Record<string, unknown>; rows: number }> = [];
+    const callWS = vi.fn((msg: Record<string, unknown>) => {
+      const period = msg.period as "month" | "day" | "hour";
+      const start = Date.parse(msg.start_time as string);
+      const end = msg.end_time ? Date.parse(msg.end_time as string) : undefined;
+      const step =
+        period === "month" ? 30 * 24 * H : period === "day" ? 24 * H : H;
+      let rows = 0;
+      for (let t = first; t <= Date.now(); t += step) {
+        if (t >= start && (end === undefined || t < end)) rows++;
+      }
+      calls.push({ msg, rows });
+      return Promise.resolve({
+        "sensor.s": Array.from({ length: rows }, (_, i) => ({
+          start: first + i * step,
+        })),
+      });
+    });
+    const hass = {
+      states: {},
+      callWS,
+      config: { time_zone: timeZone },
+    } as unknown as Hass;
+    return { hass, calls };
+  }
+
+  it.each(["Europe/Stockholm", "America/New_York"])(
+    "returns the same start with bounded day and hour queries in %s",
+    async (timeZone) => {
+      const { hass, calls } = fakeRecorder(timeZone);
+      const res = await firstStatisticTime(hass, "sensor.s");
+      expect(res.found).toBe(true);
+      expect(res.failed).toBe(false);
+      // The hour after the first row, as before the bounds were added.
+      expect(res.at).toBe(STARTS[timeZone] + H);
+      expect(calls.map((c) => c.msg.period)).toEqual(["month", "day", "hour"]);
+      const [, day, hour] = calls;
+      expect(day.msg.end_time).toBeDefined();
+      expect(hour.msg.end_time).toBeDefined();
+      // Bounded to the found month and day: at most their rows, not three years.
+      expect(day.rows).toBeLessThanOrEqual(32);
+      expect(hour.rows).toBeLessThanOrEqual(26);
     },
   );
 });

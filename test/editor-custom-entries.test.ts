@@ -176,3 +176,33 @@ describe("null entries in the editors", () => {
     expect(cfg.single_item).toBeNull();
   });
 });
+
+describe("average period field", () => {
+  const custom = { entity: "sensor.price" };
+  const names = (editor: unknown): string[] =>
+    (editor as { _schema(): Array<{ name: string }> })
+      ._schema()
+      .map((f) => f.name);
+  for (const [entries, shown] of [
+    [[custom], false],
+    [[custom, "average_energy"], true],
+  ] as const) {
+    it(`card and badge ${shown ? "show" : "hide"} it for ${JSON.stringify(entries)}`, () => {
+      const card = new SaunaCardEditor();
+      card.setConfig({
+        type: "custom:sauna-card",
+        dashboard_tiles: [...entries],
+      });
+      const badge = new SaunaBadgeEditor();
+      badge.setConfig({
+        type: "custom:sauna-badge",
+        content: "row",
+        items: [...entries],
+      });
+      for (const editor of [card, badge]) {
+        editor.hass = { states: {} } as unknown as Hass;
+        expect(names(editor).includes("average_period")).toBe(shown);
+      }
+    });
+  }
+});

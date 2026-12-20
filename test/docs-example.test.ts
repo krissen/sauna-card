@@ -23,4 +23,13 @@ describe("docs examples", () => {
     const file = read("../docs/examples/sauna_costs.yaml");
     expect(yamlBlockAfter(md, "## 6.").trimEnd()).toBe(file.trimEnd());
   });
+
+  it("keeps docs/examples/sauna_counters.yaml identical to the guide's set", () => {
+    // The downloadable file and the code block in docs/own-counters.md are two
+    // copies of the same example: drift between them would break the promise
+    // that the guide's YAML is what a reader can download and test.
+    const md = read("../docs/own-counters.md");
+    const file = read("../docs/examples/sauna_counters.yaml");
+    expect(yamlBlockAfter(md, "## 6.").trimEnd()).toBe(file.trimEnd());
+  });
 });

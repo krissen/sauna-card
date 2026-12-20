@@ -21,8 +21,9 @@ interface HistoryRow {
 }
 
 /**
- * Raw recorded rows for one entity over [start, end], or [] when history is
- * unavailable (no `callWS`, recorder gap, entity not recorded).
+ * Raw recorded rows for one entity over [start, end], or [] when there is
+ * nothing recorded (no `callWS`, recorder gap, entity not recorded). A failed
+ * recorder call rejects: an error is not an empty answer.
  */
 async function fetchRows(
   hass: Hass,
@@ -31,24 +32,20 @@ async function fetchRows(
   end: Date,
 ): Promise<HistoryRow[]> {
   if (!hass.callWS) return [];
-  try {
-    const res = await hass.callWS<Record<string, HistoryRow[]>>({
-      type: "history/history_during_period",
-      start_time: start.toISOString(),
-      end_time: end.toISOString(),
-      entity_ids: [entityId],
-      // Include the state at start_time so a curve that began before the window
-      // still has a leading point; take every change for a smooth line; drop
-      // attributes — we only read the state.
-      include_start_time_state: true,
-      significant_changes_only: false,
-      minimal_response: true,
-      no_attributes: true,
-    });
-    return res?.[entityId] ?? [];
-  } catch {
-    return [];
-  }
+  const res = await hass.callWS<Record<string, HistoryRow[]>>({
+    type: "history/history_during_period",
+    start_time: start.toISOString(),
+    end_time: end.toISOString(),
+    entity_ids: [entityId],
+    // Include the state at start_time so a curve that began before the window
+    // still has a leading point; take every change for a smooth line; drop
+    // attributes - we only read the state.
+    include_start_time_state: true,
+    significant_changes_only: false,
+    minimal_response: true,
+    no_attributes: true,
+  });
+  return res?.[entityId] ?? [];
 }
 
 /**
@@ -124,8 +121,8 @@ export interface SwitchSession {
 
 /**
  * The most recent completed on→off session of a switch over [start, end], or
- * null when there is none (never on, still on at the end, or history
- * unavailable). Used to reconstruct a cooldown window after a page reload: when
+ * null when there is none (never on or still on at the end). Throws when the
+ * request fails. Used to reconstruct a cooldown window after a page reload: when
  * the sauna is off but still warm, this tells us whether — and when — it ran, so
  * the cooldown can be shown and anchored even though the in-memory anchor didn't
  * survive the reload. `onTime` additionally lets the curve extend back over the
@@ -137,17 +134,65 @@ export async function fetchLastSession(
   start: Date,
   end: Date,
 ): Promise<SwitchSession | null> {
-  if (!hass.callWS) return null;
-  const res = await hass.callWS<Record<string, HistoryRow[]>>({
-    type: "history/history_during_period",
-    start_time: start.toISOString(),
-    end_time: end.toISOString(),
-    entity_ids: [entityId],
-    include_start_time_state: true,
-    significant_changes_only: false,
-    minimal_response: true,
-    no_attributes: true,
-  });
+  const answer = await fetchLastSessionAnswer(hass, entityId, start, end);
+  // Callers retry on a throw; only an empty history is "no session".
+  if (answer.status === "error") throw answer.error;
+  return answer.status === "value" ? answer.value : null;
+}
+
+/** fetchLastSession, but only the most recent of several completed sessions. */
+export async function fetchLastSessionAnswer(
+  hass: Hass,
+  entityId: string,
+  start: Date,
+  end: Date,
+): Promise<HistoryAnswer<SwitchSession>> {
+  const answer = await fetchSessionsAnswer(hass, entityId, start, end);
+  if (answer.status !== "value") return answer;
+  const { sessions, running } = answer.value;
+  if (running || !sessions.length) return { status: "empty" };
+  return { status: "value", value: sessions[sessions.length - 1] };
+}
+
+/** The completed sessions of a window, and whether the switch was still on. */
+export interface SwitchSessions {
+  sessions: SwitchSession[];
+  running: boolean;
+}
+
+/** A history answer: a value, nothing there, or a failed request. */
+export type HistoryAnswer<T> =
+  | { status: "value"; value: T }
+  | { status: "empty" }
+  | { status: "error"; error: unknown };
+
+/**
+ * Every completed on→off session in the window, oldest first, with a failed
+ * request told apart from an empty history, so a caller that shows the result
+ * can retry an error instead of treating it as "nothing happened".
+ */
+export async function fetchSessionsAnswer(
+  hass: Hass,
+  entityId: string,
+  start: Date,
+  end: Date,
+): Promise<HistoryAnswer<SwitchSessions>> {
+  if (!hass.callWS) return { status: "empty" };
+  let res: Record<string, HistoryRow[]>;
+  try {
+    res = await hass.callWS<Record<string, HistoryRow[]>>({
+      type: "history/history_during_period",
+      start_time: start.toISOString(),
+      end_time: end.toISOString(),
+      entity_ids: [entityId],
+      include_start_time_state: true,
+      significant_changes_only: false,
+      minimal_response: true,
+      no_attributes: true,
+    });
+  } catch (error) {
+    return { status: "error", error };
+  }
 
   const rows = res?.[entityId] ?? [];
   const startMs = start.getTime();
@@ -159,7 +204,7 @@ export async function fetchLastSession(
   };
   let prevOn = false;
   let onAt: number | null = null;
-  let last: SwitchSession | null = null;
+  const sessions: SwitchSession[] = [];
   for (const r of rows) {
     if (r.s === "on") {
       // The start of an on-period (a real off→on edge or a start-state "on").
@@ -168,12 +213,28 @@ export async function fetchLastSession(
     } else if (r.s === "off") {
       if (prevOn && onAt !== null) {
         const offTime = tOf(r);
-        if (offTime !== null) last = { onTime: onAt, offTime };
+        if (offTime !== null) sessions.push({ onTime: onAt, offTime });
       }
       prevOn = false;
     }
     // Any other state (unavailable/unknown) leaves prevOn unchanged.
   }
-  // Still on at the end of the window → no completed session to report.
-  return prevOn ? null : last;
+  // A still-open on-period at the end of the window is not a completed session.
+  return sessions.length
+    ? { status: "value", value: { sessions, running: prevOn } }
+    : { status: "empty" };
+}
+
+/**
+ * The moment the entity last changed, from hass, or undefined. It is the
+ * recorder's clock, so it can date an edge the element only saw late (a tab
+ * that slept or lost its connection).
+ */
+export function lastChangedAt(
+  hass: Hass | undefined,
+  entityId: string | undefined,
+): number | undefined {
+  const raw = entityId ? hass?.states[entityId]?.last_changed : undefined;
+  const at = raw === undefined ? NaN : Date.parse(raw);
+  return Number.isFinite(at) ? at : undefined;
 }

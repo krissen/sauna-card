@@ -42,6 +42,8 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `hero_items` | `array` | `[]` | Ordered entries shown as tiles in `thermostat-hero`. |
 | `compact_slots` | `object` | `{left: status, mid: name, right: current_temp}` | The compact layout's three slots: an item key, a custom sensor, `name`, or `none`. |
 | `cost_entities` | `object` | *(none)* | Cost sensors: `start`, `total`, `week`, `month`, `year`, `7d`, `30d`, `365d` → entity ID. See [Costs](#costs). |
+| `session_entities` · `energy_entities` · `time_entities` | `object` | *(none)* | Own sensors by period, like `cost_entities`. See [Session counts](#session-counts), [Energy per period](#energy-per-period) and [Sauna time](#sauna-time). |
+| `average_period` | `string` | `total` | The period the average-session items cover: `total`, `week`, `month`, `year`, `7d`, `30d` or `365d`. See [Averages and the last session](#averages-and-the-last-session). |
 | `show_start_cost` | `boolean` | `true` | Show the cost of a session on the start button. |
 | `show_tile_icons` | `boolean` | `false` | Show an icon on every tile in `dashboard_tiles` and `hero_items`. Compact and the badge always show icons. |
 | `cost_currency` | `string` | *(auto)* | Currency code or free text. Auto uses the sensor's unit, then Home Assistant's currency. |
@@ -154,13 +156,19 @@ The value is formatted by Home Assistant itself (its unit, number format and loc
 | `temp_trend` | Temperature change per minute |
 | `remaining` · `session_length` | Remaining time / configured session length |
 | `power` · `energy` | Power draw (W) / energy (kWh) |
+| `energy_week` · `energy_month` · `energy_year` | Energy used this week / month / year |
+| `energy_7d` · `energy_30d` · `energy_365d` · `energy_total` | Energy over the last 7 / 30 / 365 days / in total (see Energy per period) |
 | `cost_start` · `cost_total` | Cost if a session started now / total cost |
 | `cost_week` · `cost_month` · `cost_year` | Cost this calendar week / month / year |
 | `cost_7d` · `cost_30d` · `cost_365d` | Cost over the last 7 / 30 / 365 days |
 | `sessions` · `sessions_week` | Sessions today / this week |
 | `sessions_month` · `sessions_year` · `sessions_7d` · `sessions_30d` · `sessions_365d` · `sessions_total` | Sessions this month / year, the last 7 / 30 / 365 days, and in total (see Session counts) |
+| `time_today` · `time_week` · `time_month` · `time_year` | Sauna time today / this week / month / year |
+| `time_7d` · `time_30d` · `time_365d` · `time_total` | Sauna time over the last 7 / 30 / 365 days / in total (see Sauna time) |
 | `last_session_duration` · `last_session_max_temp` · `last_session_energy` | Previous session duration / peak temp / energy (kWh) |
 | `records` · `record_max_temp` · `record_duration` | Old name for `sessions_total` / hottest session / longest session |
+| `average_length` · `average_energy` · `average_cost` | Average per session over `average_period` (see Averages) |
+| `last_session_start` · `last_session_end` · `last_session_cost` | When the last session started / ended, and its cost (see Averages) |
 | `aroma_level` | Aroma intensity (%) |
 | `wifi` · `cloud_connection` | Wi-Fi signal (dBm) / cloud connection state |
 | `door` · `heating` · `steam` | Door, heating element, steam state |
@@ -176,6 +184,24 @@ The value is formatted by Home Assistant itself (its unit, number format and loc
 ## Session counts
 
 Today and this week come from the integration's own counters. This month, this year, the rolling windows (7, 30 and 365 days) and the lifetime total are read from the records sensor's recorder statistics: they cover the visits since Home Assistant began storing statistics for that sensor (also before this version of the card) and survive the sensor starting over from zero. The total prefers the integration's lifetime counter (Fenix), then the statistics, then the records sensor's value. A figure that cannot be read is left out, never shown as 0; a real zero (a month without a sauna) is shown as 0. `records` is the old name for `sessions_total` and keeps working in existing configurations. None of the statistics-backed counts are in a default tile list; pick them in the editor.
+
+`session_entities` points any figure at your own sensor, like `cost_entities`: pick a sensor per period, or only a total and let the card read the periods from its statistics. An own sensor wins over the integration, and once an own total is chosen nothing from the integration is mixed in: a period whose statistics are missing is left out. [Sauna visits and sauna time](own-counters.md) builds such a set of sensors.
+
+## Energy per period
+
+The energy periods read the recorder statistics of the same energy sensor as `energy`, so nothing extra needs to be set up. Every figure is requested in kWh, so a sensor that reports Wh or MWh still reads correctly; a sensor with a unit the card does not know is left out rather than shown as if it were kWh. A figure without a value is left out, never shown as 0, and `energy_total` falls back to the sensor's own value while statistics are unavailable. None of them are in a default tile list; pick them in the editor. `energy_entities` points a figure at your own sensor instead, with the same rules as `cost_entities`.
+
+## Sauna time
+
+The sauna time items add up how long the sauna ran. The source is `total_bathing_hours` (Fenix) or your own sensor in `time_entities`, and the periods are read from its statistics in hours, so a sensor in minutes or seconds also reads correctly. A value under an hour shows as `45 min`, longer ones as `4 h 30 min`. A figure without a value is left out, never shown as 0. `total_hours` is a different measure and keeps its behaviour.
+
+## Averages and the last session
+
+`average_length`, `average_energy` and `average_cost` show the average per session. One period is chosen per card with `average_period`: `total` (the default, the whole history), `week`, `month`, `year`, `7d`, `30d` or `365d`. The value is the sum over the period divided by the number of sessions in it, and both are read over exactly the same window. The window never starts before both the session count and the summed figure have statistics, so a counter added later cannot skew the average; when that common start is later than the period's own start, the date is given: visibly when a period is chosen, and for the whole history as a tooltip, always available to screen readers. A window without sessions, or one missing a part, hides the figure.
+
+`last_session_start`, `last_session_end` and `last_session_cost` describe the most recent session. The times come from the recorder history of the power switch while it is still kept, otherwise from the hour in which the session counter last increased, marked with `~`. The cost is the change of the cost total over the session window, shown only once the statistics can cover the session's end (the short-term statistics are written every 5 minutes).
+
+A running session already adds to the energy and cost statistics but not to the session counter, which the integration increases when a session ends. Until it ends, the average energy or cost per session can therefore look high.
 
 ## Costs
 
@@ -282,6 +308,7 @@ defaults). A tidier alternative to hiding the whole card with a conditional card
 | `label_position` | `string` | `right` | `right` or `below` (when `show_label`). |
 | `scale` | `number` | `1` | Overall size multiplier (any positive number; the editor slider offers 0.5–3). |
 | `cost_entities` | `object` | *(none)* | Cost sensors by figure, as for the card. See [Costs](#costs). |
+| `session_entities` · `energy_entities` · `time_entities` · `average_period` | | | As for the card. |
 | `cost_currency` · `show_cost_currency` · `cost_decimals` | | | As for the card. |
 | `show_version` | `boolean` | `true` | Log a version banner to the browser console once on load. See [Advanced](#advanced). |
 | `debug` | `boolean` | `false` | Emit verbose `console.debug` logging for diagnostics. See [Advanced](#advanced). |

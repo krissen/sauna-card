@@ -15,12 +15,17 @@ import type {
   BadgeVisual,
   BadgeLabelPosition,
   CostKey,
+  EnergyStatKey,
+  TimeStatKey,
+  AverageKey,
+  LastSessionField,
   CustomTile,
 } from "./types";
 import { pickIntegration } from "./adapter-registry";
 import {
   STATUS_ICON,
   BADGE_ITEMS,
+  formatSessionDate,
   isBadgeItemKey,
   type BadgeItemKey,
   type ItemValue,
@@ -41,11 +46,23 @@ import {
   visibleEntityState,
 } from "./utils/tile-entries";
 import {
-  SessionStatsController,
-  sessionStatKeyOfItem,
+  sessionFigures,
+  sessionFigureOfItem,
   withSessions,
+  type SessionFigureKey,
 } from "./utils/sessions";
-import type { SessionStatKey } from "./types";
+import {
+  energyFigures,
+  energyStatKeyOfItem,
+  withEnergyStats,
+} from "./utils/energy";
+import { timeFigures, timeStatKeyOfItem, withTimeStats } from "./utils/time";
+import { AverageController, averageKeyOfItem } from "./utils/averages";
+import {
+  LastSessionController,
+  lastSessionFieldOfItem,
+} from "./utils/last-session";
+import { PeriodStatsController } from "./utils/statistics";
 import {
   RunningLatch,
   SESSION_STOPPED_EVENT,
@@ -83,13 +100,21 @@ interface Unit {
   value: ItemValue | null;
   progress?: number;
   statusTinted: boolean;
+  /** A short note for the value (an average's common window), shown or only
+   * offered as a tooltip. */
+  note?: { text: string; visible: boolean };
   /** Already translated label shown when the badge's labels are on. */
   label: string;
   /** Entity whose details a tap opens, for custom sensors. */
   tapEntity?: string;
 }
 
-function unitFromItem(key: BadgeItemKey, s: SaunaState, tr: TFn): Unit {
+function unitFromItem(
+  key: BadgeItemKey,
+  s: SaunaState,
+  tr: TFn,
+  note?: { text: string; visible: boolean },
+): Unit {
   const def = BADGE_ITEMS[key];
   return {
     icon: def.icon(s),
@@ -97,6 +122,7 @@ function unitFromItem(key: BadgeItemKey, s: SaunaState, tr: TFn): Unit {
     progress: def.progress?.(s),
     statusTinted: !!def.statusTinted,
     label: tr(def.labelKey),
+    note,
   };
 }
 
@@ -140,12 +166,19 @@ export class SaunaBadge extends LitElement {
     return new CostsController(() => this.requestUpdate());
   }
 
-  // Session counts from the records sensor's statistics (month, year, total).
-  // Same lifecycle as the cost controller.
-  private _sessions = this._newSessionsController();
+  // Statistics-backed figures, one controller per catalog family so their slot
+  // keys stay apart: session counts and energy per period. Same lifecycle as
+  // the cost controller.
+  private _sessions = this._newStatsController<SessionFigureKey>();
+  private _energy = this._newStatsController<EnergyStatKey>();
+  private _time = this._newStatsController<TimeStatKey>();
 
-  private _newSessionsController(): SessionStatsController {
-    return new SessionStatsController(() => this.requestUpdate());
+  // Averages and the most recent session, each with its own controller.
+  private _averages = new AverageController(() => this.requestUpdate());
+  private _last = new LastSessionController(() => this.requestUpdate());
+
+  private _newStatsController<K extends string>(): PeriodStatsController<K> {
+    return new PeriodStatsController<K>(() => this.requestUpdate());
   }
 
   // Set once the version banner has been printed, so re-renders don't spam it.
@@ -235,16 +268,21 @@ export class SaunaBadge extends LitElement {
     ) {
       throw new Error(`sauna-badge: "scale" must be a positive number`);
     }
-    if (
-      config.cost_entities !== undefined &&
-      !isPlainObject(config.cost_entities)
-    ) {
-      throw new Error(`sauna-badge: "cost_entities" must be an object`);
-    }
-    if (isPlainObject(config.cost_entities)) {
-      for (const [k, v] of Object.entries(config.cost_entities)) {
-        if (typeof v !== "string") {
-          throw new Error(`sauna-badge: "cost_entities.${k}" must be a string`);
+    for (const key of [
+      "cost_entities",
+      "session_entities",
+      "energy_entities",
+      "time_entities",
+    ]) {
+      const map = config[key];
+      if (map !== undefined && !isPlainObject(map)) {
+        throw new Error(`sauna-badge: "${key}" must be an object`);
+      }
+      if (isPlainObject(map)) {
+        for (const [k, v] of Object.entries(map)) {
+          if (typeof v !== "string") {
+            throw new Error(`sauna-badge: "${key}.${k}" must be a string`);
+          }
         }
       }
     }
@@ -330,7 +368,15 @@ export class SaunaBadge extends LitElement {
     // the readouts are synced again even without a new hass or config.
     if (this._costs.disposed) this._costs = this._newCostsController();
     this._reconnected = true;
-    if (this._sessions.disposed) this._sessions = this._newSessionsController();
+    if (this._sessions.disposed) this._sessions = this._newStatsController();
+    if (this._energy.disposed) this._energy = this._newStatsController();
+    if (this._time.disposed) this._time = this._newStatsController();
+    if (this._averages.disposed) {
+      this._averages = new AverageController(() => this.requestUpdate());
+    }
+    if (this._last.disposed) {
+      this._last = new LastSessionController(() => this.requestUpdate());
+    }
     this.requestUpdate();
     window.addEventListener(SESSION_STOPPED_EVENT, this._onSessionStopped);
   }
@@ -342,6 +388,10 @@ export class SaunaBadge extends LitElement {
     this._resetDeviceState();
     this._costs.dispose();
     this._sessions.dispose();
+    this._energy.dispose();
+    this._time.dispose();
+    this._averages.dispose();
+    this._last.dispose();
     super.disconnectedCallback();
   }
 
@@ -395,6 +445,7 @@ export class SaunaBadge extends LitElement {
         s.entities.thermostat,
       s.powerOn,
       now,
+      s.powerChangedAt,
     );
     // Only an item that shows time-to-ready needs the start, and only while
     // the sauna heats: one history call per session, never per update.
@@ -475,7 +526,63 @@ export class SaunaBadge extends LitElement {
       this._visibleCostKeys(),
       this._lang,
     );
-    this._sessions.sync(this.hass, s, this._visibleSessionStats());
+    this._sessions.sync(
+      this.hass,
+      sessionFigures(
+        this.hass,
+        s,
+        this._visibleSessionStats(),
+        this._config.session_entities,
+      ),
+    );
+    this._energy.sync(
+      this.hass,
+      energyFigures(
+        this.hass,
+        s,
+        this._visibleEnergyStats(),
+        this._config.energy_entities,
+      ),
+    );
+    this._time.sync(
+      this.hass,
+      timeFigures(
+        this.hass,
+        s,
+        this._visibleTimeStats(),
+        this._config.time_entities,
+      ),
+    );
+    this._averages.sync(
+      this.hass,
+      {
+        count: this._config.session_entities?.total ?? s?.entities.records,
+        length:
+          this._config.time_entities?.total ?? s?.entities.totalBathingHours,
+        energy: this._config.energy_entities?.total ?? s?.entities.energy,
+        cost: this._config.cost_entities?.total,
+      },
+      this._visibleAverageKeys(),
+      {
+        choice: this._config.average_period,
+        lang: this._lang,
+        cost: {
+          entities: this._config.cost_entities,
+          currency: this._config.cost_currency,
+          showCurrency: this._config.show_cost_currency,
+          decimals: this._config.cost_decimals,
+        },
+      },
+    );
+    this._last.sync(this.hass, s, this._visibleLastSessionFields(), {
+      lang: this._lang,
+      cost: {
+        entities: this._config.cost_entities,
+        currency: this._config.cost_currency,
+        showCurrency: this._config.show_cost_currency,
+        decimals: this._config.cost_decimals,
+      },
+    });
   }
 
   /** Item keys the badge shows: the single item, or the row's items (the
@@ -502,13 +609,53 @@ export class SaunaBadge extends LitElement {
 
   /** Statistics-backed session figures the badge shows: the single item, or
    * the row's items (the primary content shows no session count). */
-  private _visibleSessionStats(): Set<SessionStatKey> {
-    const figures = new Set<SessionStatKey>();
+  private _visibleSessionStats(): Set<SessionFigureKey> {
+    const figures = new Set<SessionFigureKey>();
     for (const item of this._shownItemKeys()) {
-      const figure = sessionStatKeyOfItem(item);
+      const figure = sessionFigureOfItem(item);
       if (figure) figures.add(figure);
     }
     return figures;
+  }
+
+  /** Statistics-backed energy figures the badge shows, like the sessions. */
+  private _visibleEnergyStats(): Set<EnergyStatKey> {
+    const figures = new Set<EnergyStatKey>();
+    for (const item of this._shownItemKeys()) {
+      const figure = energyStatKeyOfItem(item);
+      if (figure) figures.add(figure);
+    }
+    return figures;
+  }
+
+  /** Sauna time figures the badge shows. */
+  private _visibleTimeStats(): Set<TimeStatKey> {
+    const figures = new Set<TimeStatKey>();
+    for (const item of this._shownItemKeys()) {
+      const figure = timeStatKeyOfItem(item);
+      if (figure) figures.add(figure);
+    }
+    return figures;
+  }
+
+  /** Average figures the badge shows. */
+  private _visibleAverageKeys(): Set<AverageKey> {
+    const keys = new Set<AverageKey>();
+    for (const item of this._shownItemKeys()) {
+      const key = averageKeyOfItem(item);
+      if (key) keys.add(key);
+    }
+    return keys;
+  }
+
+  /** Last-session fields the badge shows. */
+  private _visibleLastSessionFields(): Set<LastSessionField> {
+    const fields = new Set<LastSessionField>();
+    for (const item of this._shownItemKeys()) {
+      const field = lastSessionFieldOfItem(item);
+      if (field) fields.add(field);
+    }
+    return fields;
   }
 
   // Raw derived state, straight from the adapter (no hold-phase latch).
@@ -525,22 +672,34 @@ export class SaunaBadge extends LitElement {
   }
 
   // The state render reads: raw state corrected by the hold-phase latch, with
-  // the cost and session readouts folded in for their items.
+  // the cost, session and energy readouts folded in for their items.
   private _state(): SaunaState | null {
     const s = this._runningLatch.apply(this._rawState());
-    return s
-      ? withSessions(
+    if (!s) return s;
+    const base = withTimeStats(
+      withEnergyStats(
+        withSessions(
           withCosts(s, this._costs.snapshot),
           this._sessions.snapshot,
-        )
-      : s;
+          this._config.session_entities,
+        ),
+        this._energy.snapshot,
+        this._config.energy_entities,
+      ),
+      this._time.snapshot,
+    );
+    return {
+      ...base,
+      averages: this._averages.snapshot,
+      lastSession: this._last.snapshot,
+    };
   }
 
   /** One unit for a configured entry (catalog key or custom sensor). */
   private _entryUnit(entry: unknown, s: SaunaState): Unit | undefined {
     if (typeof entry === "string") {
       return isBadgeItemKey(entry)
-        ? unitFromItem(entry, s, this._t)
+        ? unitFromItem(entry, s, this._t, this._note(entry, s))
         : undefined;
     }
     return isCustomTile(entry) ? this._customUnit(entry) : undefined;
@@ -566,7 +725,7 @@ export class SaunaBadge extends LitElement {
       const key: BadgeItemKey = isBadgeItemKey(this._config.single_item)
         ? this._config.single_item
         : "current_temp";
-      return [configured ?? unitFromItem(key, ds, this._t)];
+      return [configured ?? unitFromItem(key, ds, this._t, this._note(key, s))];
     }
     if (this._content === "row") {
       const raw = this._config.items ?? [];
@@ -666,12 +825,19 @@ export class SaunaBadge extends LitElement {
       default:
         core = html`${this._icon(u, cls)}${this._value(u, cls)}`;
     }
+    const note = u.note?.visible
+      ? html`<span class="note">${u.note.text}</span>`
+      : u.note
+        ? html`<span class="sr">${u.note.text}</span>`
+        : nothing;
     const label = this._showLabel
       ? html`<span class="lbl ${u.tapEntity ? "custom" : ""}">${u.label}</span>`
       : nothing;
     // Keep icon+value together on one line; only the label moves below it.
-    return html`<span class="seg"
-      ><span class="core">${core}</span>${label}</span
+    return html`<span
+      class="seg"
+      title=${u.note && !u.note.visible ? u.note.text : nothing}
+      ><span class="core">${core}${note}</span>${label}</span
     >`;
   }
 
@@ -694,6 +860,29 @@ export class SaunaBadge extends LitElement {
     if (onlyCustom) return units[0].label;
     const dev = this.hass?.devices?.[s.deviceId];
     return dev?.name_by_user ?? dev?.name ?? this._t("card.name");
+  }
+
+  /** The note for an average: since when its window runs. Visibly only for a
+   * chosen period; for the whole history it is a tooltip. */
+  private _note(
+    key: BadgeItemKey,
+    s: SaunaState,
+  ): { text: string; visible: boolean } | undefined {
+    const average = averageKeyOfItem(key);
+    const since = average ? s.averages?.since?.[average] : undefined;
+    if (since === undefined) return undefined;
+    return {
+      text: this._t("label.average_window", {
+        date: formatSessionDate(
+          since,
+          this._lang,
+          this.hass?.config?.time_zone,
+        ),
+      }),
+      visible:
+        this._config.average_period !== undefined &&
+        this._config.average_period !== "total",
+    };
   }
 
   private _tap(s: SaunaState, units: Unit[] = []): void {
@@ -854,6 +1043,20 @@ export class SaunaBadge extends LitElement {
       font-size: 0.72em;
       font-weight: 550;
       color: var(--secondary-text-color);
+    }
+    .note {
+      font-size: 0.6em;
+      color: var(--secondary-text-color);
+      white-space: nowrap;
+    }
+    /* Read by screen readers, not shown. */
+    .sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
     }
     .b.below .lbl {
       font-size: 0.6em;

@@ -1,6 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { SaunaBadgeEditor } from "../src/sauna-badge-editor";
 import { SaunaBadge } from "../src/sauna-badge";
+import { COST_KEYS } from "../src/utils/costs";
+import {
+  ENERGY_MAP_ROWS,
+  SESSION_MAP_ROWS,
+  TIME_MAP_ROWS,
+} from "../src/editor/cost-entities";
 import type { Hass, SaunaBadgeConfig } from "../src/types";
 
 type SchemaItem = { name: string; selector: Record<string, unknown> };
@@ -154,10 +160,19 @@ describe("sauna-badge-editor", () => {
     const pickers = [
       ...editor.shadowRoot!.querySelectorAll("ha-entity-picker"),
     ];
-    expect(pickers.length).toBe(9); // 8 cost sensors + 1 mapped manual entity
-    for (const p of pickers) {
-      expect(p.getAttribute("aria-label")).toBeTruthy();
-    }
+    // One per cost, session, energy and time row, plus the one mapped manual
+    // entity, counted from the maps so a new family cannot be forgotten.
+    expect(pickers.length).toBe(
+      COST_KEYS.length +
+        SESSION_MAP_ROWS.length +
+        ENERGY_MAP_ROWS.length +
+        TIME_MAP_ROWS.length +
+        1,
+    );
+    const labels = pickers.map((p) => p.getAttribute("aria-label"));
+    for (const label of labels) expect(label).toBeTruthy();
+    // Every field has its own name.
+    expect(new Set(labels).size).toBe(labels.length);
     document.body.removeChild(editor);
   });
 });
