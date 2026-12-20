@@ -1310,16 +1310,15 @@ export class SaunaCard extends LitElement {
     // fires after a real heating session (the true pre-heat baseline) and never
     // on a mid-session mount, where we can't know how far the sauna has to cool.
     // The window opens when the sauna stopped, not when the tab saw it: the
-    // running entity's own last change dates the off transition, so a tab
-    // that slept does not place the cooldown hours late.
-    const stoppedAt = s?.powerChangedAt ?? now;
+    // session tracker dates the off edge (and never trusts a timestamp that
+    // cannot be it), so one rule serves here and for the start.
     const opened = cooldownAnchorOnStop(
       prev,
       status,
       this._sessionStartTemp,
       this._cooldownTargetC(),
       DEFAULT_COOLDOWN_TARGET,
-      Math.min(stoppedAt, now),
+      this._sessionStart.offAt ?? now,
     );
     if (opened) {
       // Carry the heat-up start on the anchor: the tracker forgets it after a

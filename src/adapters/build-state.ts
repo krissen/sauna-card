@@ -223,12 +223,15 @@ export function buildSaunaState(
     ready === true ||
     (powerDraw !== undefined && powerDraw > POWER_DRAW_ON_W);
   const powerOn = runningSignal ? true : switchPower;
-  // When that on/off changed comes from the signals that made it, so a signal
-  // that did not move can never date the edge: on takes the earliest of those
-  // now on, off the latest (the last one to turn off ended the pass). The
-  // numeric power sensor is left out (its last_changed says nothing about when
-  // the draw crossed the threshold), and the climate entity only counts when it
-  // is the on/off source (its last_changed is the mode, not hvac_action).
+  // A proposal for when that on/off changed, from the signals that made it,
+  // so a signal that did not move is not preferred: on takes the earliest of
+  // those now on, off the latest (the last one to turn off ended the pass).
+  // Only the current state is visible here, so the proposal can be stale; the
+  // session tracker checks it against the last sighting of the opposite state
+  // and falls back to the sighting time. The numeric power sensor is left out
+  // (its last_changed says nothing about when the draw crossed the threshold),
+  // and the climate entity only counts when it is the on/off source (its
+  // last_changed is the mode, not hvac_action).
   const signalAt = (
     on: boolean | undefined,
     entityId: string | undefined,

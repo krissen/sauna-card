@@ -84,6 +84,13 @@ export class SessionStartTracker {
   // Bumped whenever the session ends or the element is re-pointed: a reply
   // from an older generation is dropped even though the key still matches.
   private _generation = 0;
+  // When the element last saw the copy on, and off. A timestamp older than
+  // the last sighting of the opposite state cannot be this edge's time.
+  private _lastOnSeenAt?: number;
+  private _lastOffSeenAt?: number;
+  // The dated moment of the latest off edge, so a window that opens on it
+  // reads the same rule instead of the raw timestamp.
+  private _offAt?: number;
 
   /** `onChange` re-renders the element: called when a start is found or a
    * lookup settles, so a shown estimate never waits for the next hass update. */
@@ -100,6 +107,12 @@ export class SessionStartTracker {
     return this._generation;
   }
 
+  /** The dated moment of the latest off edge (with the same rule as track),
+   * for a window that opens when the sauna stops. */
+  get offAt(): number | undefined {
+    return this._offAt;
+  }
+
   /** Forget the start and the lookup (the element was re-pointed or removed). */
   reset(): void {
     this._passEnded = false;
@@ -108,6 +121,9 @@ export class SessionStartTracker {
     this._offSince = undefined;
     this._offSinceSeen = false;
     this._sessionSeen = false;
+    this._lastOnSeenAt = undefined;
+    this._lastOffSeenAt = undefined;
+    this._offAt = undefined;
     this._newGeneration();
   }
 
@@ -126,10 +142,6 @@ export class SessionStartTracker {
     now: number,
     changedAt?: number,
   ): void {
-    const at =
-      changedAt !== undefined && Number.isFinite(changedAt)
-        ? Math.min(changedAt, now)
-        : now;
     const key = `${deviceId ?? ""}|${entityId ?? ""}`;
     if (key !== this._key) {
       // The first sighting only adopts the key; a later change drops the pass.
@@ -142,6 +154,16 @@ export class SessionStartTracker {
       if (known) this._newGeneration();
     }
     if (on === undefined) return; // unavailable/unknown never ends a session
+    // The timestamp is only a proposal: one older than the last sighting of
+    // the opposite state cannot be this edge's time (the card saw that state
+    // later), so the sighting time is used, exactly as when it is missing.
+    const seenAt = on ? this._lastOffSeenAt : this._lastOnSeenAt;
+    const at =
+      changedAt !== undefined &&
+      Number.isFinite(changedAt) &&
+      (seenAt === undefined || changedAt >= seenAt)
+        ? Math.min(changedAt, now)
+        : now;
     if (on) {
       // An off longer than the session gap ends the previous session.
       if (
@@ -152,21 +174,19 @@ export class SessionStartTracker {
         this._sessionSeen = false;
         this._newGeneration();
       }
-      // An on edge is never dated before the off period already seen, even
-      // when one signal (say the switch) was on long before it.
-      const sinceOff = this._offSince;
       this._passEnded = false;
       this._offSince = undefined;
       // A start is only observed when the element watched this session begin:
       // it was off first. A first sighting may be mid-session, and a resume
       // after a short pause must not restart the forecast.
-      if (!this._sessionSeen && this._offSinceSeen) {
-        this._start = sinceOff !== undefined ? Math.max(at, sinceOff) : at;
-      }
+      if (!this._sessionSeen && this._offSinceSeen) this._start = at;
       this._sessionSeen = true;
+      this._lastOnSeenAt = now;
     } else {
       this._offSince ??= at;
+      this._offAt = at;
       this._offSinceSeen = true;
+      this._lastOffSeenAt = now;
       if (now - this._offSince > SESSION_GAP_MS && !this._passEnded) {
         this._passEnded = true;
         this._sessionSeen = false;
