@@ -92,14 +92,15 @@ const tokenOf = (hass: Hass | undefined, id?: string): string | undefined => {
 };
 
 /**
- * The column sources, resolved like the tiles: an own period sensor for the
- * current month reads directly, an own total is the statistic, otherwise the
- * integration's sensor.
+ * The column sources, resolved like the tiles: an own sensor for the current
+ * period (the month or the week the table shows) reads directly, an own total
+ * is the statistic, otherwise the integration's sensor.
  */
 export function monthSources(
   hass: Hass | undefined,
   state: SaunaState | null,
   config: SaunaCardConfig,
+  period: MonthTablePeriod = "month",
 ): MonthSources {
   const direct = (
     id: string | undefined,
@@ -116,19 +117,19 @@ export function monthSources(
     convert?: (v: number, id: string) => number | undefined,
   ): MonthSource => {
     // An emptied field is not set, as in periodFigure (a falsy id).
-    const month = own?.month || undefined;
+    const current = own?.[period] || undefined;
     const total = own?.total || undefined;
     const statisticId = total ?? fallbackId;
     return {
       statisticId,
       units,
       token: tokenOf(hass, statisticId),
-      currentId: month,
-      current: direct(month, convert),
+      currentId: current,
+      current: direct(current, convert),
     };
   };
   const cost: CostEntities | undefined = config.cost_entities;
-  const costMonth = cost?.month || undefined;
+  const costCurrent = cost?.[period] || undefined;
   const costTotal = cost?.total || undefined;
   return {
     sessions: family(config.session_entities, state?.entities.records),
@@ -143,8 +144,8 @@ export function monthSources(
     cost: {
       statisticId: costTotal,
       token: tokenOf(hass, costTotal),
-      currentId: costMonth,
-      current: direct(costMonth),
+      currentId: costCurrent,
+      current: direct(costCurrent),
     },
     sauna_time: family(
       config.time_entities,
@@ -448,24 +449,25 @@ export class MonthTableController {
 
 /**
  * The cost options for a table cell, matching the cost tiles. The currency is
- * the unit of the entity the amount came from: the own month sensor in the
- * current month when one is configured, else the total.
+ * the unit of the entity the amount came from: the own sensor for the current
+ * period (the month or the week shown) when one is configured, else the total.
  */
 export function monthCostOptions(
   hass: Hass | undefined,
   config: SaunaCardConfig,
   lang: string,
   current = false,
+  period: MonthTablePeriod = "month",
 ): CostFormatOptions {
   const cost = config.cost_entities;
-  const month = cost?.month || undefined;
+  const currentId = cost?.[period] || undefined;
   const total = cost?.total || undefined;
   return {
     number: numberDisplay(hass, lang),
     currency: config.cost_currency,
     showCurrency: config.show_cost_currency,
     decimals: config.cost_decimals,
-    sensorUnit: entityUnit(hass, current ? (month ?? total) : total),
+    sensorUnit: entityUnit(hass, current ? (currentId ?? total) : total),
     hassCurrency: hass?.config?.currency,
   };
 }

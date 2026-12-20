@@ -7,6 +7,7 @@ import {
   type MonthSources,
 } from "../src/utils/month-table";
 import { periodStart } from "../src/utils/statistics";
+import { t } from "../src/i18n";
 import { SaunaCard } from "../src/sauna-card";
 import { SaunaCardEditor } from "../src/sauna-card-editor";
 import type { Hass, HassEntityState, SaunaCardConfig } from "../src/types";
@@ -278,14 +279,27 @@ describe("the week table in the card", () => {
   });
   const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
-  const makeHass = (callWS: Hass["callWS"]): Hass => {
+  const makeHass = (
+    callWS: Hass["callWS"],
+    extra: Record<string, [string, string?]> = {},
+  ): Hass => {
     const states: Record<string, HassEntityState> = {};
-    for (const [id, state] of [
-      ["climate.t", "heat"],
-      ["switch.p", "on"],
-      ["sensor.records", "42"],
+    for (const [id, state, unit] of [
+      ["climate.t", "heat", undefined],
+      ["switch.p", "on", undefined],
+      ["sensor.records", "42", undefined],
+      ["sensor.energy", "100", "kWh"],
+      ["sensor.bathing", "5", "h"],
+      ["sensor.cost", "50", "USD"],
+      ...Object.entries(extra).map(
+        ([id, [state, unit]]) => [id, state, unit] as const,
+      ),
     ] as const) {
-      states[id] = { entity_id: id, state, attributes: {} };
+      states[id] = {
+        entity_id: id,
+        state,
+        attributes: unit === undefined ? {} : { unit_of_measurement: unit },
+      };
     }
     return {
       states,
@@ -310,12 +324,14 @@ describe("the week table in the card", () => {
       callWS: mock as unknown as Hass["callWS"],
       resolve: (i: number, value: unknown) => pending[i].resolve(value),
       calls: () => pending.length,
+      message: (i: number) => pending[i].msg,
     };
   };
 
   const mount = async (
     config: Partial<SaunaCardConfig>,
     callWS: Hass["callWS"],
+    extraStates: Record<string, [string, string?]> = {},
   ): Promise<SaunaCard> => {
     const card = new SaunaCard();
     card.setConfig({
@@ -325,6 +341,8 @@ describe("the week table in the card", () => {
         thermostat: "climate.t",
         power: "switch.p",
         records: "sensor.records",
+        energy: "sensor.energy",
+        totalBathingHours: "sensor.bathing",
       },
       dashboard_tiles: [],
       month_table: true,
@@ -332,7 +350,7 @@ describe("the week table in the card", () => {
     });
     document.body.appendChild(card);
     mounted.push(card);
-    card.hass = makeHass(callWS);
+    card.hass = makeHass(callWS, extraStates);
     await flush();
     await card.updateComplete;
     return card;
@@ -342,6 +360,179 @@ describe("the week table in the card", () => {
     [...card.shadowRoot!.querySelectorAll("table.month-table tbody th")].map(
       (th) => th.textContent?.replace(/\s+/g, " ").trim() ?? "",
     );
+
+  /** The current period's row by column key. */
+  const cells = (card: SaunaCard): Record<string, string> => {
+    const table = card.shadowRoot!.querySelector("table.month-table")!;
+    const heads = [...table.querySelectorAll("thead th")].map(
+      (th) => th.textContent?.trim() ?? "",
+    );
+    const row = [...table.querySelectorAll("tbody tr")].find((tr) =>
+      tr.querySelector("th .partial"),
+    );
+    const out: Record<string, string> = {};
+    [...(row?.querySelectorAll("td") ?? [])].forEach((td, i) => {
+      const col = heads
+        .map((h, j) => ({ h, j }))
+        .find(({ h, j }) => j === i + 1 && h)?.h;
+      if (col) out[col] = td.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    });
+    return out;
+  };
+
+  /** Rendered tiles by their label. */
+  const tiles = (card: SaunaCard): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const tile of card.shadowRoot!.querySelectorAll(".tile")) {
+      out[tile.querySelector(".k")?.textContent?.trim() ?? ""] =
+        tile.querySelector(".v")?.textContent?.replace(/\s+/g, " ").trim() ??
+        "";
+    }
+    return out;
+  };
+
+  /** Answer every pending statistics request with the same series map. */
+  const resolveStats = (
+    ws: ReturnType<typeof deferredWS>,
+    map: Record<string, unknown>,
+  ): void => {
+    for (let i = 0; i < ws.calls(); i++) {
+      if (String(ws.message(i).type).includes("statistics_during_period"))
+        ws.resolve(i, map);
+    }
+  };
+  const settleCard = async (card: SaunaCard): Promise<void> => {
+    for (let i = 0; i < 3; i++) {
+      await flush();
+      await card.updateComplete;
+    }
+  };
+
+  // Both period sensors set, with different values and cost currencies.
+  const OWN_STATES: Record<string, [string, string?]> = {
+    "sensor.w_sessions": ["7"],
+    "sensor.m_sessions": ["3"],
+    "sensor.w_energy": ["7", "kWh"],
+    "sensor.m_energy": ["3", "kWh"],
+    "sensor.w_cost": ["7", "EUR"],
+    "sensor.m_cost": ["3", "SEK"],
+    "sensor.w_time": ["7", "h"],
+    "sensor.m_time": ["3", "h"],
+  };
+  const OWN_ENTITIES: Partial<SaunaCardConfig> = {
+    session_entities: {
+      week: "sensor.w_sessions",
+      month: "sensor.m_sessions",
+    },
+    energy_entities: { week: "sensor.w_energy", month: "sensor.m_energy" },
+    cost_entities: {
+      week: "sensor.w_cost",
+      month: "sensor.m_cost",
+      total: "sensor.cost",
+    },
+    time_entities: { week: "sensor.w_time", month: "sensor.m_time" },
+  };
+  const ALL_COLUMNS: SaunaCardConfig["month_table_columns"] = [
+    "sessions",
+    "energy",
+    "cost",
+    "sauna_time",
+  ];
+  const TOTALS = {
+    "sensor.records": [{ start: at("2026-06-14T22:00:00Z"), change: 4 }],
+    "sensor.energy": [{ start: at("2026-06-14T22:00:00Z"), change: 12.5 }],
+    "sensor.cost": [{ start: at("2026-06-14T22:00:00Z"), change: 50 }],
+    "sensor.bathing": [{ start: at("2026-06-14T22:00:00Z"), change: 5 }],
+  };
+
+  it("takes the week sensor for the current week, not the month sensor", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(at("2026-06-17T10:00:00Z"));
+    const ws = deferredWS();
+    const card = await mount(
+      {
+        month_table_period: "week",
+        month_table_columns: ALL_COLUMNS,
+        dashboard_tiles: [
+          "sessions_week",
+          "energy_week",
+          "cost_week",
+          "time_week",
+        ],
+        ...OWN_ENTITIES,
+      },
+      ws.callWS,
+      OWN_STATES,
+    );
+    resolveStats(ws, TOTALS);
+    await settleCard(card);
+    // Hand-written: the week sensors, with the week cost's own currency.
+    expect(cells(card)).toMatchObject({
+      Sessions: "7",
+      Energy: "7.0 kWh",
+      Cost: "€7",
+      "Sauna time": "7 h",
+    });
+    const shown = tiles(card);
+    expect(shown[t("label.sessions_week", "en")]).toBe("7");
+    expect(shown[t("label.cost_week", "en")]).toBe("€7");
+  });
+
+  it("does not put a month-only sensor in the current week", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(at("2026-06-17T10:00:00Z"));
+    const ws = deferredWS();
+    const card = await mount(
+      {
+        month_table_period: "week",
+        month_table_columns: ALL_COLUMNS,
+        session_entities: { month: "sensor.m_sessions" },
+        energy_entities: { month: "sensor.m_energy" },
+        cost_entities: { month: "sensor.m_cost", total: "sensor.cost" },
+        time_entities: { month: "sensor.m_time" },
+      },
+      ws.callWS,
+      OWN_STATES,
+    );
+    resolveStats(ws, TOTALS);
+    await settleCard(card);
+    // Hand-written: the total's statistics, with the total cost in USD.
+    expect(cells(card)).toMatchObject({
+      Sessions: "4",
+      Energy: "12.5 kWh",
+      Cost: "$50",
+      "Sauna time": "5 h",
+    });
+  });
+
+  it("takes the month sensor in the month view", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(at("2026-06-17T10:00:00Z"));
+    const ws = deferredWS();
+    const card = await mount(
+      {
+        month_table_columns: ALL_COLUMNS,
+        dashboard_tiles: [
+          "sessions_month",
+          "energy_month",
+          "cost_month",
+          "time_month",
+        ],
+        ...OWN_ENTITIES,
+      },
+      ws.callWS,
+      OWN_STATES,
+    );
+    resolveStats(ws, TOTALS);
+    await settleCard(card);
+    expect(cells(card)).toMatchObject({
+      Sessions: "3",
+      Energy: "3.0 kWh",
+      Cost: "SEK 3",
+      "Sauna time": "3 h",
+    });
+    expect(tiles(card)[t("label.cost_month", "en")]).toBe("SEK 3");
+  });
 
   // Five weeks of visits, the newest this week.
   const WEEKS = [

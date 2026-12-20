@@ -1143,7 +1143,7 @@ export class SaunaCard extends LitElement {
         : (this._config.month_table_months ?? DEFAULT_MONTH_TABLE_MONTHS);
     this._monthTable.sync(
       this.hass,
-      on && s ? monthSources(this.hass, s, this._config) : undefined,
+      on && s ? monthSources(this.hass, s, this._config, period) : undefined,
       count,
       period,
     );
@@ -2428,7 +2428,12 @@ export class SaunaCard extends LitElement {
                     : nothing}
                 </th>
                 ${columns.map((c) => {
-                  const text = this._monthCell(c, r.values[c], r.partial);
+                  const text = this._monthCell(
+                    c,
+                    r.values[c],
+                    r.partial,
+                    period,
+                  );
                   return html`<td
                     role="cell"
                     data-label=${text === undefined
@@ -2463,17 +2468,24 @@ export class SaunaCard extends LitElement {
   }
 
   /** One cell as its tile would show it, or undefined when there is no
-   * value. The current month's cost is labelled with its own source. */
+   * value. The current period's cost is labelled with its own source. */
   private _monthCell(
     col: MonthColumnKey,
     v: number | undefined,
     current: boolean,
+    period: MonthTablePeriod,
   ): string | undefined {
     return formatMonthValue(col, v, {
       lang: this._lang,
       tr: this._t,
       number: this._numberDisplay,
-      cost: monthCostOptions(this.hass, this._config, this._lang, current),
+      cost: monthCostOptions(
+        this.hass,
+        this._config,
+        this._lang,
+        current,
+        period,
+      ),
     });
   }
 
