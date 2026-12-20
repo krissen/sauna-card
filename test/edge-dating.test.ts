@@ -263,3 +263,24 @@ describe("the tracker's dating rule on its own", () => {
       expect(t.start).toBe(now + 60_000); // the same pass, not a new one
     });
 });
+
+describe("the tracker's off time", () => {
+  const MIN = 60_000;
+
+  it("stays at the edge while the sauna stays off", () => {
+    const t = new SessionStartTracker(() => {});
+    const now = 100 * MIN;
+    t.track("d", HEAT, true, now);
+    t.track("d", HEAT, false, now + MIN);
+    t.track("d", HEAT, false, now + 5 * MIN);
+    expect(t.offAt).toBe(now + MIN);
+  });
+
+  it("is judged by the new sauna's own sightings after a switch", () => {
+    const t = new SessionStartTracker(() => {});
+    const now = 1000 * MIN;
+    t.track("a", HEAT, true, now);
+    t.track("b", HEAT, false, now + MIN, now - 600 * MIN);
+    expect(t.offAt).toBe(now - 600 * MIN);
+  });
+});

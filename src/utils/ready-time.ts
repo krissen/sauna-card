@@ -88,9 +88,6 @@ export class SessionStartTracker {
   // the last sighting of the opposite state cannot be this edge's time.
   private _lastOnSeenAt?: number;
   private _lastOffSeenAt?: number;
-  // The dated moment of the latest off edge, so a window that opens on it
-  // reads the same rule instead of the raw timestamp.
-  private _offAt?: number;
 
   /** `onChange` re-renders the element: called when a start is found or a
    * lookup settles, so a shown estimate never waits for the next hass update. */
@@ -107,10 +104,10 @@ export class SessionStartTracker {
     return this._generation;
   }
 
-  /** The dated moment of the latest off edge (with the same rule as track),
-   * for a window that opens when the sauna stops. */
+  /** When the sauna turned off, dated by the rule in track, for a window that
+   * opens when it stops. Undefined while it runs. */
   get offAt(): number | undefined {
-    return this._offAt;
+    return this._offSince;
   }
 
   /** Forget the start and the lookup (the element was re-pointed or removed). */
@@ -123,7 +120,6 @@ export class SessionStartTracker {
     this._sessionSeen = false;
     this._lastOnSeenAt = undefined;
     this._lastOffSeenAt = undefined;
-    this._offAt = undefined;
     this._newGeneration();
   }
 
@@ -151,6 +147,8 @@ export class SessionStartTracker {
       this._offSince = undefined;
       this._offSinceSeen = false;
       this._sessionSeen = false;
+      this._lastOnSeenAt = undefined;
+      this._lastOffSeenAt = undefined;
       if (known) this._newGeneration();
     }
     if (on === undefined) return; // unavailable/unknown never ends a session
@@ -184,7 +182,6 @@ export class SessionStartTracker {
       this._lastOnSeenAt = now;
     } else {
       this._offSince ??= at;
-      this._offAt = at;
       this._offSinceSeen = true;
       this._lastOffSeenAt = now;
       if (now - this._offSince > SESSION_GAP_MS && !this._passEnded) {
