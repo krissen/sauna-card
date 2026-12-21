@@ -22,8 +22,6 @@ import {
   periodStart,
   type FetchOutcome,
 } from "./statistics";
-
-const HOUR_MS = 3_600_000;
 import {
   formatCost,
   numericEntityState,
@@ -38,6 +36,8 @@ import {
 } from "../status";
 import { zonedParts, zonedTimeToUtc } from "./time-zone";
 import { numberDisplay } from "./number-format";
+
+const HOUR_MS = 3_600_000;
 
 /** A column of the month table, in the natural order. */
 export type MonthColumnKey = MonthTableColumn;
