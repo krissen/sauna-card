@@ -63,8 +63,9 @@ export interface TileListOptions {
   specials?: TileListSpecial[];
   /** Cap the list (1 for a single slot): no move buttons, no add when full. */
   max?: number;
-  /** Keep the catalog select even when the list is full, replacing the entry
-   * (a single slot can be switched without removing it first). */
+  /** Keep the catalog select and the custom-sensor form even when the list is
+   * full; a choice in either replaces the entry (max 1 only), so a single
+   * slot can be switched without removing it first. */
   keepSelect?: boolean;
   /** Wrap the rows in ha-sortable and report drag moves. */
   onMoved?: (oldIndex: number, newIndex: number) => void;
@@ -283,7 +284,10 @@ export function renderTileList(o: TileListOptions): TemplateResult {
   const used = new Set(entries.map((e) => tileItemKey(e)));
   const available = BADGE_ITEM_KEYS.filter((k) => !used.has(k));
   const addable = entries.length < max;
-  const showSelect = addable || (o.keepSelect && max === 1);
+  // A single place replaces its entry instead of filling up, so both the
+  // catalog select and the sensor form stay offered.
+  const replaceable = o.keepSelect === true && max === 1;
+  const showSelect = addable || replaceable;
   return html`<div class="rows">
       ${entries.map((entry, i) =>
         o.onMoved
@@ -319,11 +323,12 @@ export function renderTileList(o: TileListOptions): TemplateResult {
           )}
         </select>`
       : nothing}
-    ${addable
+    ${addable || replaceable
       ? html`<sauna-tile-add-form
           .hass=${hass}
           .uiLang=${lang}
-          .onAdd=${(entry: CustomTile) => onChange([...entries, entry])}
+          .onAdd=${(entry: CustomTile) =>
+            onChange(max === 1 ? [entry] : [...entries, entry])}
         ></sauna-tile-add-form>`
       : nothing}`;
 }
