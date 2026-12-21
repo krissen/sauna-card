@@ -21,8 +21,7 @@ language: fi
 
 ## Provided locales
 
-`sv`, `fi`, `en`, `de`. Missing keys in any locale fall back to English, so a
-partial translation is fine — it just back-fills from `en.json`.
+`sv`, `fi`, `en`, `de`. Missing keys in any locale fall back to English, so a partial translation is fine, and it just back-fills from `en.json`.
 
 ## Adding a language
 

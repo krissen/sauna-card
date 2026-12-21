@@ -13,9 +13,7 @@
 1. Open a dashboard → **Edit** → **Add card** → search **Sauna**.
 2. The card auto-detects your heater. Pick a **layout** (status dashboard,
    thermostat dial, or compact).
-3. Tailor what it shows in the editor's content section — reorder tiles with drag
-   or ▲▼, add values, or set the compact slots. Each layout keeps its own list,
-   and **Reset** restores the defaults.
+3. Tailor what it shows in the editor's content section: reorder tiles with drag or ▲▼, add values, or set the compact slots. Each layout keeps its own list, and **Reset** restores the defaults.
 
 ![card editor](screenshots/editor-card.png)
 
@@ -25,9 +23,7 @@
 type: custom:sauna-card
 ```
 
-Then add options as needed — see the
-[configuration reference](configuration.md). For example, a thermostat dial with
-a couple of extra values below it:
+Then add options as needed (see the [configuration reference](configuration.md)). For example, a thermostat dial with a couple of extra values below it:
 
 ```yaml
 type: custom:sauna-card
@@ -51,5 +47,4 @@ content modes.
 
 ## Card-picker suggestion (Home Assistant 2026.6+)
 
-When you add a card and pick a Harvia **climate** entity, Home Assistant offers
-sauna-card directly — pre-configured for that device.
+When you add a card and pick a Harvia **climate** entity, Home Assistant offers sauna-card directly, pre-configured for that device.

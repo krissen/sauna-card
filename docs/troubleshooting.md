@@ -6,7 +6,7 @@ from [What to include when reporting a bug](#what-to-include-when-reporting-a-bu
 
 ## Before you report
 
-Most issues fall into a few categories — work through these first:
+Most issues fall into a few categories, so work through these first:
 
 1. **Check the running card version** and that it matches what the Marketplace (or HACS) shows (see
    [Checking the version and opening the browser console](#checking-the-version-and-opening-the-browser-console)).
@@ -25,10 +25,7 @@ The card couldn't resolve a sauna to show.
   [`ha-harvia-sauna`](https://github.com/WiesiDeluxe/ha-harvia-sauna) integration
   is installed and has created a device (Settings → Devices & services → Harvia).
   If you have more than one, pin it with `device_id` (the editor's device picker).
-- **Manual mapping:** for a non-Harvia sauna, set **Source → Custom mapping** in
-  the editor and map your entities. If you've mapped entities but still see this,
-  the mapped entity IDs probably don't exist — confirm them in
-  **Developer Tools → States** (see [below](#what-to-include-when-reporting-a-bug)).
+- **Manual mapping:** for a non-Harvia sauna, set **Source → Custom mapping** in the editor and map your entities. If you've mapped entities but still see this, the mapped entity IDs probably don't exist. Confirm them in **Developer Tools → States** (see [below](#what-to-include-when-reporting-a-bug)).
 
 ### A value I selected doesn't show
 
@@ -41,16 +38,11 @@ An item whose entity is missing, unavailable or disabled has no value. What the 
 - **Manual mapping:** make sure that type is **ticked** in the editor's *Entity
   mapping* list and points at an entity that exists and has a value.
 
-Some values also only have data in certain states — e.g. `remaining`/`eta` while
-a session is running, `last_session_*` after the first session.
+Some values also only have data in certain states, e.g. `remaining`/`eta` while a session is running, `last_session_*` after the first session.
 
 ### The sauna is on but the card shows it as off or cooling down
 
-Starting the sauna **from the Harvia app** (rather than from the card) leaves the
-integration's power switch off and its session timers at zero — only the
-`heat_on` binary sensor and the power-draw sensor reflect the running heater. The
-card reads those, so a session started anywhere shows as **heating**, the button
-becomes a **stop** (and stops the session), and the power chip reads **on**.
+Starting the sauna **from the Harvia app** (rather than from the card) leaves the integration's power switch off and its session timers at zero. Only the `heat_on` binary sensor and the power-draw sensor reflect the running heater. The card reads those, so a session started anywhere shows as **heating**, the button becomes a **stop** (and stops the session), and the power chip reads **on**.
 
 If an older card version still shows such a session as off or drawing a cool-down
 curve, update the card; a hard refresh clears a stale cached bundle.
@@ -72,9 +64,7 @@ the browser; an outdated cached bundle is the usual cause.
 
 ## Checking the version and opening the browser console
 
-The card prints its version to the **browser console** on load. The console is a
-built-in panel in every desktop browser that shows technical messages from the
-page — you don't need to install anything.
+The card prints its version to the **browser console** on load. The console is a built-in panel in every desktop browser that shows technical messages from the page, and you don't need to install anything.
 
 1. Open your dashboard with the card.
 2. Open the browser console:
@@ -86,11 +76,9 @@ page — you don't need to install anything.
    - **Safari:** first enable the Develop menu (Safari → Settings → Advanced →
      *Show features for web developers*), then press
      <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>C</kbd>.
-   - **Home Assistant Companion app:** the console isn't directly accessible —
+   - **Home Assistant Companion app:** the console isn't directly accessible, so
      open the same dashboard in a desktop browser instead.
-3. Look for a line like `♨️ Sauna Card: version X.Y.Z`. This is the **actually
-   running** version (a git tag, or a short commit hash off-tag). If it doesn't
-   match what the Marketplace (or HACS) shows as installed, you have a cache problem — hard-refresh.
+3. Look for a line like `♨️ Sauna Card: version X.Y.Z`. This is the **actually running** version (a git tag, or a short commit hash off-tag). If it doesn't match what the Marketplace (or HACS) shows as installed, you have a cache problem, so hard-refresh.
 
 The banner is on by default. The visual editor's **Advanced** section also shows
 the version; you can silence the banner with `show_version: false`.
@@ -113,28 +101,14 @@ mappings), and graph/session computation. See
 
 Including this up front lets us diagnose without rounds of back-and-forth:
 
-1. **Card version (required)** — the running version from the console, not what
-   the Marketplace (or HACS) shows. See [above](#checking-the-version-and-opening-the-browser-console).
-2. **Environment (required)** — Home Assistant Core version (Settings → About);
-   the **source** you use (Harvia integration + its version, or *manual mapping*);
-   and your browser / platform.
-3. **Card YAML config (required)** — edit the card → *Show code editor* → copy the
-   full YAML (for manual mapping this includes your `entity_map`).
-4. **Entity IDs / states (required for "nothing shows" issues)** — open
-   **Developer Tools → States** (Settings sidebar, or quick search
-   <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>K</kbd>) and confirm the relevant entities
-   exist and aren't `unavailable`/`unknown`. For manual mapping, check each entity
-   you mapped (the `climate` entity and any switches/sensors).
-5. **Entity attributes (helpful for display issues)** — click the entity in
-   Developer Tools → States and copy its attributes. For a manual `climate`
-   entity, the `current_temperature`, `temperature` and `hvac_action` attributes
-   are what the card reads.
-6. **Debug console output (helpful for detection/mapping issues)** — enable debug
-   (above), reload, and copy the `[sauna-card]` lines.
-7. **Browser console errors (required for errors/crashes)** — copy any red error
-   text in full (not just a screenshot).
-8. **Home Assistant logs (helpful for integration errors)** — Settings → System →
-   Logs; copy any entries from your sauna integration.
+1. **Card version (required)**: the running version from the console, not what the Marketplace (or HACS) shows. See [above](#checking-the-version-and-opening-the-browser-console).
+2. **Environment (required)**: Home Assistant Core version (Settings → About); the **source** you use (Harvia integration + its version, or *manual mapping*); and your browser / platform.
+3. **Card YAML config (required)**: edit the card → *Show code editor* → copy the full YAML (for manual mapping this includes your `entity_map`).
+4. **Entity IDs / states (required for "nothing shows" issues)**: open **Developer Tools → States** (Settings sidebar, or quick search <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>K</kbd>) and confirm the relevant entities exist and aren't `unavailable`/`unknown`. For manual mapping, check each entity you mapped (the `climate` entity and any switches/sensors).
+5. **Entity attributes (helpful for display issues)**: click the entity in Developer Tools → States and copy its attributes. For a manual `climate` entity, the `current_temperature`, `temperature` and `hvac_action` attributes are what the card reads.
+6. **Debug console output (helpful for detection/mapping issues)**: enable debug (above), reload, and copy the `[sauna-card]` lines.
+7. **Browser console errors (required for errors/crashes)**: copy any red error text in full (not just a screenshot).
+8. **Home Assistant logs (helpful for integration errors)**: Settings → System → Logs; copy any entries from your sauna integration.
 
 ## Is it a card issue or a setup issue?
 
@@ -157,7 +131,4 @@ with the diagnostics above.
 
 ## Developing locally
 
-When testing a local build against a `www/`-served copy, Home Assistant serves
-the gzipped file — regenerate it after each build
-(`gzip -kf .../sauna-card.js`). This does **not** apply to a normal Marketplace or HACS install,
-which serves the file as published.
+When testing a local build against a `www/`-served copy, Home Assistant serves the gzipped file, so regenerate it after each build (`gzip -kf .../sauna-card.js`). This does **not** apply to a normal Marketplace or HACS install, which serves the file as published.
