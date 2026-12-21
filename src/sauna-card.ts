@@ -27,6 +27,8 @@ import type {
   TimeDisplay,
   NumberDisplay,
   CustomTile,
+  EmptyFallback,
+  EmptyMode,
   TileEntry,
   MonthTablePeriod,
 } from "./types";
@@ -62,8 +64,12 @@ import {
   entityDisplayName,
   entityIcon,
   formatEntityState,
+  emptyModeFor,
+  fallbackFor,
   iconTemplate,
-  isCustomTile,
+  isCatalogTile,
+  tileEntry,
+  tileItemKey,
   validateTileEntry,
   visibleEntityState,
 } from "./utils/tile-entries";
@@ -165,6 +171,12 @@ const UNAVAILABLE_STATES = new Set(["unavailable", "unknown", "none", ""]);
 // How long a preheat request waits for the entity to confirm it before the
 // card warns that it was not confirmed.
 const PREHEAT_WAIT_MS = 30_000;
+
+/** What an empty row shows: another item, a dash, or nothing. */
+type EmptyOutcome =
+  | { kind: "alternative"; key: BadgeItemKey }
+  | { kind: "dash" }
+  | { kind: "hide" };
 
 function entityUnavailable(state: string | undefined): boolean {
   return state === undefined || UNAVAILABLE_STATES.has(state);
@@ -1911,13 +1923,15 @@ export class SaunaCard extends LitElement {
   private _shownItemKeys(layout: SaunaLayout): BadgeItemKey[] {
     if (layout === "compact") {
       const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
-      return [slots.left, slots.mid, slots.right].filter(isBadgeItemKey);
+      return [slots.left, slots.mid, slots.right]
+        .map((e) => tileItemKey(e))
+        .filter(isBadgeItemKey);
     }
     const keys =
       layout === "thermostat-hero"
         ? this._config.hero_items
         : (this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES);
-    return (keys ?? []).filter(isBadgeItemKey);
+    return (keys ?? []).map((e) => tileItemKey(e)).filter(isBadgeItemKey);
   }
 
   // Accumulate temperature samples while heating so _localEta can estimate a
@@ -2482,11 +2496,28 @@ export class SaunaCard extends LitElement {
   }
 
   /** A tile for a custom sensor: Home Assistant's formatted value, with the
-   * entry's name and icon. Hidden while the entity is missing/unavailable/
-   * unknown; text states and a real 0 are shown. */
-  private _customTile(entry: CustomTile): TemplateResult | typeof nothing {
+   * entry's name and icon. A missing/unavailable/unknown entity has no value:
+   * the row is dashed when asked for that and hidden otherwise; text states and
+   * a real 0 are shown. */
+  private _customTile(
+    s: SaunaState,
+    entry: CustomTile,
+    choice: EmptyMode | undefined,
+    fallback: EmptyFallback,
+  ): TemplateResult | typeof nothing {
     const st = visibleEntityState(this.hass, entry.entity);
-    if (!st) return nothing;
+    if (!st) {
+      const out = this._emptyOutcome(choice, fallback, s);
+      if (out.kind !== "dash") return nothing;
+      return this._dashTile(
+        entityDisplayName(this.hass, entry),
+        entry.entity,
+        this._config.show_tile_icons === true
+          ? entityIcon(this.hass, entry)
+          : entry.icon,
+        "tile custom",
+      );
+    }
     // With tile icons on, everyone gets one; off, a custom sensor keeps only
     // an icon it was explicitly given.
     const icon =
@@ -2502,15 +2533,94 @@ export class SaunaCard extends LitElement {
     );
   }
 
-  /** One configured entry: a catalog key or a custom sensor. */
+  /** The one no-value rule for tiles and slots: the row's own choice, else the
+   * list's fallback. A catalog item shows its alternative when that has a
+   * value; the fallback that tries one hides when there is none, every other
+   * mode dashes. A custom sensor has no alternative to offer. */
+  private _emptyOutcome(
+    choice: EmptyMode | undefined,
+    fallback: EmptyFallback,
+    s: SaunaState,
+    key?: BadgeItemKey,
+  ): EmptyOutcome {
+    // Resolve the alternative (and whether it has a value) only for a catalog
+    // row, so a custom sensor never computes the display state for nothing.
+    let alt: BadgeItemKey | undefined;
+    if (key !== undefined) {
+      const ds = this._displayState(s);
+      const candidate = BADGE_ITEMS[key].alternative?.(ds);
+      if (
+        candidate !== undefined &&
+        BADGE_ITEMS[candidate].value(ds, this._t) !== null
+      ) {
+        alt = candidate;
+      }
+    }
+    // The same mapping the editor's selector uses, so they cannot disagree.
+    const mode = choice ?? emptyModeFor(fallback, alt !== undefined);
+    if (mode === "hide") return { kind: "hide" };
+    if (mode === "alternative" && alt !== undefined) {
+      return { kind: "alternative", key: alt };
+    }
+    return { kind: "dash" };
+  }
+
+  /** A catalog tile, or what the row does instead when it has no value: its
+   * alternative item, a dash under the same name, or nothing. */
+  private _catalogTile(
+    s: SaunaState,
+    key: BadgeItemKey,
+    choice: EmptyMode | undefined,
+    fallback: EmptyFallback,
+  ): TemplateResult | typeof nothing {
+    const def = BADGE_ITEMS[key];
+    const ds = this._displayState(s);
+    if (def.value(ds, this._t)) return this._itemTile(s, key);
+    const out = this._emptyOutcome(choice, fallback, s, key);
+    if (out.kind === "hide") return nothing;
+    if (out.kind === "alternative") return this._itemTile(s, out.key);
+    return this._dashTile(
+      this._t(def.labelKey),
+      this._miId(s, def.entityKey),
+      this._config.show_tile_icons === true ? def.icon(ds) : undefined,
+    );
+  }
+
+  /** A row with nothing to show, as a dash under its normal name. A screen
+   * reader hears that the value is unavailable, not just the character. */
+  private _dashTile(
+    label: string,
+    entityId?: string,
+    icon?: string | TemplateResult,
+    className = "tile",
+  ): TemplateResult | typeof nothing {
+    return this._tile(label, "—", entityId, icon, className, {
+      text: this._t("common.unavailable"),
+      visible: false,
+    });
+  }
+
+  /** One configured entry: a catalog key (plain or with an empty choice) or a
+   * custom sensor. `fallback` is what an entry without its own choice does
+   * when it has no value. */
   private _entryTile(
     s: SaunaState,
     entry: unknown,
+    fallback: EmptyFallback,
   ): TemplateResult | typeof nothing {
-    if (typeof entry === "string") {
-      return isBadgeItemKey(entry) ? this._itemTile(s, entry) : nothing;
+    const parsed = tileEntry(entry);
+    if (!parsed) return nothing;
+    if (isCatalogTile(parsed)) {
+      return isBadgeItemKey(parsed.item)
+        ? this._catalogTile(s, parsed.item, parsed.empty, fallback)
+        : nothing;
     }
-    return isCustomTile(entry) ? this._customTile(entry) : nothing;
+    if (typeof parsed === "string") {
+      return isBadgeItemKey(parsed)
+        ? this._catalogTile(s, parsed, undefined, fallback)
+        : nothing;
+    }
+    return this._customTile(s, parsed, parsed.empty, fallback);
   }
 
   // ---- month table ----
@@ -2694,15 +2804,18 @@ export class SaunaCard extends LitElement {
     });
   }
 
-  /** A tile grid for a configured, ordered list of entries (per layout). */
+  /** A tile grid for a configured, ordered list of entries (per layout).
+   * `fallback` is what a row without its own empty choice does when it has no
+   * value: the default list hides, a list the user wrote dashes. */
   private _tilesRow(
     s: SaunaState,
     entries: readonly unknown[],
+    fallback: EmptyFallback,
   ): TemplateResult | typeof nothing {
     // Build the tiles first and drop the container entirely when every
     // configured entry is absent, so we never render an empty grid.
     const tiles = entries
-      .map((e) => this._entryTile(s, e))
+      .map((e) => this._entryTile(s, e, fallback))
       .filter((tile) => tile !== nothing);
     if (!tiles.length) return nothing;
     return html`<div class="tiles">${tiles}</div>`;
@@ -3063,6 +3176,9 @@ export class SaunaCard extends LitElement {
         ${this._tilesRow(
           s,
           this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES,
+          // The default list tries an item's alternative and hides the rest;
+          // a list the user wrote dashes instead.
+          fallbackFor(this._config.dashboard_tiles !== undefined),
         )}
         ${this._monthTableBlock()}
         ${this._showMain
@@ -3132,7 +3248,7 @@ export class SaunaCard extends LitElement {
               ? this._tempStepper(s)
               : nothing}`
           : nothing}
-        ${this._tilesRow(s, this._config.hero_items ?? [])}
+        ${this._tilesRow(s, this._config.hero_items ?? [], "alternative")}
         ${this._monthTableBlock()}
         ${this._showMain
           ? html`${this._presetChipsIf(s)} ${this._chips(s)}
@@ -3145,29 +3261,76 @@ export class SaunaCard extends LitElement {
   // ---- layout: compact ----
 
   /** Render one compact slot: an item, a custom sensor, the device name, or
-   * nothing. */
+   * nothing. `fallback` is what a row without its own empty choice does when
+   * it has no value. */
   private _slot(
     s: SaunaState,
     value: TileEntry | undefined,
+    fallback: EmptyFallback,
   ): TemplateResult | typeof nothing {
-    if (!value) return nothing;
-    if (typeof value === "object") return this._customSlot(value);
-    if (value === "none") return nothing;
-    if (value === "name") {
-      return html`<span class="cname">${this._configName(s)}</span>`;
+    const parsed = tileEntry(value);
+    if (!parsed) return nothing;
+    if (isCatalogTile(parsed)) {
+      return isBadgeItemKey(parsed.item)
+        ? this._catalogSlot(s, parsed.item, parsed.empty, fallback)
+        : nothing;
     }
-    if (!isBadgeItemKey(value)) return nothing;
-    const def = BADGE_ITEMS[value];
-    const v = def.value(this._displayState(s), this._t);
-    if (!v) return nothing;
+    if (typeof parsed === "string") {
+      if (parsed === "none") return nothing;
+      if (parsed === "name") {
+        return html`<span class="cname">${this._configName(s)}</span>`;
+      }
+      return isBadgeItemKey(parsed)
+        ? this._catalogSlot(s, parsed, undefined, fallback)
+        : nothing;
+    }
+    return this._customSlot(s, parsed, parsed.empty, fallback);
+  }
+
+  /** One catalog item in a compact slot, with the tiles' no-value rule. */
+  private _catalogSlot(
+    s: SaunaState,
+    key: BadgeItemKey,
+    choice: EmptyMode | undefined,
+    fallback: EmptyFallback,
+  ): TemplateResult | typeof nothing {
+    const def = BADGE_ITEMS[key];
+    const ds = this._displayState(s);
+    const v = def.value(ds, this._t);
+    if (v) return this._slotValue(s, key, v.text, v.unit);
+    const out = this._emptyOutcome(choice, fallback, s, key);
+    if (out.kind === "hide") return nothing;
+    if (out.kind === "alternative") {
+      const altV = BADGE_ITEMS[out.key].value(ds, this._t)!;
+      return this._slotValue(s, out.key, altV.text, altV.unit);
+    }
+    const inner = html`<ha-icon icon=${def.icon(ds)}></ha-icon>
+      <span class="cval">—</span>
+      <span class="sr">${this._t("common.unavailable")}</span>`;
+    return this._readout(
+      MI_TAG.span,
+      "citem",
+      this._miId(s, def.entityKey),
+      this._t(def.labelKey),
+      inner,
+    );
+  }
+
+  private _slotValue(
+    s: SaunaState,
+    key: BadgeItemKey,
+    text: string,
+    unit?: string,
+  ): TemplateResult {
+    const def = BADGE_ITEMS[key];
     const cls = def.statusTinted ? `status-${s.status}` : "";
     // Remote-off cue in compact: the status slot's icon becomes a lock.
     const icon =
-      value === "status" && this._remoteBlocked(s) ? LOCK_ICON : def.icon(s);
+      key === "status" && this._remoteBlocked(s) ? LOCK_ICON : def.icon(s);
     const inner = html`<ha-icon icon=${icon}></ha-icon>
       <span class="cval"
-        >${v.text}${v.unit
-          ? html`<span class="cunit">${v.unit}</span>`
+        >${text}${unit
+          ? html`<span class="cunit">${unit}</span>`
           : nothing}</span
       >`;
     return this._readout(
@@ -3180,10 +3343,27 @@ export class SaunaCard extends LitElement {
   }
 
   /** A compact slot for a custom sensor, hidden while its entity is not
-   * readable. */
-  private _customSlot(entry: CustomTile): TemplateResult | typeof nothing {
+   * readable (or dashed, when the row asks for that). */
+  private _customSlot(
+    s: SaunaState,
+    entry: CustomTile,
+    choice: EmptyMode | undefined,
+    fallback: EmptyFallback,
+  ): TemplateResult | typeof nothing {
     const st = visibleEntityState(this.hass, entry.entity);
-    if (!st) return nothing;
+    if (!st) {
+      const out = this._emptyOutcome(choice, fallback, s);
+      if (out.kind !== "dash") return nothing;
+      return this._readout(
+        MI_TAG.span,
+        "citem",
+        entry.entity,
+        entityDisplayName(this.hass, entry),
+        html`${iconTemplate(entityIcon(this.hass, entry))}
+          <span class="cval custom">—</span>
+          <span class="sr">${this._t("common.unavailable")}</span>`,
+      );
+    }
     return this._readout(
       MI_TAG.span,
       "citem",
@@ -3198,11 +3378,17 @@ export class SaunaCard extends LitElement {
     // Merge over the defaults so a partial config (e.g. only `left`) still
     // fills the other slots rather than leaving them blank.
     const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
+    // A slot the config sets follows the user-list rule; an untouched default
+    // slot tries the alternative and hides the rest.
+    const fallback = (pos: "left" | "mid" | "right"): EmptyFallback =>
+      fallbackFor(this._config.compact_slots?.[pos] !== undefined);
     // The remote-off cue lives in the status slot; if the user removed status
     // from compact, surface the lock in the left slot so the cue isn't lost.
     const lockLeft =
       this._remoteBlocked(s) &&
-      ![slots.left, slots.mid, slots.right].includes("status");
+      ![slots.left, slots.mid, slots.right]
+        .map((e) => tileItemKey(e))
+        .includes("status");
     const hideControls = this._controls === "none" || this._controlsHidden(s);
     return html`<ha-card>
       <div class="compact">
@@ -3211,10 +3397,14 @@ export class SaunaCard extends LitElement {
             ? html`<span class="citem"
                 ><ha-icon icon=${LOCK_ICON}></ha-icon
               ></span>`
-            : this._slot(s, slots.left)}
+            : this._slot(s, slots.left, fallback("left"))}
         </div>
-        <div class="cslot mid">${this._slot(s, slots.mid)}</div>
-        <div class="cslot right">${this._slot(s, slots.right)}</div>
+        <div class="cslot mid">
+          ${this._slot(s, slots.mid, fallback("mid"))}
+        </div>
+        <div class="cslot right">
+          ${this._slot(s, slots.right, fallback("right"))}
+        </div>
       </div>
       ${hideControls
         ? nothing

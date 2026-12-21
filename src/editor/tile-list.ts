@@ -6,9 +6,29 @@
 
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import type { CustomTile, Hass, SaunaState, TileEntry } from "../types";
-import { BADGE_ITEMS, BADGE_ITEM_KEYS, isBadgeItemKey } from "../status";
-import { tileEntryKey } from "../utils/tile-entries";
+import type {
+  CustomTile,
+  EmptyFallback,
+  EmptyMode,
+  Hass,
+  SaunaState,
+  TileEntry,
+} from "../types";
+import {
+  BADGE_ITEMS,
+  BADGE_ITEM_KEYS,
+  isBadgeItemKey,
+  itemHasAlternative,
+  type BadgeItemKey,
+} from "../status";
+import {
+  emptyModeFor,
+  isCatalogTile,
+  isCustomTile,
+  tileEntryEmpty,
+  tileEntryKey,
+  tileItemKey,
+} from "../utils/tile-entries";
 import { t } from "../i18n";
 
 // Minimal state to evaluate catalog item icons in the editor (no live hass).
@@ -48,6 +68,9 @@ export interface TileListOptions {
   keepSelect?: boolean;
   /** Wrap the rows in ha-sortable and report drag moves. */
   onMoved?: (oldIndex: number, newIndex: number) => void;
+  /** What a row without its own empty choice does, shown selected in each
+   * row's selector. Omit to offer no choice (the badge ignores it). */
+  defaultEmpty?: EmptyFallback;
 }
 
 const labelOf = (key: string, lang: string): string =>
@@ -116,68 +139,149 @@ export function renderTileList(o: TileListOptions): TemplateResult {
           <ha-icon icon="mdi:close"></ha-icon>
         </button>`;
 
-  const row = (entry: TileEntry, i: number): TemplateResult => {
+  /** A row's catalog item, in any of its forms. */
+  const itemOf = (entry: TileEntry): BadgeItemKey | undefined => {
+    const key = tileItemKey(entry);
+    return isBadgeItemKey(key) ? key : undefined;
+  };
+
+  /** A string row's label: a special value's own label, else the catalog
+   * label, else the key itself. */
+  const labelFor = (value: string): string =>
+    o.specials?.find((s) => s.value === value)?.label ?? labelOf(value, lang);
+
+  /** Whether a row has a no-value choice at all: a catalog item or a custom
+   * sensor. A special value ("name", "none") or an unknown key has none. */
+  const choosesEmpty = (entry: TileEntry): boolean =>
+    isCustomTile(entry) || itemOf(entry) !== undefined;
+
+  /** Store an empty choice: the row's default is stored as nothing, so a
+   * catalog row stays (or becomes) a plain string. */
+  const withEmpty = (
+    entry: TileEntry,
+    mode: EmptyMode,
+    fallback: EmptyMode,
+  ): TileEntry => {
+    const empty = mode === fallback ? undefined : mode;
+    if (isCatalogTile(entry)) {
+      return empty === undefined ? entry.item : { ...entry, empty };
+    }
     if (typeof entry === "string") {
-      return html`<div class="row">
+      // Only a catalog item can carry the object form; a special value or an
+      // unknown key stays the plain string it was.
+      if (itemOf(entry) === undefined) return entry;
+      return empty === undefined ? entry : { item: entry, empty };
+    }
+    const next = { ...entry };
+    // A custom sensor has no alternative, so only dash/hide are storable.
+    if (empty === undefined || empty === "alternative") delete next.empty;
+    else next.empty = empty;
+    return next;
+  };
+
+  /** The per-row choice of what an empty row does: another value where the
+   * item has one, a dash, or hidden. */
+  const emptySelect = (
+    entry: TileEntry,
+    i: number,
+  ): TemplateResult | typeof nothing => {
+    if (o.defaultEmpty === undefined || !choosesEmpty(entry)) return nothing;
+    const item = itemOf(entry);
+    const hasAlt = item !== undefined && itemHasAlternative(item);
+    // What applies: an item without an alternative falls back to a dash, so
+    // the selector shows that rather than an option it cannot offer.
+    const fallback = emptyModeFor(o.defaultEmpty, hasAlt);
+    const shown = tileEntryEmpty(entry) ?? fallback;
+    return html`<select
+      class="empty"
+      .value=${shown}
+      aria-label=${t("editor.empty_choice", lang)}
+      @change=${(e: Event) => {
+        const mode = (e.target as HTMLSelectElement).value as EmptyMode;
+        replace(i, withEmpty(entry, mode, fallback));
+      }}
+    >
+      ${hasAlt
+        ? html`<option value="alternative">
+            ${t("editor.empty_alternative", lang)}
+          </option>`
+        : nothing}
+      <option value="dash">${t("editor.empty_dash", lang)}</option>
+      <option value="hide">${t("editor.empty_hide", lang)}</option>
+    </select>`;
+  };
+
+  const row = (entry: TileEntry, i: number): TemplateResult => {
+    if (isCustomTile(entry)) {
+      return html`<div class="row custom">
         ${o.onMoved
           ? html`<ha-icon class="handle" icon="mdi:drag"></ha-icon>`
           : nothing}
-        ${isBadgeItemKey(entry)
-          ? html`<ha-icon
-              class="ic"
-              icon=${BADGE_ITEMS[entry].icon(ICON_STATE)}
-            ></ha-icon>`
-          : nothing}
-        <span class="name">${labelOf(entry, lang)}</span>
-        ${buttons(i)}
+        <div class="custom-fields">
+          <ha-entity-picker
+            .hass=${hass}
+            .value=${entry.entity}
+            .allowCustomEntity=${true}
+            allow-custom-entity
+            aria-label=${t("editor.sensor_entity", lang)}
+            @value-changed=${(e: CustomEvent) => {
+              const value = (e.detail as { value?: string }).value ?? "";
+              if (!value) {
+                // Clearing is never saved (an entry without an entity is
+                // invalid): put the configured entity back, so the field never
+                // shows something else than the config says.
+                (e.currentTarget as HTMLElement & { value?: string }).value =
+                  entry.entity;
+                return;
+              }
+              replace(i, { ...entry, entity: value });
+            }}
+          ></ha-entity-picker>
+          <div class="custom-meta">
+            <input
+              type="text"
+              .value=${entry.name ?? ""}
+              placeholder=${t("editor.sensor_name", lang)}
+              aria-label=${t("editor.sensor_name", lang)}
+              @change=${(e: Event) =>
+                replace(i, {
+                  ...entry,
+                  name: (e.target as HTMLInputElement).value || undefined,
+                })}
+            />
+            ${renderIconField(hass, lang, entry.icon, (icon) =>
+              replace(i, { ...entry, icon }),
+            )}
+          </div>
+        </div>
+        ${emptySelect(entry, i)} ${buttons(i)}
       </div>`;
     }
-    return html`<div class="row custom">
+    const item = itemOf(entry);
+    return html`<div class="row">
       ${o.onMoved
         ? html`<ha-icon class="handle" icon="mdi:drag"></ha-icon>`
         : nothing}
-      <div class="custom-fields">
-        <ha-entity-picker
-          .hass=${hass}
-          .value=${entry.entity}
-          .allowCustomEntity=${true}
-          allow-custom-entity
-          aria-label=${t("editor.sensor_entity", lang)}
-          @value-changed=${(e: CustomEvent) => {
-            const value = (e.detail as { value?: string }).value ?? "";
-            if (!value) {
-              // Clearing is never saved (an entry without an entity is
-              // invalid): put the configured entity back, so the field never
-              // shows something else than the config says.
-              (e.currentTarget as HTMLElement & { value?: string }).value =
-                entry.entity;
-              return;
-            }
-            replace(i, { ...entry, entity: value });
-          }}
-        ></ha-entity-picker>
-        <div class="custom-meta">
-          <input
-            type="text"
-            .value=${entry.name ?? ""}
-            placeholder=${t("editor.sensor_name", lang)}
-            aria-label=${t("editor.sensor_name", lang)}
-            @change=${(e: Event) =>
-              replace(i, {
-                ...entry,
-                name: (e.target as HTMLInputElement).value || undefined,
-              })}
-          />
-          ${renderIconField(hass, lang, entry.icon, (icon) =>
-            replace(i, { ...entry, icon }),
-          )}
-        </div>
-      </div>
-      ${buttons(i)}
+      ${item !== undefined
+        ? html`<ha-icon
+            class="ic"
+            icon=${BADGE_ITEMS[item].icon(ICON_STATE)}
+          ></ha-icon>`
+        : nothing}
+      <span class="name"
+        >${typeof entry === "string"
+          ? labelFor(entry)
+          : item !== undefined
+            ? labelOf(item, lang)
+            : ""}</span
+      >
+      ${emptySelect(entry, i)} ${buttons(i)}
     </div>`;
   };
 
-  const available = BADGE_ITEM_KEYS.filter((k) => !entries.includes(k));
+  // A catalog item already in the list, in any form, is not offered again.
+  const used = new Set(entries.map((e) => tileItemKey(e)));
+  const available = BADGE_ITEM_KEYS.filter((k) => !used.has(k));
   const addable = entries.length < max;
   const showSelect = addable || (o.keepSelect && max === 1);
   return html`<div class="rows">
@@ -274,6 +378,15 @@ export const tileListStyles = css`
   .row .name {
     flex: 1;
     font-size: 0.9rem;
+  }
+  .row .empty {
+    font: inherit;
+    font-size: 0.8rem;
+    padding: 4px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--divider-color);
+    background: var(--card-background-color, #fff);
+    color: var(--primary-text-color);
   }
   .row.custom {
     align-items: flex-start;

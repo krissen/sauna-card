@@ -355,7 +355,7 @@ The card does not guess a corrected number. In the statistics table the cell kee
 - **Statistics lag.** Home Assistant writes statistics every few minutes, so a period can trail the counters right after a visit. The card keeps asking in the background and catches up by itself.
 - **Restarts.** The helpers and an active gap timer are restored, so the counters survive a restart and a visit that spans one stays open. The state is reconciled once the running copy reports on or off again. A visit that ended while Home Assistant was down is counted up to the last sighting.
 - **Crashes.** Without a clean shutdown the last sighting is not saved. An open visit can then be dropped or shortened, never lengthened by a guess.
-- **Missing is not zero.** An unavailable or unreadable sensor is left out. A real zero, a week without a sauna, is shown as 0.
+- **Missing is not zero.** An unavailable or unreadable sensor has no value, so the row follows your `empty` choice (see [When a tile has no value](configuration.md#when-a-tile-has-no-value)). A real zero, a week without a sauna, is shown as 0.
 - **The limits.** A visit shorter than the shortest visit is dropped, and an interruption shorter than the gap does not split a visit. Raise the gap if your heater pulses for longer, lower the shortest visit if you count quick warm-ups too.
 - **The energy figures** need no counter of their own: any energy sensor with statistics works.
 

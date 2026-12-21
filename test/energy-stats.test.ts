@@ -250,7 +250,7 @@ function statsFor(statCase: StatCase): Stats {
   return {};
 }
 
-/** What each of the seven items shows; undefined = the tile hides. The
+/** What each of the seven items shows; "—" = the tile has no value. The
  * statistics answers are in kWh for every source; only the total's fallback to
  * the sensor's own value differs, since a Wh sensor is normalized to kWh when
  * SaunaState is built. */
@@ -261,12 +261,12 @@ function expectedFor(
   const readable = statCase === "exists" || statCase === "reset";
   const fallbackKwh = source === "manual-wh" ? 1234.5 / 1000 : 1234.5;
   return {
-    "Energy this week": readable ? "1.0 kWh" : undefined,
-    "Energy this month": readable ? "2.0 kWh" : undefined,
-    "Energy this year": readable ? "3.0 kWh" : undefined,
-    "Energy last 7 days": readable ? "4.0 kWh" : undefined,
-    "Energy last 30 days": readable ? "5.0 kWh" : undefined,
-    "Energy last 365 days": readable ? "6.0 kWh" : undefined,
+    "Energy this week": readable ? "1.0 kWh" : "—",
+    "Energy this month": readable ? "2.0 kWh" : "—",
+    "Energy this year": readable ? "3.0 kWh" : "—",
+    "Energy last 7 days": readable ? "4.0 kWh" : "—",
+    "Energy last 30 days": readable ? "5.0 kWh" : "—",
+    "Energy last 365 days": readable ? "6.0 kWh" : "—",
     // The total falls back to the sensor's own value while statistics are
     // unavailable.
     "Energy in total": readable
@@ -320,7 +320,7 @@ describe("energy per period across sources and statistics states", () => {
 });
 
 describe("energy per period in the card", () => {
-  it("shows a real zero and hides a missing value", async () => {
+  it("shows a real zero and dashes a missing value", async () => {
     const ws = statsWS({ week: 0, month: null });
     const card = await mountCard(
       { dashboard_tiles: ["energy_week", "energy_month"] },
@@ -328,7 +328,7 @@ describe("energy per period in the card", () => {
     );
     const shown = tiles(card);
     expect(shown["Energy this week"]).toBe("0.0 kWh");
-    expect(shown["Energy this month"]).toBeUndefined();
+    expect(shown["Energy this month"]).toBe("—");
   });
 
   it("makes no statistics call for items that are not shown", async () => {

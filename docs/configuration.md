@@ -125,11 +125,11 @@ unit, for an exact baseline.
 `status-dashboard` and `thermostat-hero` render an **ordered list** of tiles
 (`dashboard_tiles` / `hero_items`); `compact` renders three **slots**
 (`compact_slots`). The list/slot values are **item keys** from the catalog below,
-or a **custom sensor** (see below). A `compact_slots` value may also be `name`
-(the device name) or `none`/empty.
+a **custom sensor**, or an object with an `item` (or `entity`) and an `empty`
+choice (see below). A `compact_slots` value may also be `name` (the device name)
+or `none`/empty.
 
-Items **hide when their entity is absent or disabled** in the integration — many
-diagnostics are disabled by default, so they only appear once you enable them.
+An item whose entity is absent or disabled in the integration has no value, so the row's `empty` choice decides what happens (see [When a tile has no value](#when-a-tile-has-no-value)); many diagnostics are disabled by default and only appear once you enable them.
 
 Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `sessions_week`, `cost_month` (the last one stays hidden until a cost sensor is chosen). `thermostat-hero` has no default tiles: `hero_items` is empty, so the tile row appears only once you pick items.
 
@@ -147,7 +147,30 @@ dashboard_tiles:
   - power
 ```
 
-The value is formatted by Home Assistant itself (its unit, number format and localized state words). The name falls back to the entity's friendly name, the icon to the one Home Assistant shows for the entity. Only a missing, `unavailable` or `unknown` entity is hidden: text values and a real 0 are shown. The same entity can appear several times under different names, and entries can be mixed and reordered freely. With `show_tile_icons: true` every tile shows its icon, the ordinary items and the custom sensors alike; without it a custom sensor keeps only an icon you give it. This works in `dashboard_tiles`, `hero_items`, `compact_slots`, and the badge's `items` and `single_item`.
+The value is formatted by Home Assistant itself (its unit, number format and localized state words). The name falls back to the entity's friendly name, the icon to the one Home Assistant shows for the entity. A missing, `unavailable` or `unknown` entity has no value: the row's `empty` choice decides what happens then (see below); text values and a real 0 are shown. The same entity can appear several times under different names, and entries can be mixed and reordered freely. With `show_tile_icons: true` every tile shows its icon, the ordinary items and the custom sensors alike; without it a custom sensor keeps only an icon you give it. This works in `dashboard_tiles`, `hero_items`, `compact_slots`, and the badge's `items` and `single_item`.
+
+### When a tile has no value
+
+A tile can only show a value when its source has one: remaining time while the sauna is on, a cost period before its statistics answer, a sensor that is unavailable. What happens then is chosen per row, so a tile you added never disappears without a word:
+
+- **Show another value that makes sense** (`alternative`): the remaining time tile shows the session length while the sauna is off. Where the item has no alternative, or the alternative has no value either, a dash is shown.
+- **Show a dash** (`dash`): the tile stays, with its usual name and a dash.
+- **Hide** (`hide`): the tile is left out, as before.
+
+```yaml
+dashboard_tiles:
+  - remaining                 # the list's default
+  - item: cost_month
+    empty: dash
+  - item: sessions_year
+    empty: hide
+  - entity: sensor.electricity_price
+    empty: dash               # custom sensors can dash or hide, not alternative
+```
+
+The default depends on who wrote the list. In a list you wrote yourself (`dashboard_tiles`, `hero_items`, each slot you set in `compact_slots`), a row without a value shows its alternative if it has one, else a dash. The default list and the default compact slots show a row's alternative when it has one and hide it otherwise, so a card without a cost sensor still gets no empty cost tile. Set `empty: hide` on a row to get the old behaviour back in your own list.
+
+A dash keeps the row's usual name and opens the same more-info dialog, and a screen reader hears that the value is unavailable rather than just the character. A real `0` is a value, not an empty row. In the badge, `empty` is accepted and validated but ignored: the badge always shows the item it names.
 
 ### Value catalog
 
@@ -159,7 +182,7 @@ The value is formatted by Home Assistant itself (its unit, number format and loc
 | `ready_at` | Clock time the sauna is expected to be ready |
 | `humidity` · `target_humidity` | Humidity / target humidity |
 | `temp_trend` | Temperature change per minute |
-| `remaining` · `session_length` | Remaining time / configured session length |
+| `remaining` · `session_length` | Remaining time / configured session length (the remaining tile shows the session length while the sauna is off) |
 | `power` · `energy` | Power draw (W) / energy (kWh) |
 | `energy_week` · `energy_month` · `energy_year` | Energy used this week / month / year |
 | `energy_7d` · `energy_30d` · `energy_365d` · `energy_total` | Energy over the last 7 / 30 / 365 days / in total (see Energy per period) |
@@ -188,21 +211,21 @@ The value is formatted by Home Assistant itself (its unit, number format and loc
 
 ## Session counts
 
-Today and this week come from the integration's own counters. This month, this year, the rolling windows (7, 30 and 365 days) and the lifetime total are read from the records sensor's recorder statistics: they cover the visits since Home Assistant began storing statistics for that sensor (also before this version of the card) and survive the sensor starting over from zero. The total prefers the integration's lifetime counter (Fenix), then the statistics, then the records sensor's value. A figure that cannot be read is left out, never shown as 0; a real zero (a month without a sauna) is shown as 0. `records` is the old name for `sessions_total` and keeps working in existing configurations. None of the statistics-backed counts are in a default tile list; pick them in the editor.
+Today and this week come from the integration's own counters. This month, this year, the rolling windows (7, 30 and 365 days) and the lifetime total are read from the records sensor's recorder statistics: they cover the visits since Home Assistant began storing statistics for that sensor (also before this version of the card) and survive the sensor starting over from zero. The total prefers the integration's lifetime counter (Fenix), then the statistics, then the records sensor's value. A figure that cannot be read is never shown as 0 (see [When a tile has no value](#when-a-tile-has-no-value)); a real zero (a month without a sauna) is shown as 0. `records` is the old name for `sessions_total` and keeps working in existing configurations. None of the statistics-backed counts are in a default tile list; pick them in the editor.
 
-`session_entities` points any figure at your own sensor, like `cost_entities`: pick a sensor per period, or only a total and let the card read the periods from its statistics. An own sensor wins over the integration, and once an own total is chosen nothing from the integration is mixed in: a period whose statistics are missing is left out. [Sauna visits and sauna time](own-counters.md) builds such a set of sensors.
+`session_entities` points any figure at your own sensor, like `cost_entities`: pick a sensor per period, or only a total and let the card read the periods from its statistics. An own sensor wins over the integration, and once an own total is chosen nothing from the integration is mixed in: a period whose statistics are missing has no value (see [When a tile has no value](#when-a-tile-has-no-value)). [Sauna visits and sauna time](own-counters.md) builds such a set of sensors.
 
 ## Energy per period
 
-The energy periods read the recorder statistics of the same energy sensor as `energy`, so nothing extra needs to be set up. Every figure is requested in kWh, so a sensor that reports Wh or MWh still reads correctly; a sensor with a unit the card does not know is left out rather than shown as if it were kWh. A figure without a value is left out, never shown as 0, and `energy_total` falls back to the sensor's own value while statistics are unavailable. None of them are in a default tile list; pick them in the editor. `energy_entities` points a figure at your own sensor instead, with the same rules as `cost_entities`.
+The energy periods read the recorder statistics of the same energy sensor as `energy`, so nothing extra needs to be set up. Every figure is requested in kWh, so a sensor that reports Wh or MWh still reads correctly; a sensor with a unit the card does not know is not shown as if it were kWh (see [When a tile has no value](#when-a-tile-has-no-value)). A figure without a value is never shown as 0, and `energy_total` falls back to the sensor's own value while statistics are unavailable. None of them are in a default tile list; pick them in the editor. `energy_entities` points a figure at your own sensor instead, with the same rules as `cost_entities`.
 
 ## Sauna time
 
-The sauna time items add up how long the sauna ran. The source is `total_bathing_hours` (Fenix) or your own sensor in `time_entities`, and the periods are read from its statistics in hours, so a sensor in minutes or seconds also reads correctly. A value under an hour shows as `45 min`, longer ones as `4 h 30 min`. A figure without a value is left out, never shown as 0. `total_hours` is a different measure and keeps its behaviour.
+The sauna time items add up how long the sauna ran. The source is `total_bathing_hours` (Fenix) or your own sensor in `time_entities`, and the periods are read from its statistics in hours, so a sensor in minutes or seconds also reads correctly. A value under an hour shows as `45 min`, longer ones as `4 h 30 min`. A figure without a value is never shown as 0 (see [When a tile has no value](#when-a-tile-has-no-value)). `total_hours` is a different measure and keeps its behaviour.
 
 ## Averages and the last session
 
-`average_length`, `average_energy` and `average_cost` show the average per session. One period is chosen per card with `average_period`: `total` (the default, the whole history), `week`, `month`, `year`, `7d`, `30d` or `365d`. The value is the sum over the period divided by the number of sessions in it, and both are read over exactly the same window. The window never starts before both the session count and the summed figure have statistics, so a counter added later cannot skew the average; when that common start is later than the period's own start, the date is given: visibly when a period is chosen, and for the whole history as a tooltip, always available to screen readers. A window without sessions, or one missing a part, hides the figure.
+`average_length`, `average_energy` and `average_cost` show the average per session. One period is chosen per card with `average_period`: `total` (the default, the whole history), `week`, `month`, `year`, `7d`, `30d` or `365d`. The value is the sum over the period divided by the number of sessions in it, and both are read over exactly the same window. The window never starts before both the session count and the summed figure have statistics, so a counter added later cannot skew the average; when that common start is later than the period's own start, the date is given: visibly when a period is chosen, and for the whole history as a tooltip, always available to screen readers. A window without sessions, or one missing a part, has no value (see [When a tile has no value](#when-a-tile-has-no-value)).
 
 `last_session_start`, `last_session_end` and `last_session_cost` describe the most recent session. The times come from the recorder history of the power switch while it is still kept, otherwise from the hour in which the session counter last increased, marked with `~`. The cost is the change of the cost total over the session window, shown only once the statistics can cover the session's end (the short-term statistics are written every 5 minutes).
 
@@ -213,7 +236,7 @@ A running session already adds to the energy and cost statistics but not to the 
 The card never computes a cost from energy and price: every amount comes from a sensor you choose. Map them with `cost_entities` and show them like any other value (`cost_start`, `cost_month`, …). The `start` cost also appears on the start button unless `show_start_cost` is false.
 
 - `total` is enough for the periods: `cost_week`, `cost_month`, `cost_year`, `cost_7d`, `cost_30d` and `cost_365d` are read from its recorder statistics unless you map an own sensor for that period (useful when costs are corrected afterwards).
-- A figure with no readable value is left out, never shown as 0. A negative amount (an invoice correction) is left out too.
+- A figure with no readable value is never shown as 0 (see [When a tile has no value](#when-a-tile-has-no-value)), and a negative amount (an invoice correction) has no value either.
 - The amount is formatted in the card's language: an ISO currency code uses that locale's notation, free text is appended after the number.
 - Statistics lag a few minutes behind the sensor; the card refreshes them by itself.
 

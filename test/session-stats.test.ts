@@ -279,7 +279,7 @@ function statsFor(statCase: StatCase): Stats {
   return {};
 }
 
-/** What each of the five items shows; undefined = the tile hides. */
+/** What each of the five items shows; "—" = the tile has no value. */
 function expectedFor(
   source: Source,
   statCase: StatCase,
@@ -294,11 +294,11 @@ function expectedFor(
   return {
     "Sessions today": "1",
     "Sessions this week": "3",
-    "Sessions this month": readable ? "5" : undefined,
-    "Sessions this year": readable ? "20" : undefined,
-    "Sessions last 7 days": readable ? "2" : undefined,
-    "Sessions last 30 days": readable ? "8" : undefined,
-    "Sessions last 365 days": readable ? "40" : undefined,
+    "Sessions this month": readable ? "5" : "—",
+    "Sessions this year": readable ? "20" : "—",
+    "Sessions last 7 days": readable ? "2" : "—",
+    "Sessions last 30 days": readable ? "8" : "—",
+    "Sessions last 365 days": readable ? "40" : "—",
     "Sessions in total": total,
   };
 }
@@ -366,7 +366,7 @@ describe("session counts in the card", () => {
     expect(tiles(card)["Sessions in total"]).toBe("150");
   });
 
-  it("shows a real zero and hides a missing value", async () => {
+  it("shows a real zero and dashes a missing value", async () => {
     const ws = statsWS({ month: 0, year: null });
     const card = await mountCard(
       { dashboard_tiles: ["sessions_month", "sessions_year"] },
@@ -374,10 +374,10 @@ describe("session counts in the card", () => {
     );
     const shown = tiles(card);
     expect(shown["Sessions this month"]).toBe("0");
-    expect(shown["Sessions this year"]).toBeUndefined();
+    expect(shown["Sessions this year"]).toBe("—");
   });
 
-  it("shows the rolling periods and hides a missing one", async () => {
+  it("shows the rolling periods and dashes a missing one", async () => {
     const ws = statsWS({ d7: 2, d30: 8 }); // no answer for 365 days
     const card = await mountCard(
       { dashboard_tiles: ["sessions_7d", "sessions_30d", "sessions_365d"] },
@@ -386,7 +386,7 @@ describe("session counts in the card", () => {
     const shown = tiles(card);
     expect(shown["Sessions last 7 days"]).toBe("2");
     expect(shown["Sessions last 30 days"]).toBe("8");
-    expect(shown["Sessions last 365 days"]).toBeUndefined();
+    expect(shown["Sessions last 365 days"]).toBe("—");
   });
 
   it("no default list contains a statistics-backed count", () => {

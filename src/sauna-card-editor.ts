@@ -9,7 +9,11 @@ import type {
   TileEntry,
 } from "./types";
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
-import { isBadgeItemKey, type BadgeItemKey } from "./status";
+import {
+  isBadgeItemKey,
+  itemHasAlternative,
+  type BadgeItemKey,
+} from "./status";
 import {
   DEFAULT_DASHBOARD_TILES,
   DEFAULT_COMPACT_SLOTS,
@@ -31,7 +35,12 @@ import {
   renderEntityMapSection,
 } from "./editor/cost-entities";
 import { renderTileList, tileListStyles } from "./editor/tile-list";
-import { isCustomTile } from "./utils/tile-entries";
+import {
+  fallbackFor,
+  isCatalogTile,
+  isCustomTile,
+  tileItemKey,
+} from "./utils/tile-entries";
 import { hassTempUnit } from "./utils/temperature";
 import { AVERAGE_PERIOD_CHOICES, averageKeyOfItem } from "./utils/averages";
 
@@ -117,6 +126,29 @@ const CONTENT_CONFIG_KEYS = [
   "hero_items",
   "compact_slots",
 ] as const;
+
+/**
+ * Keep a default row's outcome when the list or slot becomes the user's own:
+ * the default tries an alternative and hides the rest, while an own list dashes
+ * the rest. A row with an alternative needs nothing; the others are pinned to
+ * hide, so no tile starts dashing just because the list was saved.
+ */
+function pinnedEmpty(entry: TileEntry): TileEntry {
+  const item = tileItemKey(entry);
+  if (item === undefined || !isBadgeItemKey(item)) return entry;
+  if (itemHasAlternative(item)) return entry;
+  if (typeof entry === "string") return { item: entry, empty: "hide" };
+  if (isCatalogTile(entry)) {
+    return entry.empty === undefined ? { ...entry, empty: "hide" } : entry;
+  }
+  return entry;
+}
+
+/** The one way a list or slot value is stored: on the first write, pin what
+ * the default rows did, so saving changes no row's outcome. */
+function firstWrite(entry: TileEntry, isDefaultRow: boolean): TileEntry {
+  return isDefaultRow ? pinnedEmpty(entry) : entry;
+}
 
 // Compact slot positions, in display order, with their editor label keys.
 const COMPACT_SLOTS = [
@@ -390,9 +422,10 @@ export class SaunaCardEditor extends LitElement {
         ...this._config.compact_slots,
       }),
     ];
-    return items.some(
-      (k) => typeof k === "string" && averageKeyOfItem(k) !== undefined,
-    );
+    return items.some((e) => {
+      const k = tileItemKey(e);
+      return k !== undefined && averageKeyOfItem(k) !== undefined;
+    });
   }
 
   private _languageCodes(): string[] {
@@ -605,13 +638,27 @@ export class SaunaCardEditor extends LitElement {
 
   private _list(spec: TileSpec): TileEntry[] {
     const raw = this._config[spec.configKey] ?? spec.defaults;
-    return raw.filter((e) =>
-      typeof e === "string" ? isBadgeItemKey(e) : isCustomTile(e),
-    );
+    return raw.filter((e) => {
+      const item = tileItemKey(e);
+      return item !== undefined ? isBadgeItemKey(item) : isCustomTile(e);
+    });
   }
 
   private _setList(spec: TileSpec, list: TileEntry[]): void {
-    this._emit({ [spec.configKey]: list } as Partial<SaunaCardConfig>);
+    // The first edit turns the default list into the user's own, which changes
+    // the rule for a row without a value. Pin each default row; a row the user
+    // just added follows the own list's rule, since it is exactly the tile #77
+    // exists to keep visible.
+    const first = this._config[spec.configKey] === undefined;
+    const defaults = new Set<string>(spec.defaults);
+    this._emit({
+      [spec.configKey]: first
+        ? list.map((e) => {
+            const item = tileItemKey(e);
+            return firstWrite(e, item !== undefined && defaults.has(item));
+          })
+        : list,
+    } as Partial<SaunaCardConfig>);
   }
 
   private _move(spec: TileSpec, i: number, dir: -1 | 1): void {
@@ -653,9 +700,20 @@ export class SaunaCardEditor extends LitElement {
   // ---- compact slots section ----
 
   private _setSlot(pos: "left" | "mid" | "right", value: TileEntry): void {
-    const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
-    slots[pos] = value;
-    this._emit({ compact_slots: slots });
+    // Store only the slot that changed: an untouched slot keeps its default.
+    // The first write pins the default row, so choosing the default's own mode
+    // (Hide) is kept instead of flipping the slot to the own-list dash.
+    const first = this._config.compact_slots?.[pos] === undefined;
+    this._emit({
+      compact_slots: {
+        ...this._config.compact_slots,
+        [pos]: firstWrite(
+          value,
+          first &&
+            tileItemKey(value) === tileItemKey(DEFAULT_COMPACT_SLOTS[pos]),
+        ),
+      },
+    });
   }
 
   private _resetCompact(): void {
@@ -689,6 +747,9 @@ export class SaunaCardEditor extends LitElement {
             max: 1,
             keepSelect: true,
             entries: cur === "none" ? [] : [cur],
+            defaultEmpty: fallbackFor(
+              this._config.compact_slots?.[slot.pos] !== undefined,
+            ),
             specials: [
               { value: "none", label: t("editor.slot_none", lang) },
               { value: "name", label: t("editor.slot_name", lang) },
@@ -789,6 +850,7 @@ export class SaunaCardEditor extends LitElement {
         hass: this.hass,
         lang,
         entries: this._list(spec),
+        defaultEmpty: fallbackFor(this._config[spec.configKey] !== undefined),
         onChange: (next) => this._setList(spec, next),
         onAdd: (key) => this._add(spec, key),
         onMove: (i, dir) => this._move(spec, i, dir),

@@ -504,18 +504,15 @@ describe("sauna-card-editor tile list", () => {
     expect("compact_slots" in cfg).toBe(false);
   });
 
-  it("compact slots: set one, keep the rest, reset all three", () => {
+  it("compact slots: set one, leave the rest at their defaults, reset all three", () => {
     const { api, emitted } = makeEditor({ layout: "compact" });
     // No tile spec for compact; slots are edited via _setSlot.
     expect(api._activeSpec).toBeUndefined();
     api._setSlot("right", "humidity");
     const cfg = emitted.at(-1)!;
-    // Defaults fill the untouched slots; the chosen one overrides.
-    expect(cfg.compact_slots).toEqual({
-      left: "status",
-      mid: "name",
-      right: "humidity",
-    });
+    // Only the chosen slot is stored: the untouched ones keep their defaults,
+    // and with them the default rule for having no value.
+    expect(cfg.compact_slots).toEqual({ right: "humidity" });
     api._resetCompact();
     expect("compact_slots" in emitted.at(-1)!).toBe(false);
   });

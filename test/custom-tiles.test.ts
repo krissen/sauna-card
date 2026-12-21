@@ -231,8 +231,9 @@ describe("custom sensor entries", () => {
           // Nothing in the row has a value: it falls back to status.
           expect(out.text).toContain("Off");
         } else {
-          expect(out.tiles).toBe(0);
-          expect(out.text).toBe("");
+          // A list the user wrote now shows a dash where it used to be empty.
+          expect(out.text).toContain("Unavailable");
+          if (surface !== "compact") expect(out.tiles).toBe(1);
         }
         return;
       }
@@ -262,7 +263,7 @@ describe("custom sensor entries", () => {
     },
   );
 
-  it("shows a real zero and text states, hides only missing/unavailable/unknown", async () => {
+  it("shows a real zero and text states, dashes the rest in a user list", async () => {
     for (const kind of ["zero", "text"] as StateKind[]) {
       const out = await renderSurface(
         "dashboard",
@@ -270,6 +271,7 @@ describe("custom sensor entries", () => {
         makeHass(kind, false),
       );
       expect(out.tiles).toBe(1);
+      expect(out.text).not.toContain("Unavailable");
     }
     for (const kind of HIDDEN) {
       const out = await renderSurface(
@@ -277,7 +279,8 @@ describe("custom sensor entries", () => {
         { entity: ENTITY },
         makeHass(kind, false),
       );
-      expect(out.tiles).toBe(0);
+      expect(out.tiles).toBe(1);
+      expect(out.text).toContain("Unavailable");
     }
   });
 
