@@ -249,5 +249,5 @@
   "action.cancelling_preheat": "Wird abgebrochen…",
   "warn.preheat_failed": "Vorheizen konnte nicht geplant werden",
   "warn.preheat_cancel_failed": "Vorheizen konnte nicht abgebrochen werden",
-  "warn.preheat_unconfirmed": "Nicht bestätigt: der angezeigte Plan ist der aktuelle"
+  "warn.preheat_unconfirmed": "Noch keine Bestätigung von der Sauna"
 }

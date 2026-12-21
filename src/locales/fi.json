@@ -249,5 +249,5 @@
   "action.cancelling_preheat": "Peruutetaan…",
   "warn.preheat_failed": "Esilämmitystä ei voitu ajastaa",
   "warn.preheat_cancel_failed": "Esilämmitystä ei voitu peruuttaa",
-  "warn.preheat_unconfirmed": "Ei vahvistettu: näkyvä aikataulu on nykyinen"
+  "warn.preheat_unconfirmed": "Kiuas ei ole vielä vahvistanut"
 }

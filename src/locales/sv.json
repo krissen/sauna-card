@@ -249,5 +249,5 @@
   "action.cancelling_preheat": "Avbryter…",
   "warn.preheat_failed": "Kunde inte schemalägga förvärmningen",
   "warn.preheat_cancel_failed": "Kunde inte avbryta förvärmningen",
-  "warn.preheat_unconfirmed": "Inte bekräftat: schemat som visas är det aktuella"
+  "warn.preheat_unconfirmed": "Ingen bekräftelse från bastun än"
 }

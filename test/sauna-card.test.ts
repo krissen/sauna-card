@@ -2447,7 +2447,7 @@ describe("smart preheat confirmation", () => {
 describe("smart preheat request outcomes", () => {
   const REQUESTED_STATE = "2099-06-15 19:45:00";
   const OTHER_STATE = "2099-06-16 10:00:00";
-  const UNCONFIRMED = "Not confirmed: the schedule shown is the current one";
+  const UNCONFIRMED = "No confirmation from the sauna yet";
 
   let card: SaunaCard | undefined;
   let callService: ReturnType<typeof vi.fn>;
@@ -2558,7 +2558,7 @@ describe("smart preheat request outcomes", () => {
     /** The entity confirms the same request. */
     confirm: () => Promise<void>;
     /** The confirmation cleared the wait and its warning. */
-    confirmed: () => void;
+    confirmed: () => void | Promise<void>;
     rejected: () => void;
   }
 
@@ -2587,11 +2587,15 @@ describe("smart preheat request outcomes", () => {
         expect(warn()).toBe(UNCONFIRMED);
       },
       confirm: () => report(REQUESTED_STATE),
-      confirmed: () => {
+      confirmed: async () => {
         expect(cancel()).not.toBeNull();
         expect(cancel()!.disabled).toBe(false);
         expect(readyBy()).toContain("Ready by");
         expect(warn()).toBeNull();
+        // The late confirmation ends the draft like an in-time one: once the
+        // schedule is gone again, the form comes back empty.
+        await report("unknown");
+        expect(input()!.value).toBe("");
       },
       rejected: () => {
         expect(input()!.disabled).toBe(false);
@@ -2667,7 +2671,7 @@ describe("smart preheat request outcomes", () => {
         c.timedOut();
         await c.unrelated();
         await c.confirm();
-        c.confirmed();
+        await c.confirmed();
       });
 
       it("late answer after setConfig", async () => {

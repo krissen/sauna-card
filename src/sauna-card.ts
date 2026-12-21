@@ -1077,6 +1077,8 @@ export class SaunaCard extends LitElement {
     if (this._preheatConfirmed(awaiting.action, awaiting.requested, current)) {
       this._preheatAwaiting = undefined;
       this._preheatError = undefined;
+      // Settled late or in time, the draft is done: the form comes back empty.
+      this._preheatDraft = "";
     }
   }
 

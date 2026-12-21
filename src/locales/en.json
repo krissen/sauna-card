@@ -249,5 +249,5 @@
   "action.cancelling_preheat": "Cancelling…",
   "warn.preheat_failed": "Could not schedule the preheat",
   "warn.preheat_cancel_failed": "Could not cancel the preheat",
-  "warn.preheat_unconfirmed": "Not confirmed: the schedule shown is the current one"
+  "warn.preheat_unconfirmed": "No confirmation from the sauna yet"
 }
