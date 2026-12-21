@@ -1,13 +1,15 @@
 // Entity-map pickers shared by the card and badge editors: one row per figure,
 // in a nested panel that is folded until the user opens it. A period left empty is read from the
-// total's recorder statistics.
+// total's recorder statistics. Also the manual source's entity map and the
+// source rules both editors apply.
 
-import { css, html, type TemplateResult } from "lit";
+import { css, html, nothing, type TemplateResult } from "lit";
 import type { CostEntities, CostKey, Hass } from "../types";
 import { COST_KEYS } from "../utils/costs";
 import { BADGE_ITEMS, type BadgeItemKey } from "../status";
 import { t } from "../i18n";
 import { renderPanel } from "./panel";
+import { MANUAL_ENTITY_CATALOG } from "../adapters/manual";
 
 /** The catalog item key for a cost figure ("month" → "cost_month"). */
 export function costItemKey(key: CostKey): BadgeItemKey {
@@ -136,6 +138,108 @@ export const TIME_MAP_ROWS: readonly EntityMapRow[] = mapRows("time", [
   "365d",
   "total",
 ]);
+
+/** The source the form shows: Harvia while none is set (auto-detect). */
+export function shownSource(integration: string | undefined): string {
+  return integration || "harvia_sauna";
+}
+
+/** The source keys of a form edit, applied to its patch: the shown Harvia is
+ * not written while no source is set (absent means auto-detect, an explicit
+ * Harvia is kept); a switch to manual seeds an (empty) entity map and drops
+ * the device; a switch back drops the map. */
+export function applySourceRules(
+  patch: {
+    integration?: string;
+    device_id?: string;
+    entity_map?: Record<string, string>;
+  },
+  value: { integration?: string },
+  config: { integration?: string; entity_map?: Record<string, string> },
+): void {
+  const was = config.integration;
+  if (patch.integration === "harvia_sauna" && was === undefined) {
+    patch.integration = undefined;
+  }
+  if (value.integration === "manual" && was !== "manual") {
+    patch.entity_map = config.entity_map ?? {};
+    patch.device_id = undefined;
+  } else if (
+    value.integration &&
+    value.integration !== "manual" &&
+    was === "manual"
+  ) {
+    patch.entity_map = undefined;
+  }
+}
+
+export interface ManualEntityMapOptions {
+  map: Record<string, string>;
+  hass?: Hass;
+  lang: string;
+  expanded: boolean;
+  onToggle: (expanded: boolean) => void;
+  /** The whole next map, on every check, uncheck and pick. */
+  onChange: (next: Record<string, string>) => void;
+}
+
+/**
+ * The manual source's entity map: one checkbox per kind the sauna may have,
+ * and an entity picker for each checked one. Part of the source, so the
+ * editors place it right under it, unfolded at first. A checked kind without
+ * an entity is kept as an empty string.
+ */
+export function renderManualEntityMap(
+  o: ManualEntityMapOptions,
+): TemplateResult {
+  const { map, lang } = o;
+  const toggle = (key: string, checked: boolean): void => {
+    const next = { ...map };
+    if (checked) {
+      if (!(key in next)) next[key] = "";
+    } else {
+      delete next[key];
+    }
+    o.onChange(next);
+  };
+  const pick = (key: string, entityId: string): void =>
+    o.onChange({ ...map, [key]: entityId || "" });
+  return renderPanel({
+    title: t("editor.entity_map", lang),
+    icon: "mdi:link-variant",
+    expanded: o.expanded,
+    onToggle: o.onToggle,
+    content: html`<div class="hint">${t("editor.entity_map_hint", lang)}</div>
+      <div class="maprows">
+        ${MANUAL_ENTITY_CATALOG.map((spec) => {
+          const checked = spec.key in map;
+          return html`<div class="maprow">
+            <label class="mapcheck">
+              <input
+                type="checkbox"
+                .checked=${checked}
+                @change=${(e: Event) =>
+                  toggle(spec.key, (e.target as HTMLInputElement).checked)}
+              />
+              <span class="maplabel">${t(spec.labelKey, lang)}</span>
+            </label>
+            ${checked
+              ? html`<ha-entity-picker
+                  .hass=${o.hass}
+                  .value=${map[spec.key] || ""}
+                  .includeDomains=${spec.domains}
+                  .allowCustomEntity=${true}
+                  allow-custom-entity
+                  aria-label=${t(spec.labelKey, lang)}
+                  @value-changed=${(e: CustomEvent) =>
+                    pick(spec.key, (e.detail as { value: string }).value)}
+                ></ha-entity-picker>`
+              : nothing}
+          </div>`;
+        })}
+      </div>`,
+  });
+}
 
 /** Row layout of the entity-map sections (and the manual entity map). */
 export const entityMapStyles = css`

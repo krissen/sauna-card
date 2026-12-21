@@ -8,15 +8,17 @@ import type {
   TileEntry,
 } from "./types";
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
-import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
 import { AVERAGE_PERIOD_CHOICES, averageKeyOfItem } from "./utils/averages";
 import {
   ENERGY_MAP_ROWS,
   SESSION_MAP_ROWS,
   TIME_MAP_ROWS,
+  applySourceRules,
   entityMapStyles,
   renderCostEntities,
+  renderManualEntityMap,
+  shownSource,
   renderEntityMapSection,
 } from "./editor/cost-entities";
 import {
@@ -339,95 +341,21 @@ export class SaunaBadgeEditor extends LitElement {
     // value is dropped again, so no edit writes a default into the config.
     const patchRec = patch as Record<string, unknown>;
     dropFormDefaults(patchRec, FORM_DEFAULTS);
-    // The source shows Harvia while absent (auto-detect); only that shown,
-    // unchanged value is not written. An explicit Harvia is kept.
-    if (
-      patchRec.integration === "harvia_sauna" &&
-      this._config.integration === undefined
-    ) {
-      patchRec.integration = undefined;
-    }
-    const was = this._config.integration;
-    if (value.integration === "manual" && was !== "manual") {
-      patch.entity_map = this._config.entity_map ?? {};
-      patch.device_id = undefined;
-    } else if (
-      value.integration &&
-      value.integration !== "manual" &&
-      was === "manual"
-    ) {
-      patch.entity_map = undefined;
-    }
+    applySourceRules(patch, value, this._config);
     this._emit(patch);
   }
 
   // ---- manual entity-map section ----
 
-  private get _entityMap(): Record<string, string> {
-    return this._config.entity_map ?? {};
-  }
-
-  private _setMapEntity(key: string, entityId: string): void {
-    const map = { ...this._entityMap };
-    map[key] = entityId || "";
-    this._emit({ entity_map: map });
-  }
-
-  private _toggleMapKey(key: string, checked: boolean): void {
-    const map = { ...this._entityMap };
-    if (checked) {
-      if (!(key in map)) map[key] = "";
-    } else {
-      delete map[key];
-    }
-    this._emit({ entity_map: map });
-  }
-
   private _manualSection(): TemplateResult | typeof nothing {
     if (!this._manual) return nothing;
-    const lang = this._lang;
-    const map = this._entityMap;
-    // Part of the source, so it sits right under it, unfolded at first.
-    return renderPanel({
-      title: t("editor.entity_map", lang),
-      icon: "mdi:link-variant",
+    return renderManualEntityMap({
+      map: this._config.entity_map ?? {},
+      hass: this.hass,
+      lang: this._lang,
       expanded: this._open.entity_map === true,
       onToggle: (v) => this._setOpen("entity_map", v),
-      content: html`<div class="hint">${t("editor.entity_map_hint", lang)}</div>
-        <div class="maprows">
-          ${MANUAL_ENTITY_CATALOG.map((spec) => {
-            const checked = spec.key in map;
-            return html`<div class="maprow">
-              <label class="mapcheck">
-                <input
-                  type="checkbox"
-                  .checked=${checked}
-                  @change=${(e: Event) =>
-                    this._toggleMapKey(
-                      spec.key,
-                      (e.target as HTMLInputElement).checked,
-                    )}
-                />
-                <span class="maplabel">${t(spec.labelKey, lang)}</span>
-              </label>
-              ${checked
-                ? html`<ha-entity-picker
-                    .hass=${this.hass}
-                    .value=${map[spec.key] || ""}
-                    .includeDomains=${spec.domains}
-                    .allowCustomEntity=${true}
-                    allow-custom-entity
-                    aria-label=${t(spec.labelKey, lang)}
-                    @value-changed=${(e: CustomEvent) =>
-                      this._setMapEntity(
-                        spec.key,
-                        (e.detail as { value: string }).value,
-                      )}
-                  ></ha-entity-picker>`
-                : nothing}
-            </div>`;
-          })}
-        </div>`,
+      onChange: (next) => this._emit({ entity_map: next }),
     });
   }
 
@@ -592,7 +520,7 @@ export class SaunaBadgeEditor extends LitElement {
     const data = {
       ...withFormDefaults(this._config, FORM_DEFAULTS),
       // Pre-select Harvia while no integration is set (auto-detect).
-      integration: this._config.integration || "harvia_sauna",
+      integration: shownSource(this._config.integration),
     };
     const schema = this._schema();
     const lang = this._lang;
