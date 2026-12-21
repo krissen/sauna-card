@@ -34,6 +34,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **Smart preheat confirmation.** Choosing a date or time could start
   the preheat directly; now the Schedule button is required. Refs #42,
   thanks to @g33km4n for the report and the fix.
+- **Smart preheat feedback.** Scheduling or cancelling a preheat now
+  shows that the request is being processed (the button reads
+  *Scheduling…* / *Cancelling…*) instead of the requested time as if the
+  entity had confirmed it. The wait ends by itself: a late confirmation
+  of the same request clears the *Not confirmed* warning, an unrelated
+  state change leaves it, and a card that is detached and re-attached no
+  longer stays in the waiting state. Refs #74.
 
 ### Changed
 - **Language corrections.** The Finnish and German texts are more idiomatic: the idle state is Toimeton, the last session is Viimeisin saunominen, the ETA reads Lämpenee, and German says Kostenposten, Ein/Aus, Stunden gesamt and hyphenated relay labels. Three unused translation keys were removed. Refs #56.

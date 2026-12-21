@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { nothing } from "lit";
 // Importing the named export evaluates the module, which runs the guarded
 // customElements.define that registers the element.
@@ -2288,15 +2288,20 @@ describe("smart preheat confirmation", () => {
         ready_at: new Date("2099-06-15T19:45").toISOString(),
       });
       await card.updateComplete;
-      // Requested, not confirmed: the cancel button waits for the entity.
-      const cancel = (): HTMLButtonElement =>
-        card.shadowRoot!.querySelector(".preheat button.cancel")!;
-      expect(cancel().disabled).toBe(true);
+      // Requested, not confirmed: the form stays, disabled, and says so.
+      const submit = (): HTMLButtonElement =>
+        card.shadowRoot!.querySelector('.preheat form button[type="submit"]')!;
+      expect(submit().disabled).toBe(true);
+      expect(submit().textContent).toContain("Scheduling…");
+      expect(
+        card.shadowRoot!.querySelector(".preheat button.cancel"),
+      ).toBeNull();
       // The integration now reports the schedule.
       card.hass!.states["datetime.next_session"].state = "2099-06-15 19:45:00";
       card.hass = { ...card.hass! };
       await card.updateComplete;
-      // The settle schedules one more render.
+      const cancel = (): HTMLButtonElement =>
+        card.shadowRoot!.querySelector(".preheat button.cancel")!;
       await vi.waitFor(() => expect(cancel().disabled).toBe(false));
     } finally {
       card.remove();
@@ -2313,10 +2318,14 @@ describe("smart preheat confirmation", () => {
         new Event("submit", { bubbles: true, cancelable: true }),
       );
       await card.updateComplete;
+      // The request waits in the form, not as a confirmed schedule.
+      expect(
+        card.shadowRoot!.querySelector('.preheat form button[type="submit"]')!
+          .textContent,
+      ).toContain("Scheduling…");
       const cancel = (): HTMLButtonElement =>
         card.shadowRoot!.querySelector(".preheat button.cancel")!;
-      expect(cancel().disabled).toBe(true);
-      // Another future schedule is not the requested one.
+      // Another future schedule is not the requested one: the wait goes on.
       card.hass!.states["datetime.next_session"].state = "2099-06-16 10:00:00";
       card.hass = { ...card.hass! };
       await card.updateComplete;
@@ -2395,24 +2404,333 @@ describe("smart preheat confirmation", () => {
       );
       expect(callService).toHaveBeenCalledTimes(1);
       await card.updateComplete;
-      // While it waits, the form is replaced by the requested schedule, so a
-      // second click has nothing to submit.
+      // While it waits the form is still there, disabled and labelled as
+      // pending, so a second click has nothing to submit.
       expect(
         card.shadowRoot!.querySelector('.preheat input[type="datetime-local"]'),
-      ).toBeNull();
+      ).not.toBeNull();
+      expect(
+        card.shadowRoot!.querySelector<HTMLInputElement>(
+          '.preheat input[type="datetime-local"]',
+        )!.disabled,
+      ).toBe(true);
+      expect(
+        card.shadowRoot!.querySelector<HTMLButtonElement>(
+          '.preheat form button[type="submit"]',
+        )!.textContent,
+      ).toContain("Scheduling…");
       resolve();
       await card.updateComplete;
-      // The service answered; the schedule is not confirmed yet.
-      const cancel = (): HTMLButtonElement =>
-        card.shadowRoot!.querySelector(".preheat button.cancel")!;
-      expect(cancel().disabled).toBe(true);
+      // The service answered; the schedule is not confirmed yet, and the form
+      // still says it is waiting.
+      expect(
+        card.shadowRoot!.querySelector<HTMLButtonElement>(
+          '.preheat form button[type="submit"]',
+        )!.textContent,
+      ).toContain("Scheduling…");
       card.hass!.states["datetime.next_session"].state = "2099-06-15 18:30:00";
       card.hass = { ...card.hass! };
+      await card.updateComplete;
+      const cancel = (): HTMLButtonElement =>
+        card.shadowRoot!.querySelector(".preheat button.cancel")!;
       await vi.waitFor(() => expect(cancel().disabled).toBe(false));
     } finally {
       resolve();
       card.remove();
     }
+  });
+});
+
+// The matrix: each action a preheat request can take x each outcome it can
+// meet, checking the visible text, the buttons' disabled state and the error
+// row. A wait is only ever acknowledged with the result the action asked for.
+describe("smart preheat request outcomes", () => {
+  const REQUESTED_STATE = "2099-06-15 19:45:00";
+  const OTHER_STATE = "2099-06-16 10:00:00";
+  const UNCONFIRMED = "Not confirmed: the schedule shown is the current one";
+
+  let card: SaunaCard | undefined;
+  let callService: ReturnType<typeof vi.fn>;
+  let errors: { mockRestore: () => void };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // A rejected service call is logged; keep the test output clean.
+    errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    card?.remove();
+    card = undefined;
+    errors.mockRestore();
+    vi.useRealTimers();
+  });
+
+  async function setup(scheduled: boolean): Promise<void> {
+    callService = vi.fn().mockResolvedValue(undefined);
+    const hass = graphHass("off", "off", 25, { callService });
+    hass.locale = { language: "en" };
+    hass.entities = {
+      ...hass.entities,
+      "datetime.next_session": {
+        entity_id: "datetime.next_session",
+        platform: "harvia_sauna",
+        translation_key: "next_session",
+        device_id: "d1",
+      },
+    };
+    hass.states["datetime.next_session"] = {
+      entity_id: "datetime.next_session",
+      state: scheduled ? REQUESTED_STATE : "unknown",
+      attributes: {},
+    };
+    card = new SaunaCard();
+    card.setConfig({
+      device_id: "d1",
+      show_preheat: true,
+      show_version: false,
+    });
+    card.hass = hass;
+    document.body.appendChild(card);
+    await card.updateComplete;
+  }
+
+  const $ = <E extends Element>(selector: string): E | null =>
+    card!.shadowRoot!.querySelector<E>(selector);
+  const input = () =>
+    $<HTMLInputElement>('.preheat input[type="datetime-local"]');
+  const submit = () =>
+    $<HTMLButtonElement>('.preheat form button[type="submit"]');
+  const cancel = () => $<HTMLButtonElement>(".preheat button.cancel");
+  const warn = () =>
+    $<HTMLElement>(".preheat .warn")?.textContent?.trim() ?? null;
+  const readyBy = () =>
+    $<HTMLElement>(".preheat .preheat-info span")
+      ?.textContent?.replace(/\s+/g, " ")
+      .trim() ?? null;
+
+  /** Let the service answer and the renders it causes finish. */
+  async function flush(): Promise<void> {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    await card!.updateComplete;
+    await card!.updateComplete;
+  }
+
+  async function startSchedule(): Promise<void> {
+    const field = input()!;
+    field.value = "2099-06-15T19:45";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    await card!.updateComplete;
+    field
+      .closest("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await flush();
+  }
+
+  async function startCancel(): Promise<void> {
+    cancel()!.click();
+    await flush();
+  }
+
+  async function report(state: string): Promise<void> {
+    card!.hass!.states["datetime.next_session"].state = state;
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    await card!.updateComplete;
+  }
+
+  async function refresh(): Promise<void> {
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    await card!.updateComplete;
+  }
+
+  interface Case {
+    scheduled: boolean;
+    start: () => Promise<void>;
+    /** The wait is visible, and nothing is shown as already confirmed. */
+    pending: () => void;
+    /** The bounded wait ran out: its warning, and the controls usable again. */
+    timedOut: () => void;
+    /** An unrelated state change leaves the warning alone. */
+    unrelated: () => Promise<void>;
+    /** The entity confirms the same request. */
+    confirm: () => Promise<void>;
+    /** The confirmation cleared the wait and its warning. */
+    confirmed: () => void;
+    rejected: () => void;
+  }
+
+  const CASES: Record<"schedule" | "cancel", Case> = {
+    schedule: {
+      scheduled: false,
+      start: startSchedule,
+      pending: () => {
+        expect(input()!.disabled).toBe(true);
+        expect(submit()!.disabled).toBe(true);
+        expect(submit()!.textContent).toContain("Scheduling…");
+        expect(cancel()).toBeNull();
+        expect(readyBy()).toBeNull();
+        expect(warn()).toBeNull();
+      },
+      timedOut: () => {
+        expect(input()!.disabled).toBe(false);
+        expect(submit()!.disabled).toBe(false);
+        expect(submit()!.textContent).toContain("Schedule");
+        expect(warn()).toBe(UNCONFIRMED);
+      },
+      unrelated: async () => {
+        await refresh();
+        expect(warn()).toBe(UNCONFIRMED);
+        await report(OTHER_STATE);
+        expect(warn()).toBe(UNCONFIRMED);
+      },
+      confirm: () => report(REQUESTED_STATE),
+      confirmed: () => {
+        expect(cancel()).not.toBeNull();
+        expect(cancel()!.disabled).toBe(false);
+        expect(readyBy()).toContain("Ready by");
+        expect(warn()).toBeNull();
+      },
+      rejected: () => {
+        expect(input()!.disabled).toBe(false);
+        expect(submit()!.disabled).toBe(false);
+        expect(submit()!.textContent).toContain("Schedule");
+        expect(warn()).toBe("Could not schedule the preheat");
+      },
+    },
+    cancel: {
+      scheduled: true,
+      start: startCancel,
+      pending: () => {
+        expect(cancel()).not.toBeNull();
+        expect(cancel()!.disabled).toBe(true);
+        expect(cancel()!.textContent).toContain("Cancelling…");
+        expect(warn()).toBeNull();
+      },
+      timedOut: () => {
+        expect(cancel()!.disabled).toBe(false);
+        expect(cancel()!.textContent).toContain("Cancel");
+        expect(warn()).toBe(UNCONFIRMED);
+      },
+      unrelated: async () => {
+        await refresh();
+        expect(warn()).toBe(UNCONFIRMED);
+        await report(OTHER_STATE);
+        expect(warn()).toBe(UNCONFIRMED);
+      },
+      confirm: () => report("unknown"),
+      confirmed: () => {
+        expect(cancel()).toBeNull();
+        expect(input()).not.toBeNull();
+        expect(warn()).toBeNull();
+      },
+      rejected: () => {
+        expect(cancel()!.disabled).toBe(false);
+        expect(cancel()!.textContent).toContain("Cancel");
+        expect(readyBy()).not.toBeNull();
+        expect(warn()).toBe("Could not cancel the preheat");
+      },
+    },
+  };
+
+  for (const action of ["schedule", "cancel"] as const) {
+    describe(action, () => {
+      let c: Case;
+
+      beforeEach(async () => {
+        c = CASES[action];
+        await setup(c.scheduled);
+      });
+
+      it("rejected service call", async () => {
+        callService.mockRejectedValue(new Error("denied"));
+        await c.start();
+        c.rejected();
+      });
+
+      it("no confirmation by the timeout", async () => {
+        await c.start();
+        c.pending();
+        vi.advanceTimersByTime(8000);
+        await card!.updateComplete;
+        await card!.updateComplete;
+        c.timedOut();
+      });
+
+      it("late confirmation after the timeout", async () => {
+        await c.start();
+        vi.advanceTimersByTime(8000);
+        await card!.updateComplete;
+        await card!.updateComplete;
+        c.timedOut();
+        await c.unrelated();
+        await c.confirm();
+        c.confirmed();
+      });
+
+      it("late answer after setConfig", async () => {
+        let resolveCall!: () => void;
+        callService.mockReturnValue(
+          new Promise<void>((resolve) => {
+            resolveCall = resolve;
+          }),
+        );
+        if (action === "schedule") {
+          const field = input()!;
+          field.value = "2099-06-15T19:45";
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+          await card!.updateComplete;
+          field
+            .closest("form")!
+            .dispatchEvent(
+              new Event("submit", { bubbles: true, cancelable: true }),
+            );
+        } else {
+          cancel()!.click();
+        }
+        await card!.updateComplete;
+        card!.setConfig({
+          device_id: "d1",
+          show_preheat: true,
+          show_version: false,
+        });
+        await card!.updateComplete;
+        resolveCall();
+        await flush();
+        // The late answer changed nothing: no pending label and no error.
+        expect(warn()).toBeNull();
+        expect(cancel()?.textContent ?? "").not.toContain("Cancelling…");
+        expect(submit()?.textContent ?? "").not.toContain("Scheduling…");
+        // Its timer is gone too: the warning never arrives later.
+        vi.advanceTimersByTime(8000);
+        await card!.updateComplete;
+        expect(warn()).toBeNull();
+      });
+    });
+  }
+
+  // A detached card must end its wait: its timer would otherwise fire on a
+  // card nobody is watching, and a re-attached card would stay in "waiting"
+  // because no hass change arrives to settle it.
+  it("ends the wait when the card is detached, so a re-attached card is not stuck", async () => {
+    await setup(false);
+    await startSchedule();
+    expect(submit()!.textContent).toContain("Scheduling…");
+    card!.remove();
+    await card!.updateComplete;
+    document.body.appendChild(card!);
+    await card!.updateComplete;
+    // Not stuck: the form is back, usable, and no longer labelled pending.
+    expect(input()).not.toBeNull();
+    expect(input()!.disabled).toBe(false);
+    expect(submit()!.textContent).toContain("Schedule");
+    expect(submit()!.textContent).not.toContain("Scheduling…");
+    // The old wait's timer is gone: no warning arrives later.
+    vi.advanceTimersByTime(8000);
+    await card!.updateComplete;
+    expect(warn()).toBeNull();
   });
 });
 

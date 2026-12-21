@@ -909,9 +909,16 @@ export class SaunaCard extends LitElement {
   /** The preheat request in flight, shown until the entity state confirms it
    * or the bounded timeout runs out. */
   @state() private _preheatPending?: "schedule" | "cancel";
-  /** The ready-at a pending schedule asked for (shown while it waits). */
-  @state() private _preheatRequested?: string;
+  /** The ready-at a pending request asked for, to match the entity against. */
+  private _preheatRequested?: string;
   @state() private _preheatError?: string;
+  /** The request whose result is still awaited. Kept after the bounded wait
+   * runs out, so a late confirmation of the same request can clear its
+   * warning; an unrelated state change never matches it. */
+  private _preheatAwaiting?: {
+    action: "schedule" | "cancel";
+    requested?: string;
+  };
   /** Bumped per request and per config change; a late answer for an earlier
    * request or another sauna is ignored. */
   private _preheatSeq = 0;
@@ -962,13 +969,13 @@ export class SaunaCard extends LitElement {
       this._debug,
     );
     if (seq !== this._preheatSeq) return; // another request or sauna took over
-    if (scheduled) {
-      this._preheatDraft = "";
-      // Stay pending: the entity state, or the timeout, settles it.
-    } else {
+    if (!scheduled) {
       this._clearPreheatPending();
       this._preheatError = this._t("warn.preheat_failed");
     }
+    // On success stay pending: the entity state, or the timeout, settles it.
+    // The draft stays in the disabled field meanwhile, so what waits is the
+    // time that was asked for, not a confirmed schedule.
   }
 
   private async _onCancelPreheat(s: SaunaState): Promise<void> {
@@ -997,6 +1004,7 @@ export class SaunaCard extends LitElement {
     this._preheatError = undefined;
     this._preheatPending = action;
     this._preheatRequested = requested;
+    this._preheatAwaiting = { action, requested };
     if (this._preheatTimer !== undefined) {
       window.clearTimeout(this._preheatTimer);
     }
@@ -1005,7 +1013,8 @@ export class SaunaCard extends LitElement {
       if (this._preheatPending === undefined) return;
       this._preheatPending = undefined;
       this._preheatRequested = undefined;
-      // What is shown then is the actual schedule; the user can try again.
+      // The request stays awaited: a late confirmation of it still clears
+      // this warning, while an unrelated state change never does.
       this._preheatError = this._t("warn.preheat_unconfirmed");
     }, 8000);
   }
@@ -1017,6 +1026,7 @@ export class SaunaCard extends LitElement {
     }
     this._preheatPending = undefined;
     this._preheatRequested = undefined;
+    this._preheatAwaiting = undefined;
   }
 
   /** The instant a reported ISO or Home Assistant datetime string is, read in
@@ -1041,26 +1051,48 @@ export class SaunaCard extends LitElement {
     return Number.isNaN(direct) ? undefined : direct;
   }
 
-  /** Acknowledge the wait only with the result the action asked for: a cancel
+  /** Acknowledge a wait only with the result the action asked for: a cancel
    * when the schedule is gone, a schedule when the reported time is the
    * requested instant. Another future schedule may be shown, but it never
    * counts as a successful wait. */
   private _settlePreheat(s: SaunaState): void {
-    const pending = this._preheatPending;
-    if (pending === undefined) return;
     const current = s.nextSessionIso;
-    if (pending === "cancel") {
-      if (current === undefined) this._clearPreheatPending();
+    if (this._preheatPending !== undefined) {
+      if (
+        this._preheatConfirmed(
+          this._preheatPending,
+          this._preheatRequested,
+          current,
+        )
+      ) {
+        this._clearPreheatPending();
+        this._preheatDraft = "";
+      }
       return;
     }
-    const requested = this._instantOf(this._preheatRequested);
-    if (
-      requested !== undefined &&
-      current !== undefined &&
-      this._instantOf(current) === requested
-    ) {
-      this._clearPreheatPending();
+    // After the bounded wait: only a late confirmation of the same request
+    // clears its warning.
+    const awaiting = this._preheatAwaiting;
+    if (awaiting === undefined) return;
+    if (this._preheatConfirmed(awaiting.action, awaiting.requested, current)) {
+      this._preheatAwaiting = undefined;
+      this._preheatError = undefined;
     }
+  }
+
+  /** Whether the entity now reports the result `action` asked for. */
+  private _preheatConfirmed(
+    action: "schedule" | "cancel",
+    requested: string | undefined,
+    current: string | undefined,
+  ): boolean {
+    if (action === "cancel") return current === undefined;
+    const instant = this._instantOf(requested);
+    return (
+      instant !== undefined &&
+      current !== undefined &&
+      this._instantOf(current) === instant
+    );
   }
 
   private _step(s: SaunaState, dir: 1 | -1): void {
@@ -1161,6 +1193,11 @@ export class SaunaCard extends LitElement {
     this._pendingTarget = undefined;
     this._startFailed = undefined;
     this._clearStartTimer();
+    // End the preheat wait with the pass: its timer must not outlive the card,
+    // and a re-attached card reads the entity state instead of a stale wait.
+    this._preheatSeq++;
+    this._clearPreheatPending();
+    this._preheatError = undefined;
   }
 
   // Clear the optimistic target once the device reports the value we set, and
@@ -1168,9 +1205,8 @@ export class SaunaCard extends LitElement {
   protected override updated(changed: PropertyValues): void {
     this._maybeMeasureMonth();
     if (!changed.has("hass") || !this.hass) return;
-    const settled = this._state();
-    if (settled) this._settlePreheat(settled);
     const s = this._state();
+    if (s) this._settlePreheat(s);
     if (s && pendingTargetSettled(this._pendingTarget, s.targetTemp)) {
       this._pendingTarget = undefined;
     }
@@ -2275,11 +2311,10 @@ export class SaunaCard extends LitElement {
   private _preheat(s: SaunaState): TemplateResult {
     const locked = this._controlsLocked(s);
     const pending = this._preheatPending;
-    // A sent schedule request is shown at once (requested, not confirmed); an
-    // old entity value never stands in for it.
-    const scheduledIso =
-      s.nextSessionIso ??
-      (pending === "schedule" ? this._preheatRequested : undefined);
+    // Only the entity confirms a schedule. While a request waits, the form
+    // shows it as pending (its button and field disabled), never the requested
+    // time as if it were already scheduled.
+    const scheduledIso = s.nextSessionIso;
     const scheduled = !!scheduledIso;
     const fmt = (iso?: string): string => {
       if (!iso) return "";
