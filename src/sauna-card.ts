@@ -28,6 +28,7 @@ import type {
   NumberDisplay,
   CustomTile,
   TileEntry,
+  MonthTablePeriod,
 } from "./types";
 import {
   graphPhase,
@@ -47,6 +48,7 @@ import { fromCelsius, hassTempUnit, toCelsius } from "./utils/temperature";
 import { CostsController, costKeyOfItem, withCosts } from "./utils/costs";
 import {
   DEFAULT_MONTH_TABLE_MONTHS,
+  DEFAULT_MONTH_TABLE_WEEKS,
   MONTH_COLUMNS,
   monthTableColumns,
   MonthTableController,
@@ -503,32 +505,37 @@ export class SaunaCard extends LitElement {
     ) {
       throw new Error('sauna-card: "cost_decimals" must be an integer 0–10');
     }
-    if (
-      config.month_table !== undefined &&
-      typeof config.month_table !== "boolean"
-    ) {
-      throw new Error('sauna-card: "month_table" must be a boolean');
+    if (config.table !== undefined && typeof config.table !== "boolean") {
+      throw new Error('sauna-card: "table" must be a boolean');
     }
-    const tableMonths = config.month_table_months;
     if (
-      tableMonths !== undefined &&
-      (typeof tableMonths !== "number" ||
-        !Number.isInteger(tableMonths) ||
-        tableMonths < 1 ||
-        tableMonths > 36)
+      config.table_period !== undefined &&
+      config.table_period !== "month" &&
+      config.table_period !== "week"
+    ) {
+      throw new Error('sauna-card: "table_period" must be "month" or "week"');
+    }
+    const tableLength = config.table_length;
+    const maxLength = config.table_period === "week" ? 52 : 36;
+    if (
+      tableLength !== undefined &&
+      (typeof tableLength !== "number" ||
+        !Number.isInteger(tableLength) ||
+        tableLength < 1 ||
+        tableLength > maxLength)
     ) {
       throw new Error(
-        'sauna-card: "month_table_months" must be an integer 1–36',
+        `sauna-card: "table_length" must be an integer 1-${maxLength} for the chosen period`,
       );
     }
-    if (config.month_table_columns !== undefined) {
-      if (!Array.isArray(config.month_table_columns)) {
-        throw new Error('sauna-card: "month_table_columns" must be an array');
+    if (config.table_columns !== undefined) {
+      if (!Array.isArray(config.table_columns)) {
+        throw new Error('sauna-card: "table_columns" must be an array');
       }
-      for (const c of config.month_table_columns) {
+      for (const c of config.table_columns) {
         if (!(MONTH_COLUMNS as readonly unknown[]).includes(c)) {
           throw new Error(
-            `sauna-card: invalid month_table_columns entry "${String(c)}"`,
+            `sauna-card: invalid table_columns entry "${String(c)}"`,
           );
         }
       }
@@ -1111,12 +1118,19 @@ export class SaunaCard extends LitElement {
   private _syncMonthTable(s: SaunaState | null): void {
     const on =
       s !== null &&
-      this._config.month_table === true &&
+      this._config.table === true &&
       this._effectiveLayout(s) !== "compact";
+    const period: MonthTablePeriod = this._config.table_period ?? "month";
+    const count =
+      this._config.table_length ??
+      (period === "week"
+        ? DEFAULT_MONTH_TABLE_WEEKS
+        : DEFAULT_MONTH_TABLE_MONTHS);
     this._monthTable.sync(
       this.hass,
-      on && s ? monthSources(this.hass, s, this._config) : undefined,
-      this._config.month_table_months ?? DEFAULT_MONTH_TABLE_MONTHS,
+      on && s ? monthSources(this.hass, s, this._config, period) : undefined,
+      count,
+      period,
     );
   }
 
@@ -2297,7 +2311,7 @@ export class SaunaCard extends LitElement {
    * while, a layout switch, show_main), the old one is released first. */
   private _maybeMeasureMonth(): void {
     const wrap =
-      this._config.month_table === true
+      this._config.table === true
         ? this.renderRoot.querySelector<HTMLElement>(".month-wrap")
         : undefined;
     if (wrap !== this._observedMonth) {
@@ -2347,7 +2361,7 @@ export class SaunaCard extends LitElement {
 
   /** The month-by-month table, when enabled and it has rows. */
   private _monthTableBlock(): TemplateResult | typeof nothing {
-    if (this._config.month_table !== true) return nothing;
+    if (this._config.table !== true) return nothing;
     const all = this._monthTable.rows;
     const lang = this._lang;
     const columns = monthTableColumns(this._config).filter((c) =>
@@ -2359,17 +2373,24 @@ export class SaunaCard extends LitElement {
       columns.some((c) => r.values[c] !== undefined),
     );
     const timeZone = this.hass?.config?.time_zone;
+    const period: MonthTablePeriod = this._config.table_period ?? "month";
     // Explicit roles: the narrow layout sets display: block, which drops the
     // implicit table roles in the browser, so every part names its role.
     return html`<div class="month-wrap ${this._monthNarrow ? "narrow" : ""}">
       <table class="month-table" role="table">
         <caption>
-          ${this._t("month_table.caption")}
+          ${this._t(
+            period === "week"
+              ? "month_table.caption_week"
+              : "month_table.caption",
+          )}
         </caption>
         <thead role="rowgroup">
           <tr role="row">
             <th scope="col" role="columnheader">
-              ${this._t("month_table.month")}
+              ${this._t(
+                period === "week" ? "month_table.week" : "month_table.month",
+              )}
             </th>
             ${columns.map(
               (c) =>
@@ -2384,7 +2405,7 @@ export class SaunaCard extends LitElement {
             (r) =>
               html`<tr role="row">
                 <th scope="row" role="rowheader">
-                  ${this._monthLabel(r.start, timeZone, lang)}
+                  ${this._periodLabel(r.start, period, timeZone, lang)}
                   ${r.partial
                     ? html`<span class="partial"
                         >${this._t("month_table.partial")}</span
@@ -2392,7 +2413,12 @@ export class SaunaCard extends LitElement {
                     : nothing}
                 </th>
                 ${columns.map((c) => {
-                  const text = this._monthCell(c, r.values[c], r.partial);
+                  const text = this._monthCell(
+                    c,
+                    r.values[c],
+                    r.partial,
+                    period,
+                  );
                   return html`<td
                     role="cell"
                     data-label=${text === undefined
@@ -2409,14 +2435,17 @@ export class SaunaCard extends LitElement {
     </div>`;
   }
 
-  /** The month's name in Home Assistant's time zone (the browser's when it is
-   * not valid), in the card's language. */
-  private _monthLabel(
+  /** The period's name (month and year, or the day a week starts with its
+   * month and year) in Home Assistant's time zone (the browser's when it is not
+   * valid), in the card's language. */
+  private _periodLabel(
     start: number,
+    period: MonthTablePeriod,
     timeZone: string | undefined,
     lang: string,
   ): string {
     return new Intl.DateTimeFormat(formatLocale(this.hass, lang), {
+      ...(period === "week" ? { day: "numeric" as const } : {}),
       month: "short",
       year: "numeric",
       timeZone: validTimeZone(timeZone),
@@ -2424,17 +2453,24 @@ export class SaunaCard extends LitElement {
   }
 
   /** One cell as its tile would show it, or undefined when there is no
-   * value. The current month's cost is labelled with its own source. */
+   * value. The current period's cost is labelled with its own source. */
   private _monthCell(
     col: MonthColumnKey,
     v: number | undefined,
     current: boolean,
+    period: MonthTablePeriod,
   ): string | undefined {
     return formatMonthValue(col, v, {
       lang: this._lang,
       tr: this._t,
       number: this._numberDisplay,
-      cost: monthCostOptions(this.hass, this._config, this._lang, current),
+      cost: monthCostOptions(
+        this.hass,
+        this._config,
+        this._lang,
+        current,
+        period,
+      ),
     });
   }
 

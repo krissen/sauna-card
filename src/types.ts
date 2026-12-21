@@ -115,7 +115,10 @@ export type PeriodicKey =
  * fallback. */
 export type PeriodicEntities = Partial<Record<PeriodicKey, string>>;
 
-/** A column of the month table (see the card's month_table options). */
+/** The month table's period: calendar months (the default) or weeks. */
+export type MonthTablePeriod = "month" | "week";
+
+/** A column of the month table (see the card's table options). */
 export type MonthTableColumn =
   | "sessions"
   | "energy"
@@ -360,12 +363,16 @@ export interface SaunaCardConfig {
   cost_decimals?: number;
   /** Show the month-by-month table under the tiles (default false). Works
    * with show_main off; not in the compact layout. */
-  month_table?: boolean;
-  /** How many months the table covers (1-36, default 12). */
-  month_table_months?: number;
+  table?: boolean;
+  /** The table's period: "month" (default) or "week". Existing configs keep
+   * the month view. */
+  table_period?: MonthTablePeriod;
+  /** How many periods the table covers, in the chosen period: months
+   * (1-36, default 5) or weeks (1-52, default 4, this week included). */
+  table_length?: number;
   /** Columns to show, in this order. Default: every column that has data, in
    * the order visits, consumption, cost, cost per visit, sauna time. */
-  month_table_columns?: MonthTableColumn[];
+  table_columns?: MonthTableColumn[];
 }
 
 /** Badge content selection: the headline, one chosen value, or several. */
