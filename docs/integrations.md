@@ -3,17 +3,10 @@
 `sauna-card` talks to a sauna through an **adapter**. Today there are two sources
 to choose from:
 
-- **[Harvia (`ha-harvia-sauna`)](https://github.com/WiesiDeluxe/ha-harvia-sauna)**
-  — auto-detected. Harvia **Xenio WiFi** (via myHarvia) and **Fenix** (via
-  harvia.io).
-- **Manual mapping** — point the card at your own Home Assistant entities. For
-  DIY / KNX / non-Harvia saunas, or any setup that exposes a `climate` entity
-  plus some switches and sensors.
+- **[Harvia (`ha-harvia-sauna`)](https://github.com/WiesiDeluxe/ha-harvia-sauna)**: auto-detected. Harvia **Xenio WiFi** (via myHarvia) and **Fenix** (via harvia.io).
+- **Manual mapping**: point the card at your own Home Assistant entities. For DIY / KNX / non-Harvia saunas, or any setup that exposes a `climate` entity plus some switches and sensors.
 
-The card auto-detects a Harvia device when the integration is installed; for
-everything else, pick **Custom mapping** in the editor. More integrations can be
-added over time — the adapter framework is built for it (see
-[Adding a sauna model or integration](dev/adding-an-integration.md)).
+The card auto-detects a Harvia device when the integration is installed; for everything else, pick **Custom mapping** in the editor. More integrations can be added over time, and the adapter framework is built for it (see [Adding a sauna model or integration](dev/adding-an-integration.md)).
 
 | Source | How it's selected | Notes |
 |--------|-------------------|-------|
@@ -28,10 +21,7 @@ added over time — the adapter framework is built for it (see
 
 ## Manual mapping
 
-A homemade or non-Harvia sauna has no Harvia device to detect, so you map its
-entities yourself. The set of mappable **types** is the same catalog the Harvia
-adapter understands, so a mapped sauna renders just like a Harvia one — for
-whatever entities you have.
+A homemade or non-Harvia sauna has no Harvia device to detect, so you map its entities yourself. The set of mappable **types** is the same catalog the Harvia adapter understands, so a mapped sauna renders just like a Harvia one, for whatever entities you have.
 
 ### In the visual editor
 
@@ -42,8 +32,7 @@ whatever entities you have.
 4. Tick each type your sauna has, then **pick the entity** (or type its entity ID)
    in the field that appears. Untick a type to drop it.
 
-That's it — the card shows the mapped values and controls, and hides everything
-you didn't map.
+That's it: the card shows the mapped values and controls, and hides everything you didn't map.
 
 ### What to map
 
@@ -70,17 +59,11 @@ Manual mapping uses standard, integration-agnostic Home Assistant services, so
 controls just work:
 
 - **Temperature stepper** → `climate.set_temperature` on the mapped thermostat.
-- **Power button** → switches the mapped power entity on/off
-  (`homeassistant.turn_on` / `turn_off`). If you didn't map a separate power
-  switch, it switches the **thermostat** instead (`climate.turn_on` /
-  `turn_off`) — so a single `climate` entity already gives you on/off.
+- **Power button** → switches the mapped power entity on/off (`homeassistant.turn_on` / `turn_off`). If you didn't map a separate power switch, it switches the **thermostat** instead (`climate.turn_on` / `turn_off`), so a single `climate` entity already gives you on/off.
 - **Toggle chips** (light/fan/steamer/…) → `homeassistant.toggle`, which is why a
   toggle can be a `switch`, `light`, `fan` or `input_boolean` entity.
 
-This means the **simplest setup is just a `climate` entity**: map it as
-*Thermostat* and you get the current/target temperature, the status, the
-temperature stepper and the on/off button — all from that one entity. Map a
-separate power switch only if you have (or prefer) one.
+This means the **simplest setup is just a `climate` entity**: map it as *Thermostat* and you get the current/target temperature, the status, the temperature stepper and the on/off button, all from that one entity. Map a separate power switch only if you have (or prefer) one.
 
 ### YAML
 

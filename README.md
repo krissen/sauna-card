@@ -23,48 +23,30 @@ The companion **badge**, in several appearances:
 
 ![badge variants](docs/screenshots/badge-row.png)
 
-> Screenshots are shown across the supported languages — English, German, Swedish
-> and Finnish; the card follows your Home Assistant locale (with a per-card
-> override).
+> Screenshots are shown across the supported languages: English, German, Swedish and Finnish. The card follows your Home Assistant locale (with a per-card override).
 
 ## Features
 
-- **Show and control in one card** — current/target temperature with a stepper,
-  start/stop a session, and toggle power, light, fan and steamer.
-- **Climate presets and smart preheat** — one-tap **preset chips** (when the
-  integration has presets configured), and an optional **"ready by" scheduler**
-  that starts the heater so the sauna is hot when you want it.
-- **Door-aware start** — an open door disables starting (lock indicator, dimmed
-  controls) since many heaters refuse to start with the door open; stopping is
-  never blocked.
-- **Three theme-first layouts** — `status-dashboard` (default), `compact` and
-  `thermostat-hero` (a 270° dial) — all styled with Home Assistant CSS
-  variables, no hard-coded colours.
+- **Show and control in one card**: current/target temperature with a stepper, start/stop a session, and toggle power, light, fan and steamer.
+- **Climate presets and smart preheat**: one-tap **preset chips** (when the integration has presets configured), and an optional **"ready by" scheduler** that starts the heater so the sauna is hot when you want it.
+- **Door-aware start**: an open door disables starting (lock indicator, dimmed controls) since many heaters refuse to start with the door open; stopping is never blocked.
+- **Three theme-first layouts**: `status-dashboard` (default), `compact` and `thermostat-hero` (a 270° dial), all styled with Home Assistant CSS variables, no hard-coded colours.
 - **Configure what each layout shows.** Pick from **every** value the integration
   exposes (53 of them): temperatures, humidity, remaining time, power, energy,
   sessions (today/week), session records, door/heating/steam, cloud connection,
   ready time, the auxiliary switches, and diagnostics. Each layout keeps its own
   selection.
-- **Reorderable tiles** (dashboard/thermostat) and **left/middle/right slots**
-  (compact), edited in the visual editor — drag or ▲▼, add/remove, reset.
+- **Reorderable tiles** (dashboard/thermostat) and **left/middle/right slots** (compact), edited in the visual editor: drag or ▲▼, add/remove, reset.
 - **A companion badge** for dashboard badge rows, with the same value catalog and
   six appearances (chip, icon, value, and three gauge variants).
-- **Auto-detection** — finds your Harvia device automatically; no entity IDs to
-  type. Resolves entities by their translation key, so localized entity IDs don't
-  matter.
-- **Works beyond Harvia, too** — a **manual mapping** mode lets you point the card
-  at your own entities (a `climate` entity plus any switches and sensors), for
-  DIY / KNX / non-Harvia saunas. See
-  [Integrations and compatibility](docs/integrations.md).
-- **Multilingual** — Swedish, Finnish, English, German out of the box (more on
-  request), following Home Assistant's locale, with a per-card override.
+- **Auto-detection**: finds your Harvia device automatically, with no entity IDs to type. Resolves entities by their translation key, so localized entity IDs don't matter.
+- **Works beyond Harvia, too**: a **manual mapping** mode lets you point the card at your own entities (a `climate` entity plus any switches and sensors), for DIY / KNX / non-Harvia saunas. See [Integrations and compatibility](docs/integrations.md).
+- **Multilingual**: Swedish, Finnish, English, German out of the box (more on request), following Home Assistant's locale, with a per-card override.
 - **Visual editor** and **card-picker suggestion** on Home Assistant 2026.6+.
 
 ## In action
 
-While the sauna runs, the main area turns into a live **temperature graph** — a
-rising heat-up curve toward the target, a falling cool-down afterwards, or the
-whole session as one two-tone arc. The tiles track the session as it goes.
+While the sauna runs, the main area turns into a live **temperature graph**: a rising heat-up curve toward the target, a falling cool-down afterwards, or the whole session as one two-tone arc. The tiles track the session as it goes.
 
 | Heating up | Whole session |
 |:---:|:---:|
@@ -81,9 +63,7 @@ For Harvia heaters: the
 installed and set up for your heater (Harvia **Xenio WiFi** or **Fenix**). The
 card auto-detects the device it controls.
 
-For any other sauna: no integration required — use **manual mapping** to point the
-card at your own `climate`, `switch` and `sensor` entities. See
-[Integrations and compatibility](docs/integrations.md#manual-mapping).
+For any other sauna no integration is required: use **manual mapping** to point the card at your own `climate`, `switch` and `sensor` entities. See [Integrations and compatibility](docs/integrations.md#manual-mapping).
 
 ## Installation
 
@@ -116,16 +96,14 @@ and add a dashboard resource (Settings → Dashboards → ⋮ → Resources):
 
 ## Basic usage
 
-The card and badge **auto-detect** your Harvia device — there are no entity IDs to
-type. Adding the card is enough to get a working dashboard.
+The card and badge **auto-detect** your Harvia device, so there are no entity IDs to type. Adding the card is enough to get a working dashboard.
 
 ### In the UI (recommended)
 
 1. Open a dashboard → **Edit dashboard** → **Add card**, and search for **Sauna**.
    On Home Assistant 2026.6+, picking a Harvia climate entity in the card picker
    also suggests sauna-card directly, pre-configured for that device.
-2. The card detects your heater automatically. Choose a **layout** — status
-   dashboard, thermostat dial, or compact.
+2. The card detects your heater automatically. Choose a **layout**: status dashboard, thermostat dial, or compact.
 3. Tailor what each layout shows in the **visual editor**: reorder tiles by drag
    or ▲▼, add or remove values from the full catalog, or set the compact
    left/middle/right slots. Each layout keeps its own selection, and **Reset**
@@ -169,19 +147,14 @@ full value catalog, or the [quick start](docs/quick-start.md) for a guided walk-
 
 - [Installation](docs/installation.md)
 - [Quick start](docs/quick-start.md)
-- [Configuration reference](docs/configuration.md) — every card and badge option,
-  the value catalog, and examples
-- [Integrations and compatibility](docs/integrations.md) — Harvia and manual
-  mapping for any other sauna
+- [Configuration reference](docs/configuration.md): every card and badge option, the value catalog, and examples
+- [Integrations and compatibility](docs/integrations.md): Harvia and manual mapping for any other sauna
 - [Localization](docs/localization.md)
 - [Troubleshooting](docs/troubleshooting.md)
 
 ## Contributing
 
-Contributions are welcome — translations, support for more sauna models and
-integrations, fixes and docs. See [CONTRIBUTING.md](CONTRIBUTING.md); the
-developer documentation (the entry point for extending the card) lives in
-[docs/dev/](docs/dev/README.md).
+Contributions are welcome: translations, support for more sauna models and integrations, fixes and docs. See [CONTRIBUTING.md](CONTRIBUTING.md); the developer documentation (the entry point for extending the card) lives in [docs/dev/](docs/dev/README.md).
 
 ## Support
 

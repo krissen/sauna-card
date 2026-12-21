@@ -5,13 +5,13 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 
 - [Card options](#card-options)
 - [Layouts](#layouts)
-- [Choosing what to show](#choosing-what-to-show) — tiles, slots, the value catalog
-- [Costs](#costs) — what the sauna costs, from your own sensors
+- [Choosing what to show](#choosing-what-to-show): tiles, slots, the value catalog
+- [Costs](#costs): what the sauna costs, from your own sensors
 - [Controls](#controls)
 - [Presets](#presets)
 - [Smart preheat](#smart-preheat)
 - [Badge options](#badge-options)
-- [Advanced](#advanced) — version banner, debug logging
+- [Advanced](#advanced): version banner, debug logging
 - [Examples](#examples)
 
 ## Card options
@@ -36,7 +36,7 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `show_heatup_graph` | `boolean` | `true` | Show the rising temperature curve in the main area while heating. |
 | `show_heatup_forecast` | `boolean` | `true` | Show the estimated ready time as a forecast on the heat-up graph. See [Temperature graph](#temperature-graph). |
 | `show_cooldown_graph` | `boolean` | `true` | Show the falling temperature curve after a session, while cooling down. |
-| `cooldown_target_temp` | `number` | *(auto)* | Temperature, in Home Assistant's unit (°C or °F), the cooldown tracks toward — roughly room temperature. Auto-detected from the session's start temperature, falling back to **25 °C (77 °F)** when that isn't known (e.g. after a page reload). Set it explicitly for an exact baseline. |
+| `cooldown_target_temp` | `number` | *(auto)* | Temperature, in Home Assistant's unit (°C or °F), the cooldown tracks toward, roughly room temperature. Auto-detected from the session's start temperature, falling back to **25 °C (77 °F)** when that isn't known (e.g. after a page reload). Set it explicitly for an exact baseline. |
 | `cooldown_include_heatup` | `boolean` | `true` | Extend the cooldown curve back over the heatup so one two-tone curve shows the whole session. |
 | `include_heat_up` | `boolean` | `true` | Count the heat-up in the shown session lengths (`last_session_duration`, `record_duration`). When off, `heat_up_time` is subtracted (never below zero) and the value is marked `~`, meaning "heat-up taken off, approximate". Without `heat_up_time` the whole length is shown, unmarked. |
 | `dashboard_tiles` | `array` | *(see below)* | Ordered entries shown as tiles in `status-dashboard`: item keys or custom sensors. |
@@ -49,17 +49,15 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `show_tile_icons` | `boolean` | `false` | Show an icon on every tile in `dashboard_tiles` and `hero_items`. Compact and the badge always show icons. |
 | `cost_currency` | `string` | *(auto)* | Currency code or free text. Auto uses the sensor's unit, then Home Assistant's currency. |
 | `show_cost_currency` | `boolean` | `true` | Show the currency on cost values. |
-| `cost_decimals` | `number` | `0` | Decimals on cost values (0–10). |
+| `cost_decimals` | `number` | `0` | Decimals on cost values (0-10). |
 | `table` | `boolean` | `false` | Show the statistics table under the tiles. Works with `show_main: false`; not in `compact`. |
 | `table_period` | `string` | `month` | The table's period: `month` or `week`. |
-| `table_length` | `number` | `5` / `4` | Periods covered in the chosen period: months (1–36) or weeks (1–52, this week included). |
+| `table_length` | `number` | `5` / `4` | Periods covered in the chosen period: months (1-36) or weeks (1-52, this week included). |
 | `table_columns` | `array` | `[sessions, energy, cost]` | Columns, in order: `sessions`, `energy`, `cost`, `cost_per_session`, `sauna_time`. An empty list means the default, and a column without data is left out. |
 | `show_version` | `boolean` | `true` | Log a version banner to the browser console once on load. See [Advanced](#advanced). |
 | `debug` | `boolean` | `false` | Emit verbose `console.debug` logging for diagnostics. See [Advanced](#advanced). |
 
-Each content option is **saved per layout** — switching layouts never clears
-another layout's selection. Leaving an option unset uses its default; setting an
-empty list (`[]`) shows nothing.
+Each content option is **saved per layout**, so switching layouts never clears another layout's selection. Leaving an option unset uses its default; setting an empty list (`[]`) shows nothing.
 
 ## Manual mapping
 
@@ -88,20 +86,9 @@ While the sauna runs, the card's main area shows a live temperature graph in pla
 of the static current/target display. It has three phases, each controlled by the
 options above:
 
-- **Heat-up** (`show_heatup_graph`) — a rising curve toward the target while the
-  heater is on. With `show_heatup_forecast` (default on) the axis runs from the
-  session start to the estimated ready time, with a now marker, start/now/ready
-  clock times and a dashed straight forecast line. Early in a session (the first
-  quarter of the heater's `heat_up_time`) the heater's own warm-up time is used,
-  afterwards the live ETA; without `heat_up_time` there is no forecast for the
-  first 20 minutes. When the integration's learned `estimated_heat_up_time` sensor
-  has a value while the sauna heats, it wins outright: the forecast is now plus
-  its minutes, from the first minute. The card text and the graph use the same
-  rule. `heat_up_time` is a static device value, not a countdown.
-- **Cool-down** (`show_cooldown_graph`, `cooldown_target_temp`) — a falling curve
-  toward room temperature after the session ends.
-- **Whole session** (`cooldown_include_heatup`) — one two-tone arc: the orange
-  heat-up rising to the peak, then the blue cool-down falling.
+- **Heat-up** (`show_heatup_graph`): a rising curve toward the target while the heater is on. With `show_heatup_forecast` (default on) the axis runs from the session start to the estimated ready time, with a now marker, start/now/ready clock times and a dashed straight forecast line. Early in a session (the first quarter of the heater's `heat_up_time`) the heater's own warm-up time is used, afterwards the live ETA; without `heat_up_time` there is no forecast for the first 20 minutes. When the integration's learned `estimated_heat_up_time` sensor has a value while the sauna heats, it wins outright: the forecast is now plus its minutes, from the first minute. The card text and the graph use the same rule. `heat_up_time` is a static device value, not a countdown.
+- **Cool-down** (`show_cooldown_graph`, `cooldown_target_temp`): a falling curve toward room temperature after the session ends.
+- **Whole session** (`cooldown_include_heatup`): one two-tone arc, with the orange heat-up rising to the peak, then the blue cool-down falling.
 
 | Heat-up | Cool-down | Whole session |
 |:---:|:---:|:---:|
@@ -114,11 +101,9 @@ unit, for an exact baseline.
 
 ## Layouts
 
-- **`status-dashboard`** (default) — big current temperature, a target stepper, a
-  heating progress bar, a grid of tiles, control chips and a start/stop button.
-- **`compact`** — a single row of three slots, with an optional controls row.
-- **`thermostat-hero`** — a 270° temperature dial; the same controls and an
-  optional tile row below.
+- **`status-dashboard`** (default): big current temperature, a target stepper, a heating progress bar, a grid of tiles, control chips and a start/stop button.
+- **`compact`**: a single row of three slots, with an optional controls row.
+- **`thermostat-hero`**: a 270° temperature dial, with the same controls and an optional tile row below.
 
 ## Choosing what to show
 
@@ -251,7 +236,7 @@ The **statistics table** (`table: true`) compares months: one row per month with
 | Value | Shows |
 |-------|-------|
 | `power+temp` *(default)* | Temperature stepper + start/stop + chips. |
-| `none` | Display only — no stepper, start/stop or chips. |
+| `none` | Display only: no stepper, start/stop or chips. |
 | `power` | Start/stop button + control chips. |
 
 `buttons` picks which chips (power, light, fan, steamer) are shown, for example `buttons: [power, fan]`. Leave it out to show all of them, or give `[]` to show none. The start button, the stepper, presets and preheat stay, and no empty row is left when no chip remains.
@@ -267,10 +252,7 @@ The heater only accepts whole °C, so with Home Assistant in °F the target move
 
 ## Presets
 
-When the Harvia integration has **climate presets** configured (v2.8.0+), the
-card shows a chip per preset. Tapping one applies that preset's temperature and
-duration — it does **not** start the heater (matching the integration's
-explicit-control design). The active preset is highlighted.
+When the Harvia integration has **climate presets** configured (v2.8.0+), the card shows a chip per preset. Tapping one applies that preset's temperature and duration. It does **not** start the heater (matching the integration's explicit-control design). The active preset is highlighted.
 
 Presets are on by default; set `show_presets: false` to hide the chips. They never
 appear when the integration has no presets configured, so the option is a no-op
@@ -283,13 +265,8 @@ The integration's **smart preheat** (v2.8.0+) starts the heater so the sauna is
 ready by a time you choose, using a learned heat-up model. Set
 `show_preheat: true` to add the scheduling control:
 
-- **Not scheduled** — a "ready by" time picker with a **Schedule** button.
-  Editing the picker does not schedule the preheat; the chosen time is sent
-  to the integration (`harvia_sauna.ready_at`) only when the Schedule
-  button is used, and a past or incomplete selection is rejected.
-- **Scheduled** — the target time, the computed heater start, a note while the
-  heating model is still learning, and a **Cancel** button
-  (`harvia_sauna.cancel_preheat`).
+- **Not scheduled**: a "ready by" time picker with a **Schedule** button. Editing the picker does not schedule the preheat; the chosen time is sent to the integration (`harvia_sauna.ready_at`) only when the Schedule button is used, and a past or incomplete selection is rejected.
+- **Scheduled**: the target time, the computed heater start, a note while the heating model is still learning, and a **Cancel** button (`harvia_sauna.cancel_preheat`).
 
 It is off by default because it depends on the integration's preheat opt-in. When
 the integration doesn't expose the schedule entity, the control stays hidden even
@@ -307,20 +284,16 @@ when either:
 - the **door is open** - the card blocks the start, and a heater may refuse it
   too, depending on model and settings.
 
-In every non-`none` mode the status pill swaps its icon for a **lock** — a visual
-cue that reads without hover (no tooltip or banner); the start button also shows
-the reason ("door open" / "remote start not allowed") on hover. With neither a
-`remoteAllowed` entity nor a `door` sensor present nothing changes, so the default
-is safe — set `none` to opt out entirely.
+In every non-`none` mode the status pill swaps its icon for a **lock**, a visual cue that reads without hover (no tooltip or banner); the start button also shows the reason ("door open" / "remote start not allowed") on hover. With neither a `remoteAllowed` entity nor a `door` sensor present nothing changes, so the default is safe. Set `none` to opt out entirely.
 
 | Value | While a start is blocked |
 |-------|--------------------------|
 | `disable_start` *(default)* | Disable just the start button (faded). |
 | `compact` | Switch to the compact layout; start disabled. |
 | `compact_locked` | Switch to compact; all controls disabled. |
-| `hide_controls` | Remove the controls entirely — display-only. |
+| `hide_controls` | Remove the controls entirely, display-only. |
 | `lock` | Disable all controls (stepper, chips and start). |
-| `none` | Ignore — normal card. |
+| `none` | Ignore, normal card. |
 
 The `compact` modes use the card's `compact_slots` (falling back to the
 defaults). A tidier alternative to hiding the whole card with a conditional card.
@@ -338,7 +311,7 @@ defaults). A tidier alternative to hiding the whole card with a conditional card
 | `items` | `array` | `[status, current_temp, humidity]` | The values shown when `content: row`. |
 | `show_label` | `boolean` | `false` | Show each value's label. |
 | `label_position` | `string` | `right` | `right` or `below` (when `show_label`). |
-| `scale` | `number` | `1` | Overall size multiplier (any positive number; the editor slider offers 0.5–3). |
+| `scale` | `number` | `1` | Overall size multiplier (any positive number; the editor slider offers 0.5-3). |
 | `cost_entities` | `object` | *(none)* | Cost sensors by figure, as for the card. See [Costs](#costs). |
 | `session_entities` · `energy_entities` · `time_entities` · `average_period` | | | As for the card. |
 | `cost_currency` · `show_cost_currency` · `cost_decimals` | | | As for the card. |
