@@ -159,7 +159,7 @@ disappears without a word:
 - **Show another value that makes sense** (`alternative`): the remaining time
   tile shows the session length while the sauna is off. Where the item has no
   alternative, or the alternative has no value either, a dash is shown.
-- **Show a dash** (`dash`): the tile stays, with its usual name and `–`.
+- **Show a dash** (`dash`): the tile stays, with its usual name and a dash.
 - **Hide** (`hide`): the tile is left out, as before.
 
 ```yaml
