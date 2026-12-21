@@ -100,4 +100,14 @@ describe("i18n / locale coverage", () => {
       }
     }
   });
+
+  it("no locale text uses an em or en dash", () => {
+    // Text uses a colon, comma or period. The dash that stands for a missing
+    // value is rendered by the card itself and is not stored here.
+    for (const [code, data] of Object.entries({ en, sv, fi, de })) {
+      for (const [key, value] of Object.entries(data)) {
+        expect(value, `${code}.${key}`).not.toMatch(/[—–]/);
+      }
+    }
+  });
 });

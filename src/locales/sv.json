@@ -113,7 +113,7 @@
   "preheat.invalid": "Välj ett datum och en tid i framtiden.",
   "door.open": "Öppen",
   "door.closed": "Stängd",
-  "warn.cannot_start_door": "Kan inte starta – dörren är öppen",
+  "warn.cannot_start_door": "Kan inte starta: dörren är öppen",
   "warn.start_failed": "Kunde inte starta bastun",
   "warn.remote_not_allowed": "Fjärrstart är inte tillåten just nu",
   "common.on": "På",

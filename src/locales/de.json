@@ -113,7 +113,7 @@
   "preheat.invalid": "Wähle ein Datum und eine Uhrzeit in der Zukunft.",
   "door.open": "Offen",
   "door.closed": "Geschlossen",
-  "warn.cannot_start_door": "Kann nicht starten – die Tür ist offen",
+  "warn.cannot_start_door": "Kann nicht starten: die Tür ist offen",
   "warn.start_failed": "Start fehlgeschlagen",
   "warn.remote_not_allowed": "Fernstart ist derzeit nicht erlaubt",
   "common.on": "Ein",

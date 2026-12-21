@@ -1588,7 +1588,7 @@ describe("door open blocks start (reuses the remote-off treatment)", () => {
   it("door open + off: start disabled with the lock pill (default action)", async () => {
     const c = await mount(base, doorHass("off", "on"));
     expect(cta(c)!.disabled).toBe(true);
-    expect(cta(c)!.title).toBe("Can't start — the door is open");
+    expect(cta(c)!.title).toBe("Can't start: the door is open");
     expect(badgeIcon(c)).toBe("mdi:lock");
     document.body.removeChild(c);
   });
