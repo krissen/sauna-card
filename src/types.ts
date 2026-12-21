@@ -292,6 +292,10 @@ export interface SaunaCardConfig {
    * `status` tile item, the remote-off lock behaviour and the warnings are
    * unaffected. Default true. */
   show_status?: boolean;
+  /** Control chips to show (power, light, fan, steamer). Omitted: all of them,
+   * including any added later. Empty: none. The start button, the stepper,
+   * presets and preheat are unaffected. */
+  buttons?: string[];
   /** Show climate-preset chips when the thermostat exposes presets. Default on;
    * has no effect when the integration has no presets configured. */
   show_presets?: boolean;
