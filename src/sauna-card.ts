@@ -175,6 +175,12 @@ const PREHEAT_WAIT_MS = 30_000;
 // without a source never leaves a dash on an untouched card.
 type EmptyFallback = "alternative" | "hide" | "alternative-or-hide";
 
+/** What an empty row shows: another item, a dash, or nothing. */
+type EmptyOutcome =
+  | { kind: "alternative"; key: BadgeItemKey }
+  | { kind: "dash" }
+  | { kind: "hide" };
+
 function entityUnavailable(state: string | undefined): boolean {
   return state === undefined || UNAVAILABLE_STATES.has(state);
 }
@@ -2493,19 +2499,19 @@ export class SaunaCard extends LitElement {
   }
 
   /** A tile for a custom sensor: Home Assistant's formatted value, with the
-   * entry's name and icon. Hidden while the entity is missing/unavailable/
-   * unknown; text states and a real 0 are shown. */
+   * entry's name and icon. A missing/unavailable/unknown entity has no value:
+   * the row is dashed when asked for that and hidden otherwise; text states and
+   * a real 0 are shown. */
   private _customTile(
+    s: SaunaState,
     entry: CustomTile,
     choice: EmptyMode | undefined,
     fallback: EmptyFallback,
   ): TemplateResult | typeof nothing {
     const st = visibleEntityState(this.hass, entry.entity);
     if (!st) {
-      const mode = choice ?? fallback;
-      // A custom sensor has no alternative value: outside a dash request it
-      // is hidden, like the default list always did.
-      if (mode === "hide" || mode === "alternative-or-hide") return nothing;
+      const out = this._emptyOutcome(choice, fallback, this._displayState(s));
+      if (out.kind !== "dash") return nothing;
       return this._dashTile(
         entityDisplayName(this.hass, entry),
         entry.entity,
@@ -2530,6 +2536,30 @@ export class SaunaCard extends LitElement {
     );
   }
 
+  /** The one no-value rule for tiles and slots: the row's own choice, else the
+   * list's fallback. A catalog item shows its alternative when that has a
+   * value; the fallback that tries one hides when there is none, every other
+   * mode dashes. A custom sensor has no alternative to offer. */
+  private _emptyOutcome(
+    choice: EmptyMode | undefined,
+    fallback: EmptyFallback,
+    s: SaunaState,
+    key?: BadgeItemKey,
+  ): EmptyOutcome {
+    const mode = choice ?? fallback;
+    if (mode === "hide") return { kind: "hide" };
+    if (mode === "alternative" || mode === "alternative-or-hide") {
+      const ds = this._displayState(s);
+      const alt =
+        key === undefined ? undefined : BADGE_ITEMS[key].alternative?.(ds);
+      if (alt !== undefined && BADGE_ITEMS[alt].value(ds, this._t) !== null) {
+        return { kind: "alternative", key: alt };
+      }
+      if (mode === "alternative-or-hide") return { kind: "hide" };
+    }
+    return { kind: "dash" };
+  }
+
   /** A catalog tile, or what the row does instead when it has no value: its
    * alternative item, a dash under the same name, or nothing. */
   private _catalogTile(
@@ -2541,15 +2571,9 @@ export class SaunaCard extends LitElement {
     const def = BADGE_ITEMS[key];
     const ds = this._displayState(s);
     if (def.value(ds, this._t)) return this._itemTile(s, key);
-    const mode = choice ?? fallback;
-    if (mode === "hide") return nothing;
-    if (mode === "alternative" || mode === "alternative-or-hide") {
-      const alt = def.alternative?.(ds);
-      if (alt && BADGE_ITEMS[alt].value(ds, this._t)) {
-        return this._itemTile(s, alt);
-      }
-      if (mode === "alternative-or-hide") return nothing;
-    }
+    const out = this._emptyOutcome(choice, fallback, s, key);
+    if (out.kind === "hide") return nothing;
+    if (out.kind === "alternative") return this._itemTile(s, out.key);
     return this._dashTile(
       this._t(def.labelKey),
       this._miId(s, def.entityKey),
@@ -2591,7 +2615,7 @@ export class SaunaCard extends LitElement {
         ? this._catalogTile(s, parsed, undefined, fallback)
         : nothing;
     }
-    return this._customTile(parsed, parsed.empty, fallback);
+    return this._customTile(s, parsed, parsed.empty, fallback);
   }
 
   // ---- month table ----
@@ -3257,7 +3281,7 @@ export class SaunaCard extends LitElement {
         ? this._catalogSlot(s, parsed, undefined, fallback)
         : nothing;
     }
-    return this._customSlot(parsed, parsed.empty, fallback);
+    return this._customSlot(s, parsed, parsed.empty, fallback);
   }
 
   /** One catalog item in a compact slot, with the tiles' no-value rule. */
@@ -3271,13 +3295,11 @@ export class SaunaCard extends LitElement {
     const ds = this._displayState(s);
     const v = def.value(ds, this._t);
     if (v) return this._slotValue(s, key, v.text, v.unit);
-    const mode = choice ?? fallback;
-    if (mode === "hide") return nothing;
-    if (mode === "alternative" || mode === "alternative-or-hide") {
-      const alt = def.alternative?.(ds);
-      const altV = alt ? BADGE_ITEMS[alt].value(ds, this._t) : null;
-      if (alt && altV) return this._slotValue(s, alt, altV.text, altV.unit);
-      if (mode === "alternative-or-hide") return nothing;
+    const out = this._emptyOutcome(choice, fallback, s, key);
+    if (out.kind === "hide") return nothing;
+    if (out.kind === "alternative") {
+      const altV = BADGE_ITEMS[out.key].value(ds, this._t)!;
+      return this._slotValue(s, out.key, altV.text, altV.unit);
     }
     const inner = html`<ha-icon icon=${def.icon(ds)}></ha-icon>
       <span class="cval">—</span>
@@ -3320,14 +3342,15 @@ export class SaunaCard extends LitElement {
   /** A compact slot for a custom sensor, hidden while its entity is not
    * readable (or dashed, when the row asks for that). */
   private _customSlot(
+    s: SaunaState,
     entry: CustomTile,
     choice: EmptyMode | undefined,
     fallback: EmptyFallback,
   ): TemplateResult | typeof nothing {
     const st = visibleEntityState(this.hass, entry.entity);
     if (!st) {
-      const mode = choice ?? fallback;
-      if (mode === "hide" || mode === "alternative-or-hide") return nothing;
+      const out = this._emptyOutcome(choice, fallback, this._displayState(s));
+      if (out.kind !== "dash") return nothing;
       return this._readout(
         MI_TAG.span,
         "citem",
