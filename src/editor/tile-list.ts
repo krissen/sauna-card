@@ -155,8 +155,6 @@ export function renderTileList(o: TileListOptions): TemplateResult {
   const choosesEmpty = (entry: TileEntry): boolean =>
     isCustomTile(entry) || itemOf(entry) !== undefined;
 
-  /** What a row does without its own choice: the list's default, except that
-   * "alternative" is a dash for an item that has none. */
   /** Store an empty choice: the row's default is stored as nothing, so a
    * catalog row stays (or becomes) a plain string. */
   const withEmpty = (
@@ -192,10 +190,7 @@ export function renderTileList(o: TileListOptions): TemplateResult {
     const hasAlt = item !== undefined && itemHasAlternative(item);
     // What applies: an item without an alternative falls back to a dash, so
     // the selector shows that rather than an option it cannot offer.
-    const fallback = emptyModeFor(
-      o.defaultEmpty,
-      item !== undefined && itemHasAlternative(item),
-    );
+    const fallback = emptyModeFor(o.defaultEmpty, hasAlt);
     const shown = tileEntryEmpty(entry) ?? fallback;
     return html`<select
       class="empty"
