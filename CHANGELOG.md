@@ -40,7 +40,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   entity had confirmed it. The wait ends by itself: a late confirmation
   of the same request clears the warning that it was not confirmed, an
   unrelated state change leaves it, and a card that is detached and
-  re-attached no longer stays in the waiting state. Refs #74.
+  re-attached no longer stays in the waiting state. A missing or
+  unavailable schedule entity is never taken for an empty one. Refs #74.
 
 ### Changed
 - **Language corrections.** The Finnish and German texts are more idiomatic: the idle state is Toimeton, the last session is Viimeisin saunominen, the ETA reads Lämpenee, and German says Kostenposten, Ein/Aus, Stunden gesamt and hyphenated relay labels. Three unused translation keys were removed. Refs #56.

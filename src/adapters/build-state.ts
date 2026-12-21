@@ -47,6 +47,18 @@ export function str(
   return st.state;
 }
 
+/** Whether the next-session datetime answered. An unset datetime reads
+ * "unknown" (no schedule), while a missing entity, "unavailable" or a
+ * disconnected hass says nothing about the schedule. */
+function scheduleKnown(hass: Hass, entityId: string | undefined): boolean {
+  if (!entityId) return false;
+  const state = hass.states[entityId]?.state;
+  return (
+    state === "unknown" ||
+    (state !== undefined && !Number.isNaN(Date.parse(state)))
+  );
+}
+
 /** A numeric attribute of an entity (e.g. a climate entity's current_temperature). */
 export function attrNum(
   hass: Hass,
@@ -380,6 +392,7 @@ export function buildSaunaState(
     presetModes,
     activePreset,
     nextSessionIso: s("nextSession", e.nextSession),
+    nextSessionKnown: scheduleKnown(hass, e.nextSession),
     plannedStartIso: s("plannedStart", e.plannedStart),
     preheatCalibrated:
       e.plannedStart !== undefined

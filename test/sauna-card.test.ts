@@ -2738,6 +2738,251 @@ describe("smart preheat request outcomes", () => {
   });
 });
 
+// The matrix: action (Schedule, Cancel) x mode (waiting, after the timeout) x
+// what the next-session entity reports (a schedule, unknown, unavailable,
+// missing). Only the result the action asked for, and only from a readable
+// entity, is ever acknowledged: "no schedule" and "cannot tell" differ.
+describe("smart preheat x entity reading", () => {
+  const SCHEDULED = "2099-06-15 19:45:00";
+  // The same instant as the input writes it.
+  const REQUESTED = "2099-06-15T19:45";
+  const UNCONFIRMED = "No confirmation from the sauna yet";
+  const READINGS = ["schedule", "unknown", "unavailable", "missing"] as const;
+  type Reading = (typeof READINGS)[number];
+  type Action = "schedule" | "cancel";
+
+  // What each action accepts as its confirmation.
+  const ACKED: Record<Action, Record<Reading, boolean>> = {
+    schedule: {
+      schedule: true,
+      unknown: false,
+      unavailable: false,
+      missing: false,
+    },
+    cancel: {
+      schedule: false,
+      unknown: true,
+      unavailable: false,
+      missing: false,
+    },
+  };
+
+  let card: SaunaCard | undefined;
+  let callService: ReturnType<typeof vi.fn>;
+  let errors: { mockRestore: () => void };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    card?.remove();
+    card = undefined;
+    errors.mockRestore();
+    vi.useRealTimers();
+  });
+
+  async function setup(scheduled: boolean): Promise<void> {
+    callService = vi.fn().mockResolvedValue(undefined);
+    const hass = graphHass("off", "off", 25, { callService });
+    hass.locale = { language: "en" };
+    hass.entities = {
+      ...hass.entities,
+      "datetime.next_session": {
+        entity_id: "datetime.next_session",
+        platform: "harvia_sauna",
+        translation_key: "next_session",
+        device_id: "d1",
+      },
+    };
+    hass.states["datetime.next_session"] = {
+      entity_id: "datetime.next_session",
+      state: scheduled ? SCHEDULED : "unknown",
+      attributes: {},
+    };
+    card = new SaunaCard();
+    card.setConfig({
+      device_id: "d1",
+      show_preheat: true,
+      show_version: false,
+    });
+    card.hass = hass;
+    document.body.appendChild(card);
+    await card.updateComplete;
+  }
+
+  const $ = <E extends Element>(selector: string): E | null =>
+    card!.shadowRoot!.querySelector<E>(selector);
+  const input = () =>
+    $<HTMLInputElement>('.preheat input[type="datetime-local"]');
+  const submit = () =>
+    $<HTMLButtonElement>('.preheat form button[type="submit"]');
+  const cancel = () => $<HTMLButtonElement>(".preheat button.cancel");
+  const head = () =>
+    $<HTMLElement>(".preheat-head")?.textContent?.replace(/\s+/g, " ").trim() ??
+    "";
+  const warn = () =>
+    $<HTMLElement>(".preheat .warn")?.textContent?.trim() ?? null;
+
+  async function flush(): Promise<void> {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    await card!.updateComplete;
+    await card!.updateComplete;
+  }
+
+  async function start(action: Action): Promise<void> {
+    if (action === "schedule") {
+      const field = input()!;
+      field.value = REQUESTED;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await card!.updateComplete;
+      field
+        .closest("form")!
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+    } else {
+      cancel()!.click();
+    }
+    await flush();
+  }
+
+  /** Make the next-session entity report one of the readings. */
+  async function read(reading: Reading): Promise<void> {
+    const states = card!.hass!.states;
+    if (reading === "missing") {
+      delete states["datetime.next_session"];
+    } else {
+      const entity = states["datetime.next_session"] ?? {
+        entity_id: "datetime.next_session",
+        attributes: {},
+      };
+      entity.state = reading === "schedule" ? SCHEDULED : reading;
+      states["datetime.next_session"] = entity;
+    }
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    await card!.updateComplete;
+  }
+
+  function expectPending(action: Action): void {
+    if (action === "schedule") {
+      expect(submit()).not.toBeNull();
+      expect(submit()!.textContent).toContain("Scheduling…");
+      expect(submit()!.disabled).toBe(true);
+      expect(input()!.disabled).toBe(true);
+    } else {
+      expect(cancel()).not.toBeNull();
+      expect(cancel()!.textContent).toContain("Cancelling…");
+      expect(cancel()!.disabled).toBe(true);
+    }
+    expect(warn()).toBeNull();
+  }
+
+  function expectAcknowledged(action: Action): void {
+    expect(warn()).toBeNull();
+    if (action === "schedule") {
+      // The entity reported the requested time: the schedule is shown.
+      expect(submit()).toBeNull();
+      expect(cancel()).not.toBeNull();
+      expect(cancel()!.disabled).toBe(false);
+    } else {
+      // The entity is readable with no schedule: the form is back.
+      expect(cancel()).toBeNull();
+      expect(input()).not.toBeNull();
+    }
+  }
+
+  for (const action of ["schedule", "cancel"] as const) {
+    for (const mode of ["waiting", "after the timeout"] as const) {
+      for (const reading of READINGS) {
+        it(`${action} x ${mode} x ${reading}`, async () => {
+          await setup(action === "cancel");
+          await start(action);
+          expectPending(action);
+          if (mode === "after the timeout") {
+            vi.advanceTimersByTime(8000);
+            await card!.updateComplete;
+            await card!.updateComplete;
+            expect(warn()).toBe(UNCONFIRMED);
+          }
+          await read(reading);
+          if (ACKED[action][reading]) {
+            expectAcknowledged(action);
+          } else if (mode === "waiting") {
+            expectPending(action);
+          } else {
+            expect(warn()).toBe(UNCONFIRMED);
+          }
+        });
+      }
+    }
+  }
+
+  it("acknowledges a cancel when the entity comes back without a schedule", async () => {
+    await setup(true);
+    await start("cancel");
+    expectPending("cancel");
+    // Contact is lost: that says nothing about the cancel.
+    await read("unavailable");
+    expectPending("cancel");
+    vi.advanceTimersByTime(8000);
+    await card!.updateComplete;
+    await card!.updateComplete;
+    expect(warn()).toBe(UNCONFIRMED);
+    // Still gone: the warning stays.
+    await read("missing");
+    expect(warn()).toBe(UNCONFIRMED);
+    // The entity returns with no schedule: now the cancel is confirmed.
+    await read("unknown");
+    expect(warn()).toBeNull();
+    expect(cancel()).toBeNull();
+    expect(input()).not.toBeNull();
+  });
+
+  it("does not offer Schedule while the next-session entity cannot be read", async () => {
+    await setup(false);
+    // Readable but empty: the form is usable.
+    expect(input()!.disabled).toBe(false);
+    expect(head()).not.toContain("Unavailable");
+    // Type a time first, so the submit would be enabled if it were offered.
+    const field = input()!;
+    field.value = REQUESTED;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await card!.updateComplete;
+    expect(submit()!.disabled).toBe(false);
+    // Unavailable: the form is disabled and says so, and a submit dispatched
+    // anyway does not reach the service.
+    card!.hass!.states["datetime.next_session"].state = "unavailable";
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    expect(input()!.disabled).toBe(true);
+    expect(submit()!.disabled).toBe(true);
+    expect(head()).toContain("Unavailable");
+    input()!
+      .closest("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await flush();
+    expect(callService).not.toHaveBeenCalled();
+    // Missing entity: the same.
+    delete card!.hass!.states["datetime.next_session"];
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    expect(submit()!.disabled).toBe(true);
+    // Readable again with no schedule: the form comes back.
+    card!.hass!.states["datetime.next_session"] = {
+      entity_id: "datetime.next_session",
+      state: "unknown",
+      attributes: {},
+    };
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    expect(input()!.disabled).toBe(false);
+    expect(submit()!.disabled).toBe(false);
+  });
+});
+
 describe("show_main", () => {
   // Every part the main area owns; none may render when it is hidden.
   const MAIN_SELECTORS = [

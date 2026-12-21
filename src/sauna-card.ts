@@ -939,7 +939,10 @@ export class SaunaCard extends LitElement {
       !this.hass ||
       this._controlsLocked(s) ||
       this._preheatPending !== undefined ||
-      s.nextSessionIso
+      // A schedule, or a reading that cannot tell: never assume "nothing
+      // scheduled" from an unavailable or missing entity.
+      s.nextSessionIso !== undefined ||
+      s.nextSessionKnown !== true
     )
       return;
 
@@ -1056,14 +1059,9 @@ export class SaunaCard extends LitElement {
    * requested instant. Another future schedule may be shown, but it never
    * counts as a successful wait. */
   private _settlePreheat(s: SaunaState): void {
-    const current = s.nextSessionIso;
     if (this._preheatPending !== undefined) {
       if (
-        this._preheatConfirmed(
-          this._preheatPending,
-          this._preheatRequested,
-          current,
-        )
+        this._preheatConfirmed(this._preheatPending, this._preheatRequested, s)
       ) {
         this._clearPreheatPending();
         this._preheatDraft = "";
@@ -1074,7 +1072,7 @@ export class SaunaCard extends LitElement {
     // clears its warning.
     const awaiting = this._preheatAwaiting;
     if (awaiting === undefined) return;
-    if (this._preheatConfirmed(awaiting.action, awaiting.requested, current)) {
+    if (this._preheatConfirmed(awaiting.action, awaiting.requested, s)) {
       this._preheatAwaiting = undefined;
       this._preheatError = undefined;
       // Settled late or in time, the draft is done: the form comes back empty.
@@ -1086,9 +1084,14 @@ export class SaunaCard extends LitElement {
   private _preheatConfirmed(
     action: "schedule" | "cancel",
     requested: string | undefined,
-    current: string | undefined,
+    s: SaunaState,
   ): boolean {
-    if (action === "cancel") return current === undefined;
+    const current = s.nextSessionIso;
+    if (action === "cancel") {
+      // Only a readable entity with no schedule confirms a cancel; a missing
+      // or unavailable one says nothing.
+      return s.nextSessionKnown === true && current === undefined;
+    }
     const instant = this._instantOf(requested);
     return (
       instant !== undefined &&
@@ -2313,11 +2316,14 @@ export class SaunaCard extends LitElement {
   private _preheat(s: SaunaState): TemplateResult {
     const locked = this._controlsLocked(s);
     const pending = this._preheatPending;
-    // Only the entity confirms a schedule. While a request waits, the form
-    // shows it as pending (its button and field disabled), never the requested
-    // time as if it were already scheduled.
+    // Only the entity confirms a schedule, and only a readable entity says
+    // there is none. While a request waits, the form shows it as pending (its
+    // button and field disabled), never the requested time as if it were
+    // already scheduled.
     const scheduledIso = s.nextSessionIso;
     const scheduled = !!scheduledIso;
+    const known = s.nextSessionKnown === true;
+    const blocked = locked || pending !== undefined || !known;
     const fmt = (iso?: string): string => {
       if (!iso) return "";
       const d = new Date(iso);
@@ -2329,22 +2335,30 @@ export class SaunaCard extends LitElement {
       <div class="preheat-head">
         <ha-icon icon="mdi:clock-start"></ha-icon>
         <span>${this._t("preheat.title")}</span>
+        ${!scheduled && !known
+          ? html`<span class="preheat-cal"
+              >${this._t("common.unavailable")}</span
+            >`
+          : nothing}
       </div>
-      ${scheduled
+      ${scheduled || pending === "cancel"
         ? html`<div class="preheat-info">
-            <span
-              >${this._t("label.preheat_ready_by")}: ${fmt(scheduledIso)}</span
-            >
-            ${s.plannedStartIso
+            ${scheduled
               ? html`<span
-                  >${this._t("label.preheat_starts")}:
-                  ${fmt(s.plannedStartIso)}</span
-                >`
-              : nothing}
-            ${s.preheatCalibrated === false
-              ? html`<span class="preheat-cal"
-                  >${this._t("label.preheat_calibrating")}</span
-                >`
+                    >${this._t("label.preheat_ready_by")}:
+                    ${fmt(scheduledIso)}</span
+                  >
+                  ${s.plannedStartIso
+                    ? html`<span
+                        >${this._t("label.preheat_starts")}:
+                        ${fmt(s.plannedStartIso)}</span
+                      >`
+                    : nothing}
+                  ${s.preheatCalibrated === false
+                    ? html`<span class="preheat-cal"
+                        >${this._t("label.preheat_calibrating")}</span
+                      >`
+                    : nothing}`
               : nothing}
             <button
               type="button"
@@ -2365,7 +2379,7 @@ export class SaunaCard extends LitElement {
               type="datetime-local"
               required
               .value=${this._preheatDraft}
-              ?disabled=${locked || pending !== undefined}
+              ?disabled=${blocked}
               aria-label=${this._t("label.preheat_ready_by")}
               @input=${this._onPreheatInput}
               @change=${this._onPreheatInput}
@@ -2373,9 +2387,7 @@ export class SaunaCard extends LitElement {
             <button
               type="submit"
               class="btn"
-              ?disabled=${locked ||
-              pending !== undefined ||
-              !this._preheatDraft}
+              ?disabled=${blocked || !this._preheatDraft}
             >
               ${pending === "schedule"
                 ? this._t("action.scheduling_preheat")
