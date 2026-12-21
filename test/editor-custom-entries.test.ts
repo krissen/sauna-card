@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { SaunaCardEditor } from "../src/sauna-card-editor";
 import { SaunaBadgeEditor } from "../src/sauna-badge-editor";
+import { DEFAULT_ITEMS } from "../src/sauna-badge";
 import type { Hass, SaunaBadgeConfig, SaunaCardConfig } from "../src/types";
 import {
   addFormRoot,
@@ -43,10 +44,18 @@ function collect(editor: AnyEditor): unknown[] {
   return out;
 }
 
-const listOf = (kind: "card" | "badge", cfg: unknown): unknown[] =>
-  kind === "card"
-    ? ((cfg as SaunaCardConfig).dashboard_tiles ?? [])
-    : ((cfg as SaunaBadgeConfig).items ?? []);
+// An empty badge row shows (and so keeps) the badge's default values; the
+// entries under test follow them.
+const START = { card: [], badge: DEFAULT_ITEMS } as const;
+
+const listOf = (kind: "card" | "badge", cfg: unknown): unknown[] => {
+  const list =
+    kind === "card"
+      ? ((cfg as SaunaCardConfig).dashboard_tiles ?? [])
+      : ((cfg as SaunaBadgeConfig).items ?? []);
+  expect(list.slice(0, START[kind].length)).toEqual(START[kind]);
+  return list.slice(START[kind].length);
+};
 
 const pickerOf = (editor: AnyEditor): { value?: string } =>
   addFormRoot(editor).querySelector(

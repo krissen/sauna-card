@@ -738,15 +738,23 @@ describe("sauna-card-editor tile icons toggle", () => {
     editor.addEventListener("config-changed", (e) =>
       emitted.push((e as CustomEvent).detail.config),
     );
-    const box = editor.shadowRoot!.querySelector(
-      ".tile-icons input",
-    ) as HTMLInputElement;
-    expect(box).toBeTruthy();
-    box.checked = true;
-    box.dispatchEvent(new Event("change"));
+    // The switch is an ha-form boolean in the content panel.
+    const form = [...editor.shadowRoot!.querySelectorAll("ha-form")].find((f) =>
+      (f as unknown as { schema: { name: string }[] }).schema.some(
+        (s) => s.name === "show_tile_icons",
+      ),
+    ) as unknown as HTMLElement & { data: Record<string, unknown> };
+    expect(form).toBeTruthy();
+    expect(form.data.show_tile_icons).toBe(false);
+    const toggle = (on: boolean): boolean =>
+      form.dispatchEvent(
+        new CustomEvent("value-changed", {
+          detail: { value: { ...form.data, show_tile_icons: on } },
+        }),
+      );
+    toggle(true);
     expect(emitted.at(-1)!.show_tile_icons).toBe(true);
-    box.checked = false;
-    box.dispatchEvent(new Event("change"));
+    toggle(false);
     expect("show_tile_icons" in emitted.at(-1)!).toBe(false);
     document.body.removeChild(editor);
   });
