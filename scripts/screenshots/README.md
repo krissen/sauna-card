@@ -15,9 +15,9 @@ tmp/.venv/bin/playwright install chromium
 ## Auth
 
 `capture_docs.py` shoots authenticated dashboard views, so it needs a hass-test
-long-lived token (the dedicated `bot` user), injected into `localStorage` —
-**never committed**. `capture_editors.py` loads the public `/local/` bundle and
-needs **no** token.
+long-lived token (the dedicated `bot` user), injected into `localStorage`, and
+**never committed**. `capture_editors.py` needs no token and no Home Assistant
+at all: it serves the built bundle itself.
 
 ```bash
 export HASS_TOKEN=$(cat tmp/.ha_token)   # or paste the token; capture_docs only
@@ -31,8 +31,7 @@ Configs live under `docs/screenshots/fixtures/` so the image set is reproducible
 
 - `cards.json` — one card per layout/feature (`name` → config); shot by index.
 - `badges.json` — the badge-variant row.
-- `editors.json` — the card editor config. (The badge editor is plain `ha-form`,
-  which needs real Home Assistant, so it isn't shot from the standalone page.)
+- `editors.json`: the card and badge editor configs.
 - `diy_sauna.yaml` — a self-contained Home Assistant package of helper entities
   (input_number / input_boolean, template switches/sensors/binary_sensors and a
   `generic_thermostat`) that simulates a DIY / non-Harvia sauna. Drop it into
@@ -50,12 +49,17 @@ tmp/.venv/bin/python scripts/screenshots/capture_docs.py            # setup + re
 tmp/.venv/bin/python scripts/screenshots/capture_docs.py --no-setup # shoot only
 ```
 
-`capture_editors.py` shoots the visual editors from a standalone same-origin page
-(so HA's SPA can't wipe the injected element); the editor's own configurable
-sections render, while the standard `ha-form` fields appear above them in real HA:
+`capture_editors.py` shoots the card and badge editors from `dist/sauna-card.js`
+(run `npm run build` first) on a standalone page served from Playwright routes;
+every other request is cut off, so it never reaches a Home Assistant instance.
+`ha_stubs.js` stands in for `ha-form`, `ha-expansion-panel`, `ha-entity-picker`
+and `ha-icon`: the stubs copy HA's layout and spacing, so the whole editor shows,
+but the fields only look like HA's own. `--states` shoots each editor folded (as
+it opens) and unfolded (every panel open), for before/after comparisons:
 
 ```bash
 tmp/.venv/bin/python scripts/screenshots/capture_editors.py
+tmp/.venv/bin/python scripts/screenshots/capture_editors.py --states --out DIR --prefix before_
 ```
 
 `capture_manual.py` shoots the **manual adapter** cards from the `Manual / DIY`
