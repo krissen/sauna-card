@@ -201,22 +201,31 @@ export function cooldownAnchorOnStop(
 export const DEFAULT_COOLDOWN_TARGET = 25;
 
 /**
- * Whether an off sauna is still cooling down: off, and above the limit the
- * cooldown graph uses. The open window's baseline wins (and ends at the 24h
- * cap); without one, as after a reload or in the badge, the configured target
- * or the default stands in, as in the card's reconstruction. Independent of
- * whether a graph is shown. An unknown temperature is not cooling.
+ * Whether an off sauna is still cooling down: off, above the limit the cooldown
+ * graph uses, and within the window's 24h cap. The open window's baseline and
+ * start win; without one (the badge, a reloaded card, no graph) the configured
+ * target or the default stands in, as in the card's reconstruction, and the cap
+ * counts from `offSince`, when the power switch last changed. A restart of Home
+ * Assistant resets that to the restart, which at worst keeps "cooling down"
+ * for up to a day after it: acceptable. An unknown start or temperature is not
+ * cooling, so a room warmer than the limit cannot show it forever.
  */
 export function isCooling(
   status: SaunaStatus,
   currentTemp: number | undefined,
   targetC: number | undefined,
   anchor: CooldownAnchor | undefined,
+  offSince: number | undefined,
   now: number,
 ): boolean {
-  if (status !== "off" || currentTemp === undefined) return false;
-  if (anchor) return !isCooldownExpired(anchor, currentTemp, now);
-  return currentTemp > (targetC ?? DEFAULT_COOLDOWN_TARGET);
+  const since = anchor?.startedAt ?? offSince;
+  if (status !== "off" || currentTemp === undefined || since === undefined) {
+    return false;
+  }
+  if (now - since > COOLDOWN_MAX_MS) return false;
+  return (
+    currentTemp > (anchor?.baselineTemp ?? targetC ?? DEFAULT_COOLDOWN_TARGET)
+  );
 }
 
 /** True once a cooldown window should close: back to baseline, or aged out. */

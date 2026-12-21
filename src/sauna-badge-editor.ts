@@ -7,6 +7,7 @@ import type {
   SaunaBadgeConfig,
   TileEntry,
 } from "./types";
+import { hassTempUnit } from "./utils/temperature";
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
 import { AVERAGE_PERIOD_CHOICES, averageKeyOfItem } from "./utils/averages";
@@ -72,6 +73,7 @@ const LABEL_KEY: Record<string, string> = {
   include_heat_up: "editor.include_heat_up",
   label_position: "editor.label_position",
   scale: "editor.scale",
+  cooldown_target_temp: "editor.cooldown_target_temp",
   cost_currency: "editor.cost_currency",
   show_cost_currency: "editor.show_cost_currency",
   cost_decimals: "editor.cost_decimals",
@@ -108,7 +110,13 @@ const PANELS: ReadonlyArray<{
     id: "appearance",
     titleKey: "editor.visual",
     icon: "mdi:palette-outline",
-    fields: ["visual", "show_label", "label_position", "scale"],
+    fields: [
+      "visual",
+      "show_label",
+      "label_position",
+      "scale",
+      "cooldown_target_temp",
+    ],
   },
   {
     id: "costs",
@@ -237,6 +245,16 @@ export class SaunaBadgeEditor extends LitElement {
     schema.push({
       name: "scale",
       selector: { number: { min: 0.5, max: 3, step: 0.1, mode: "slider" } },
+    });
+    schema.push({
+      name: "cooldown_target_temp",
+      selector: {
+        number: {
+          mode: "box",
+          step: 1,
+          unit_of_measurement: hassTempUnit(this.hass),
+        },
+      },
     });
     if (this._hasAverageItem()) {
       schema.push({

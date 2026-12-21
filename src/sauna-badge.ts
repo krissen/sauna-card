@@ -23,6 +23,7 @@ import type {
 } from "./types";
 import { pickIntegration } from "./adapter-registry";
 import { isCooling } from "./graph-phase";
+import { lastChangedAt } from "./utils/history";
 import { hassTempUnit, toCelsius } from "./utils/temperature";
 import {
   STATUS_ICON,
@@ -723,6 +724,7 @@ export class SaunaBadge extends LitElement {
         s.currentTemp,
         this._cooldownTargetC(),
         undefined,
+        lastChangedAt(this.hass, s.entities.power),
         Date.now(),
       ),
       averages: this._averages.snapshot,

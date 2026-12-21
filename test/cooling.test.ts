@@ -22,7 +22,15 @@ const REG: Record<string, [string, string]> = {
   "number.session_length": ["harvia_sauna", "on_time"],
 };
 
-function makeHass(power: "on" | "off", temp: number): Hass {
+// The power switch's last change, this long ago; null leaves it out.
+const MIN = 60_000;
+const MAX_AGE = 24 * 3600_000;
+
+function makeHass(
+  power: "on" | "off",
+  temp: number,
+  age: number | null = MIN,
+): Hass {
   const entities: Record<string, HassRegistryEntry> = {};
   for (const [id, [platform, translation_key]] of Object.entries(REG)) {
     entities[id] = {
@@ -39,7 +47,12 @@ function makeHass(power: "on" | "off", temp: number): Hass {
   });
   return {
     states: {
-      "switch.power": st("switch.power", power),
+      "switch.power": {
+        ...st("switch.power", power),
+        ...(age === null
+          ? {}
+          : { last_changed: new Date(Date.now() - age).toISOString() }),
+      },
       "sensor.temp": st("sensor.temp", String(temp)),
       "number.session_length": st("number.session_length", "40"),
     },
@@ -73,8 +86,9 @@ async function read(
   limit: Limit,
   power: "on" | "off",
   temp: number,
+  age: number | null = MIN,
 ): Promise<string> {
-  const h = makeHass(power, temp);
+  const h = makeHass(power, temp, age);
   const cfg = limit === "config" ? { cooldown_target_temp: 40 } : {};
   if (surface === "badge") {
     const el = new SaunaBadge();
@@ -146,6 +160,29 @@ describe("cooling down status", () => {
     }
   }
 
+  // Time since the switch went off: just now, just under the cap, over it, unknown.
+  // A warm room above the limit is the over-cap and unknown rows.
+  for (const surface of ["header", "tile", "badge"] as Surface[]) {
+    for (const limit of ["config", "default"] as Limit[]) {
+      const hot = LIMIT[limit] + 5;
+      for (const [name, age, cooling] of [
+        ["just now", MIN, true],
+        ["just under the cap", MAX_AGE - 5 * MIN, true],
+        ["over the cap", MAX_AGE + 5 * MIN, false],
+        ["unknown", null, false],
+      ] as const) {
+        it(`off ${name}, above the ${limit} limit, ${surface}`, async () => {
+          const text = await read(surface, limit, "off", hot, age);
+          if (cooling) expect(text).toContain(COOLING);
+          else {
+            expect(text).not.toContain(COOLING);
+            expect(text).toContain("Off");
+          }
+        });
+      }
+    }
+  }
+
   it("does not depend on the graph being shown", async () => {
     const card = new SaunaCard();
     card.setConfig({
@@ -210,9 +247,11 @@ describe("cooling down status", () => {
 
   it("isCooling: an expired window and an unknown temperature are not cooling", () => {
     const a = { startedAt: 0, baselineTemp: 25 };
-    expect(isCooling("off", 60, undefined, a, 1000)).toBe(true);
-    expect(isCooling("off", 60, undefined, a, 25 * 3600_000)).toBe(false);
-    expect(isCooling("off", undefined, undefined, undefined, 0)).toBe(false);
-    expect(isCooling("unknown", 60, undefined, undefined, 0)).toBe(false);
+    expect(isCooling("off", 60, undefined, a, undefined, 1000)).toBe(true);
+    expect(isCooling("off", 60, undefined, a, undefined, 25 * 3600_000)).toBe(
+      false,
+    );
+    expect(isCooling("off", undefined, undefined, undefined, 0, 0)).toBe(false);
+    expect(isCooling("unknown", 60, undefined, undefined, 0, 0)).toBe(false);
   });
 });
