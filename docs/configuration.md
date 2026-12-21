@@ -99,6 +99,16 @@ box (falling toward ~25 °C / 77 °F when the room temperature isn't known). Set
 `cooldown_target_temp` to your actual room temperature, in Home Assistant's
 unit, for an exact baseline.
 
+The status follows the same limit. When the sauna has been turned off but is
+still above it, the status badge, the `status` tile and the badge show **Cooling
+down** in the cool-down graph's colour, then **Off** once it has cooled. The
+sauna counts as off meanwhile: controls, the start button and the remaining-time
+fallback behave as before. This works without the graph (`show_cooldown_graph:
+false`) and after a page reload. Without a running card to remember the session
+(the badge, or a reloaded card) the limit is `cooldown_target_temp`, else 25 °C
+(77 °F), so a room that stays warmer than that keeps showing Cooling down until
+`cooldown_target_temp` is set above the room temperature.
+
 ## Layouts
 
 - **`status-dashboard`** (default): big current temperature, a target stepper, a heating progress bar, a grid of tiles, control chips and a start/stop button.
@@ -310,6 +320,7 @@ defaults). A tidier alternative to hiding the whole card with a conditional card
 | `single_item` | entry | `current_temp` | The value shown when `content: single` (an item key or a custom sensor). |
 | `items` | `array` | `[status, current_temp, humidity]` | The values shown when `content: row`. |
 | `show_label` | `boolean` | `false` | Show each value's label. |
+| `cooldown_target_temp` | `number` | *(25 °C)* | Temperature, in Home Assistant's unit, below which an off sauna shows Off instead of Cooling down, as for the card. YAML only. |
 | `label_position` | `string` | `right` | `right` or `below` (when `show_label`). |
 | `scale` | `number` | `1` | Overall size multiplier (any positive number; the editor slider offers 0.5-3). |
 | `cost_entities` | `object` | *(none)* | Cost sensors by figure, as for the card. See [Costs](#costs). |
