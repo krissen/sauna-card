@@ -10,7 +10,7 @@ import type {
   HassEntityState,
   TileEntry,
 } from "../types";
-import { itemHasAlternative } from "../status";
+import { isBadgeItemKey, itemHasAlternative } from "../status";
 
 /** States that hide an entity everywhere (a missing entity hides too). */
 const HIDDEN_STATES = new Set(["unavailable", "unknown"]);
@@ -162,6 +162,11 @@ export function validateTileEntry(
   if (item !== undefined) {
     if (typeof item !== "string" || !item) {
       throw new Error(`${prefix}: "${where}.item" must be a non-empty string`);
+    }
+    if (!isBadgeItemKey(item)) {
+      throw new Error(
+        `${prefix}: "${where}.item" is not a catalog item: "${item}"`,
+      );
     }
   } else {
     if (typeof entity !== "string" || !entity) {

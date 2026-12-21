@@ -488,6 +488,51 @@ describe("the editor's empty choice", () => {
     expect(emptySelect(editor)!.value).toBe("dash");
   });
 
+  it("keeps a special or unknown string row as a plain value", async () => {
+    for (const value of ["name", "none", "not_a_key"] as const) {
+      const { editor, emitted } = await mountEditor({
+        layout: "compact",
+        compact_slots: { mid: value },
+      });
+      const mid = editor.shadowRoot!.querySelectorAll(".slotrow")[1]!;
+      if (value === "none") {
+        // "none" is an empty slot: no row at all.
+        expect(mid.querySelector(".row")).toBeNull();
+        continue;
+      }
+      const row = mid.querySelector(".row")!;
+      const label =
+        value === "name" ? "Device name" : value === "not_a_key" ? value : "";
+      expect(norm(row.querySelector(".name")?.textContent)).toBe(label);
+      // No no-value selector: a non-catalog row has nothing to choose.
+      expect(row.querySelector("select.empty")).toBeNull();
+      // Saving replaces it with a catalog string, never an object.
+      const add = mid.querySelector<HTMLSelectElement>("select.add")!;
+      add.value = "humidity";
+      add.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(emitted.at(-1)!.compact_slots).toEqual({ mid: "humidity" });
+    }
+  });
+
+  it("rejects an object row naming a value that is not a catalog item", () => {
+    const card = new SaunaCard();
+    for (const item of ["name", "none", "not_a_key"]) {
+      expect(() =>
+        card.setConfig({
+          type: "custom:sauna-card",
+          dashboard_tiles: [{ item }],
+        }),
+      ).toThrow(/catalog/);
+    }
+    const badge = new SaunaBadge();
+    expect(() =>
+      badge.setConfig({
+        type: "custom:sauna-badge",
+        single_item: { item: "name" },
+      } as unknown as SaunaBadgeConfig),
+    ).toThrow(/catalog/);
+  });
+
   it("does not save the default list just by opening the editor", async () => {
     const { editor, emitted } = await mountEditor({});
     expect(emitted).toEqual([]);

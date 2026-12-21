@@ -144,6 +144,16 @@ export function renderTileList(o: TileListOptions): TemplateResult {
     return isBadgeItemKey(key) ? key : undefined;
   };
 
+  /** A string row's label: a special value's own label, else the catalog
+   * label, else the key itself. */
+  const labelFor = (value: string): string =>
+    o.specials?.find((s) => s.value === value)?.label ?? labelOf(value, lang);
+
+  /** Whether a row has a no-value choice at all: a catalog item or a custom
+   * sensor. A special value ("name", "none") or an unknown key has none. */
+  const choosesEmpty = (entry: TileEntry): boolean =>
+    isCustomTile(entry) || itemOf(entry) !== undefined;
+
   /** What a row does without its own choice: the list's default, except that
    * "alternative" is a dash for an item that has none. */
   const defaultEmptyFor = (item: BadgeItemKey | undefined): EmptyMode => {
@@ -169,6 +179,9 @@ export function renderTileList(o: TileListOptions): TemplateResult {
       return empty === undefined ? entry.item : { ...entry, empty };
     }
     if (typeof entry === "string") {
+      // Only a catalog item can carry the object form; a special value or an
+      // unknown key stays the plain string it was.
+      if (itemOf(entry) === undefined) return entry;
       return empty === undefined ? entry : { item: entry, empty };
     }
     const next = { ...entry };
@@ -184,7 +197,7 @@ export function renderTileList(o: TileListOptions): TemplateResult {
     entry: TileEntry,
     i: number,
   ): TemplateResult | typeof nothing => {
-    if (o.defaultEmpty === undefined) return nothing;
+    if (o.defaultEmpty === undefined || !choosesEmpty(entry)) return nothing;
     const item = itemOf(entry);
     const hasAlt = item !== undefined && itemHasAlternative(item);
     // What applies: an item without an alternative falls back to a dash, so
@@ -267,7 +280,13 @@ export function renderTileList(o: TileListOptions): TemplateResult {
             icon=${BADGE_ITEMS[item].icon(ICON_STATE)}
           ></ha-icon>`
         : nothing}
-      <span class="name">${item !== undefined ? labelOf(item, lang) : ""}</span>
+      <span class="name"
+        >${typeof entry === "string"
+          ? labelFor(entry)
+          : item !== undefined
+            ? labelOf(item, lang)
+            : ""}</span
+      >
       ${emptySelect(entry, i)} ${buttons(i)}
     </div>`;
   };

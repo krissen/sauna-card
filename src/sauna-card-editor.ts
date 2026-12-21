@@ -130,7 +130,8 @@ const CONTENT_CONFIG_KEYS = [
  */
 function pinnedEmpty(entry: TileEntry): TileEntry {
   const item = tileItemKey(entry);
-  if (item !== undefined && itemHasAlternative(item)) return entry;
+  if (item === undefined || !isBadgeItemKey(item)) return entry;
+  if (itemHasAlternative(item)) return entry;
   if (typeof entry === "string") return { item: entry, empty: "hide" };
   if (isCatalogTile(entry)) {
     return entry.empty === undefined ? { ...entry, empty: "hide" } : entry;
