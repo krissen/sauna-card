@@ -129,9 +129,7 @@ a **custom sensor**, or an object with an `item` (or `entity`) and an `empty`
 choice (see below). A `compact_slots` value may also be `name` (the device name)
 or `none`/empty.
 
-An item whose entity is absent or disabled in the integration has no value, so
-the row's `empty` choice decides what happens (see [When a tile has no value](#when-a-tile-has-no-value)); many diagnostics are
-disabled by default and only appear once you enable them.
+An item whose entity is absent or disabled in the integration has no value, so the row's `empty` choice decides what happens (see [When a tile has no value](#when-a-tile-has-no-value)); many diagnostics are disabled by default and only appear once you enable them.
 
 Default `dashboard_tiles`: `humidity`, `power`, `energy`, `remaining`, `door`, `sessions_week`, `cost_month` (the last one stays hidden until a cost sensor is chosen). `thermostat-hero` has no default tiles: `hero_items` is empty, so the tile row appears only once you pick items.
 

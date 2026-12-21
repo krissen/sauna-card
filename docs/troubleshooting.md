@@ -32,10 +32,7 @@ The card couldn't resolve a sauna to show.
 
 ### A value I selected doesn't show
 
-An item whose entity is missing, unavailable or disabled has no value. What
-the row does then depends on your card: in a list you wrote it shows a dash (or
-its alternative), and only `empty: hide` hides it; the default list hides it.
-See [When a tile has no value](configuration.md#when-a-tile-has-no-value).
+An item whose entity is missing, unavailable or disabled has no value. What the row does then depends on your card: in a list you wrote it shows a dash (or its alternative), and only `empty: hide` hides it; the default list hides it. See [When a tile has no value](configuration.md#when-a-tile-has-no-value).
 
 - **Harvia:** many diagnostic values (relay counters, probe temperatures,
   `status_codes`, `active_profile`, the totals, the safety/screen-lock binaries)
