@@ -4,6 +4,8 @@ import { describe, it, expect, afterEach } from "vitest";
 import { SaunaCard } from "../src/sauna-card";
 import { SaunaCardEditor } from "../src/sauna-card-editor";
 import { SaunaBadge } from "../src/sauna-badge";
+import { BADGE_ITEMS } from "../src/status";
+import { t } from "../src/i18n";
 import type {
   Hass,
   HassEntityState,
@@ -490,5 +492,56 @@ describe("the editor's empty choice", () => {
     const { editor, emitted } = await mountEditor({});
     expect(emitted).toEqual([]);
     expect(emptySelect(editor)!.value).toBe("hide");
+  });
+
+  /** Tile label -> shown value, for a card with this config. */
+  async function tileMap(
+    config: Partial<SaunaCardConfig>,
+  ): Promise<Map<string, string>> {
+    const card = await mount(config, makeHass({ sessionLength: "40" }));
+    const map = new Map<string, string>();
+    for (const tile of card.shadowRoot!.querySelectorAll(".tile")) {
+      map.set(
+        norm(tile.querySelector(".k")?.textContent),
+        norm(tile.querySelector(".v")?.textContent),
+      );
+    }
+    return map;
+  }
+
+  it("keeps every row's outcome when a default list is first edited", async () => {
+    const before = await tileMap({});
+    const addedLabel = t(BADGE_ITEMS["sessions_month"].labelKey, "en");
+    for (const edit of ["move", "add", "remove"] as const) {
+      const { editor, emitted } = await mountEditor({});
+      const api = editor as unknown as {
+        _activeSpec: unknown;
+        _move(spec: unknown, i: number, dir: -1 | 1): void;
+        _add(spec: unknown, key: string): void;
+        _remove(spec: unknown, i: number): void;
+      };
+      if (edit === "move") api._move(api._activeSpec, 0, 1);
+      else if (edit === "add") api._add(api._activeSpec, "sessions_month");
+      else api._remove(api._activeSpec, 0);
+      const saved = emitted.at(-1)!.dashboard_tiles!;
+      const after = await tileMap({ dashboard_tiles: saved });
+      // Every row that was there still does what it did.
+      for (const [label, value] of before) {
+        if (after.has(label)) {
+          expect(after.get(label), `${edit}: ${label}`).toBe(value);
+        }
+      }
+      // And nothing that was hidden comes back as a dash.
+      for (const [label, value] of after) {
+        if (before.has(label)) continue;
+        if (edit === "add")
+          expect(label, `add: ${label} = ${value}`).toBe(addedLabel);
+        else
+          expect(
+            label,
+            `${edit}: unexpected ${label} = ${value}`,
+          ).toBeUndefined();
+      }
+    }
   });
 });

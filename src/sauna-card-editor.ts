@@ -9,7 +9,11 @@ import type {
   TileEntry,
 } from "./types";
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
-import { isBadgeItemKey, type BadgeItemKey } from "./status";
+import {
+  isBadgeItemKey,
+  itemHasAlternative,
+  type BadgeItemKey,
+} from "./status";
 import {
   DEFAULT_DASHBOARD_TILES,
   DEFAULT_COMPACT_SLOTS,
@@ -31,7 +35,7 @@ import {
   renderEntityMapSection,
 } from "./editor/cost-entities";
 import { renderTileList, tileListStyles } from "./editor/tile-list";
-import { isCustomTile, tileItemKey } from "./utils/tile-entries";
+import { isCatalogTile, isCustomTile, tileItemKey } from "./utils/tile-entries";
 import { hassTempUnit } from "./utils/temperature";
 import { AVERAGE_PERIOD_CHOICES, averageKeyOfItem } from "./utils/averages";
 
@@ -117,6 +121,22 @@ const CONTENT_CONFIG_KEYS = [
   "hero_items",
   "compact_slots",
 ] as const;
+
+/**
+ * Keep a default-list row's outcome when the list becomes the user's own: the
+ * default tries an alternative and hides the rest, while an own list dashes
+ * the rest. A row with an alternative needs nothing; the others are pinned to
+ * hide, so no tile starts dashing just because the list was edited.
+ */
+function pinnedEmpty(entry: TileEntry): TileEntry {
+  const item = tileItemKey(entry);
+  if (item !== undefined && itemHasAlternative(item)) return entry;
+  if (typeof entry === "string") return { item: entry, empty: "hide" };
+  if (isCatalogTile(entry)) {
+    return entry.empty === undefined ? { ...entry, empty: "hide" } : entry;
+  }
+  return entry;
+}
 
 // Compact slot positions, in display order, with their editor label keys.
 const COMPACT_SLOTS = [
@@ -613,7 +633,13 @@ export class SaunaCardEditor extends LitElement {
   }
 
   private _setList(spec: TileSpec, list: TileEntry[]): void {
-    this._emit({ [spec.configKey]: list } as Partial<SaunaCardConfig>);
+    // The first edit turns the default list into the user's own, which changes
+    // the rule for a row without a value (a dash instead of hiding). Pin what
+    // each row did before that happens.
+    const first = this._config[spec.configKey] === undefined;
+    this._emit({
+      [spec.configKey]: first ? list.map(pinnedEmpty) : list,
+    } as Partial<SaunaCardConfig>);
   }
 
   private _move(spec: TileSpec, i: number, dir: -1 | 1): void {
