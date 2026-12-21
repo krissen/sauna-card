@@ -292,6 +292,9 @@ export interface SaunaCardConfig {
    * `status` tile item, the remote-off lock behaviour and the warnings are
    * unaffected. Default true. */
   show_status?: boolean;
+  /** Control chips to remove: `power` and/or `light`. The start button, the
+   * stepper and the other chips are unaffected. Default: none hidden. */
+  hide_buttons?: Array<"power" | "light">;
   /** Show climate-preset chips when the thermostat exposes presets. Default on;
    * has no effect when the integration has no presets configured. */
   show_presets?: boolean;

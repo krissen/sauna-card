@@ -27,6 +27,7 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `controls` | `string` | `power+temp` | Interactive controls: `none`, `power`, or `power+temp`. See [Controls](#controls). |
 | `show_main` | `boolean` | `true` | Show the main area (temperature, target, progress bar or dial, graphs and every control). When `false` only the header and the selected tiles remain. No effect in `compact`. See [Statistics only](#statistics-only). |
 | `show_status` | `boolean` | `true` | Show the status badge in the header. No effect in `compact` (its status comes from `compact_slots`). Only the header badge: the `status` tile and the remote-off behaviour are unaffected. |
+| `hide_buttons` | `array` | *(none)* | Control chips to hide: `power`, `light`, or both. The start button, the temperature controls and the other chips (fan, steamer) stay. An empty list hides nothing. See [Controls](#controls). |
 | `show_presets` | `boolean` | `true` | Show preset chips when the thermostat exposes climate presets. No effect when the integration has no presets configured. See [Presets](#presets). |
 | `show_preheat` | `boolean` | `false` | Show the smart-preheat scheduling control. Requires the integration's preheat opt-in. See [Smart preheat](#smart-preheat). |
 | `remote_off_action` | `string` | `disable_start` | What the card does while the mapped "remote control allowed" entity is off (and the sauna is off, so a start is what's blocked). See [Remote-off action](#remote-off-action). |
@@ -229,6 +230,8 @@ The **statistics table** (`table: true`) compares months: one row per month with
 | `power+temp` *(default)* | Temperature stepper + start/stop + chips. |
 | `none` | Display only — no stepper, start/stop or chips. |
 | `power` | Start/stop button + control chips. |
+
+`hide_buttons` removes the Power and Light chips one by one, for example `hide_buttons: [light]` to keep Power but drop Light. The start button, the stepper and the other chips are unaffected, and no empty row is left when both are hidden.
 
 On `compact`, any value other than `none` adds a controls row (so the compact
 layout becomes interactive).

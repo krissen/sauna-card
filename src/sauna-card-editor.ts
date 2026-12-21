@@ -10,7 +10,11 @@ import type {
 } from "./types";
 import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
 import { isBadgeItemKey, type BadgeItemKey } from "./status";
-import { DEFAULT_DASHBOARD_TILES, DEFAULT_COMPACT_SLOTS } from "./sauna-card";
+import {
+  DEFAULT_DASHBOARD_TILES,
+  DEFAULT_COMPACT_SLOTS,
+  HIDEABLE_BUTTONS,
+} from "./sauna-card";
 import {
   DEFAULT_MONTH_TABLE_COLUMNS,
   DEFAULT_MONTH_TABLE_MONTHS,
@@ -45,6 +49,7 @@ const LABEL_KEY: Record<string, string> = {
   show_main: "editor.show_main",
   show_status: "editor.show_status",
   controls: "editor.controls",
+  hide_buttons: "editor.hide_buttons",
   show_presets: "editor.show_presets",
   show_preheat: "editor.show_preheat",
   remote_off_action: "editor.remote_off_action",
@@ -223,6 +228,18 @@ export class SaunaCardEditor extends LitElement {
                     { value: "none", label: t("editor.controls_none", lang) },
                     { value: "power", label: t("editor.controls_power", lang) },
                   ],
+                },
+              },
+            },
+            {
+              name: "hide_buttons",
+              selector: {
+                select: {
+                  multiple: true,
+                  options: HIDEABLE_BUTTONS.map((b) => ({
+                    value: b,
+                    label: t(`control.${b}`, lang),
+                  })),
                 },
               },
             },
@@ -486,6 +503,13 @@ export class SaunaCardEditor extends LitElement {
       )
     ) {
       patchRec.table_columns = undefined;
+    }
+    // An emptied list means nothing hidden, so it is not saved.
+    if (
+      Array.isArray(patchRec.hide_buttons) &&
+      patchRec.hide_buttons.length === 0
+    ) {
+      patchRec.hide_buttons = undefined;
     }
     const was = this._config.integration;
     if (value.integration === "manual" && was !== "manual") {
@@ -826,6 +850,7 @@ export class SaunaCardEditor extends LitElement {
         ? this._config.table_columns
         : [...DEFAULT_MONTH_TABLE_COLUMNS],
       show_cost_currency: this._config.show_cost_currency ?? true,
+      hide_buttons: this._config.hide_buttons ?? [],
     };
     // Split the form at the source picker so the manual entity-map section can
     // sit directly under it (ha-form renders its schema as one contiguous block).
