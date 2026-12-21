@@ -157,9 +157,9 @@ sauna is on, a cost period before its statistics answer, a sensor that is
 unavailable. What happens then is chosen per row, so a tile you added never
 disappears without a word:
 
-- **Show another value that makes sense** (`alternative`): a tile that has one
-  shows it instead. Where the item has no alternative, or the alternative has
-  no value either, a dash is shown.
+- **Show another value that makes sense** (`alternative`): the remaining time
+  tile shows the session length while the sauna is off. Where the item has no
+  alternative, or the alternative has no value either, a dash is shown.
 - **Show a dash** (`dash`): the tile stays, with its usual name and `–`.
 - **Hide** (`hide`): the tile is left out, as before.
 
@@ -196,7 +196,7 @@ accepted and validated but ignored: the badge always shows the item it names.
 | `ready_at` | Clock time the sauna is expected to be ready |
 | `humidity` · `target_humidity` | Humidity / target humidity |
 | `temp_trend` | Temperature change per minute |
-| `remaining` · `session_length` | Remaining time / configured session length |
+| `remaining` · `session_length` | Remaining time / configured session length (the remaining tile shows the session length while the sauna is off) |
 | `power` · `energy` | Power draw (W) / energy (kWh) |
 | `energy_week` · `energy_month` · `energy_year` | Energy used this week / month / year |
 | `energy_7d` · `energy_30d` · `energy_365d` · `energy_total` | Energy over the last 7 / 30 / 365 days / in total (see Energy per period) |

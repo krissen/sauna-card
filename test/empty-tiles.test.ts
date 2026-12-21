@@ -143,14 +143,28 @@ function read(card: SaunaCard, place: Place): Out {
 
 type Form = "string" | "object" | "dash" | "hide" | "alternative";
 type Value = "exists" | "missing" | "zero";
-type Kind = "catalog" | "custom";
+type Kind = "catalog" | "alternative" | "custom";
 
-const ITEM: Record<Kind, string> = { catalog: "humidity", custom: CUSTOM };
-const LABEL: Record<Kind, string> = { catalog: "Humidity", custom: "Custom" };
+const ITEM: Record<Kind, string> = {
+  catalog: "humidity",
+  alternative: "remaining",
+  custom: CUSTOM,
+};
+const LABEL: Record<Kind, string> = {
+  catalog: "Humidity",
+  alternative: "Remaining time",
+  custom: "Custom",
+};
 
 const worldFor = (kind: Kind, value: Value): World => {
   const raw = value === "exists" ? "45" : value === "zero" ? "0" : undefined;
   if (kind === "catalog") return { humidity: raw };
+  if (kind === "alternative")
+    return {
+      // The alternative is the session length, only while the sauna is off.
+      remaining: value === "exists" ? "25" : value === "zero" ? "0" : undefined,
+      sessionLength: "40",
+    };
   return {
     custom: value === "exists" ? "12.5" : value === "zero" ? "0" : undefined,
   };
@@ -194,9 +208,15 @@ type TileEntryOne = NonNullable<SaunaCardConfig["compact_slots"]>["mid"];
 
 type Expected = "value" | "zero" | "dash" | "alt" | "hidden";
 
-function expected(form: Form, place: Place, value: Value): Expected {
+function expected(
+  form: Form,
+  place: Place,
+  value: Value,
+  kind: Kind,
+): Expected {
   if (value === "exists") return "value";
-  if (value === "zero") return "zero";
+  // A real zero is a value, except for the remaining time (no countdown).
+  if (value === "zero" && kind !== "alternative") return "zero";
   const own =
     form === "dash"
       ? "dash"
@@ -207,13 +227,16 @@ function expected(form: Form, place: Place, value: Value): Expected {
           : undefined;
   const mode = own ?? (place === "default" ? "hide" : "alternative");
   if (mode === "hide") return "hidden";
+  // The alternative row type only has one while the sauna is off (it is here),
+  // and it is the session length.
+  if (mode === "alternative" && kind === "alternative") return "alt";
   return "dash";
 }
 
 const PLACES: Place[] = ["dashboard", "hero", "compact", "default"];
 const FORMS: Form[] = ["string", "object", "dash", "hide", "alternative"];
 const VALUES: Value[] = ["exists", "missing", "zero"];
-const KINDS: Kind[] = ["catalog", "custom"];
+const KINDS: Kind[] = ["catalog", "alternative", "custom"];
 
 describe("empty rows", () => {
   for (const place of PLACES) {
@@ -229,7 +252,7 @@ describe("empty rows", () => {
           // A plain catalog item has no alternative: that form is a config error
           // (covered by the validation tests), not a rendering case.
           if (kind === "catalog" && form === "alternative") continue;
-          const want = expected(form, place, value);
+          const want = expected(form, place, value, kind);
           it(`${place} / ${form} / ${value} / ${kind} -> ${want}`, async () => {
             const card = await mount(
               configFor(place, entryFor(form, kind)),
@@ -246,6 +269,18 @@ describe("empty rows", () => {
               expect(out.text).toContain("—");
               return;
             }
+            if (want === "alt") {
+              expect(out.text).toContain(
+                place === "compact" ? "40min" : "40 min",
+              );
+              expect(out.text).not.toContain(LABEL.alternative);
+              if (place === "compact") {
+                expect(out.aria).toContain("Session length");
+              } else {
+                expect(out.text).toContain("Session length");
+              }
+              return;
+            }
             const text =
               want === "zero"
                 ? kind === "custom"
@@ -253,7 +288,9 @@ describe("empty rows", () => {
                   : "0 %"
                 : kind === "catalog"
                   ? "45 %"
-                  : "12.5";
+                  : kind === "alternative"
+                    ? "25 min"
+                    : "12.5";
             // The compact slot joins a value and its unit without a space.
             expect(out.text).toContain(
               place === "compact" ? text.replace(" ", "") : text,
@@ -262,6 +299,38 @@ describe("empty rows", () => {
           });
         }
       }
+    }
+  }
+});
+
+describe("remaining while the sauna is in another state", () => {
+  const STATUSES: Array<[string, World]> = [
+    ["off", { power: "off" }],
+    ["heating", { power: "on", heat: "on" }],
+    ["ready", { power: "on", ready: "on" }],
+  ];
+  for (const [status, world] of STATUSES) {
+    for (const length of ["exists", "missing"] as const) {
+      it(`${status} x session length ${length}`, async () => {
+        const card = await mount(
+          { dashboard_tiles: ["remaining"] },
+          makeHass({
+            ...world,
+            sessionLength: length === "exists" ? "40" : undefined,
+          }),
+        );
+        const out = read(card, "dashboard");
+        if (status === "off" && length === "exists") {
+          // While off, the session length is the value that makes sense.
+          expect(out.text).toContain("Session length");
+          expect(out.text).toContain("40 min");
+          expect(out.text).not.toContain("Remaining time");
+        } else {
+          expect(out.text).toContain("Remaining time");
+          expect(out.text).toContain("Unavailable");
+          expect(out.text).not.toContain("40 min");
+        }
+      });
     }
   }
 });
@@ -315,6 +384,7 @@ describe("empty rows in configuration", () => {
         type: "custom:sauna-card",
         dashboard_tiles: [
           "humidity",
+          { item: "remaining", empty: "alternative" },
           { item: "door", empty: "dash" },
           { item: "power", empty: "hide" },
           { entity: CUSTOM, name: "Mine", empty: "dash" },
@@ -388,23 +458,23 @@ describe("the editor's empty choice", () => {
 
   it("round-trips a row: dash saves the object, the default saves nothing", async () => {
     const { editor, emitted } = await mountEditor({
-      dashboard_tiles: ["humidity"],
+      dashboard_tiles: ["remaining"],
     });
     const select = emptySelect(editor)!;
-    // A saved list dashes a row without a value by default (humidity has no
-    // alternative, so the dash is what applies).
-    expect(select.value).toBe("dash");
-    select.value = "hide";
+    // A saved list dashes a row without a value by default (remaining has an
+    // alternative, so that is the option shown).
+    expect(select.value).toBe("alternative");
+    select.value = "dash";
     select.dispatchEvent(new Event("change", { bubbles: true }));
     expect(emitted.at(-1)!.dashboard_tiles).toEqual([
-      { item: "humidity", empty: "hide" },
+      { item: "remaining", empty: "dash" },
     ]);
     await editor.updateComplete;
     const again = emptySelect(editor)!;
-    again.value = "dash";
+    again.value = "alternative";
     again.dispatchEvent(new Event("change", { bubbles: true }));
     // The default is stored as nothing: the row is a plain string again.
-    expect(emitted.at(-1)!.dashboard_tiles).toEqual(["humidity"]);
+    expect(emitted.at(-1)!.dashboard_tiles).toEqual(["remaining"]);
   });
 
   it("shows the choice that applies: a dash where there is no alternative", async () => {

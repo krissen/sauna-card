@@ -558,6 +558,9 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
       return null;
     },
     entityKey: "remainingTime",
+    // While the sauna is off there is no countdown, but the length a session
+    // would have is the value that makes sense then (#76).
+    alternative: (s) => (s.status === "off" ? "session_length" : undefined),
   },
   session_length: {
     icon: () => "mdi:timer-cog-outline",
