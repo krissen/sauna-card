@@ -244,5 +244,10 @@
   "editor.show_version": "Logga version till konsolen",
   "editor.debug": "Felsökningsloggning",
   "editor.card_version": "Sauna Card-version",
-  "editor.badge_version": "Sauna Badge-version"
+  "editor.badge_version": "Sauna Badge-version",
+  "action.scheduling_preheat": "Schemalägger…",
+  "action.cancelling_preheat": "Avbryter…",
+  "warn.preheat_failed": "Kunde inte schemalägga förvärmningen",
+  "warn.preheat_cancel_failed": "Kunde inte avbryta förvärmningen",
+  "warn.preheat_unconfirmed": "Ingen bekräftelse från bastun än"
 }

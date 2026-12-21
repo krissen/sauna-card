@@ -244,5 +244,10 @@
   "editor.show_version": "Log version to console",
   "editor.debug": "Debug logging",
   "editor.card_version": "Sauna Card version",
-  "editor.badge_version": "Sauna Badge version"
+  "editor.badge_version": "Sauna Badge version",
+  "action.scheduling_preheat": "Scheduling…",
+  "action.cancelling_preheat": "Cancelling…",
+  "warn.preheat_failed": "Could not schedule the preheat",
+  "warn.preheat_cancel_failed": "Could not cancel the preheat",
+  "warn.preheat_unconfirmed": "No confirmation from the sauna yet"
 }

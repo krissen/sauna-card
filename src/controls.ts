@@ -132,6 +132,26 @@ export function cancelPreheat(
 }
 
 /**
+ * Ask Home Assistant to refresh an entity now (homeassistant.update_entity).
+ * The integration does not push a changed next-session datetime after
+ * ready_at or cancel_preheat, so without this the card waits for its next
+ * poll. A failed refresh is not an error: the call is advisory.
+ */
+export function updateEntity(
+  hass: Hass,
+  entityId: string,
+  debug = false,
+): Promise<boolean> | undefined {
+  return call(
+    hass,
+    "homeassistant",
+    "update_entity",
+    { entity_id: entityId },
+    debug,
+  );
+}
+
+/**
  * Configure/start/stop a session in one call (harvia_sauna.set_session).
  * Targets the device by id; all session fields are optional.
  */

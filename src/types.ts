@@ -592,6 +592,10 @@ export interface SaunaState {
   /** Smart preheat (v2.8.0): the scheduled "ready by" time and the computed
    * heater start, both ISO, plus whether the heating model has calibrated. */
   nextSessionIso?: string;
+  /** Whether the next-session entity answered: false when it is missing,
+   * unavailable or hass is disconnected. `nextSessionIso` absent with this
+   * true means there is no schedule (an unset datetime reads "unknown"). */
+  nextSessionKnown?: boolean;
   plannedStartIso?: string;
   preheatCalibrated?: boolean;
   /** On/off state of each switch, by logical key — the main `power` switch plus
