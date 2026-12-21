@@ -41,6 +41,7 @@ import {
   formatEntityState,
   iconTemplate,
   isCustomTile,
+  tileItemKey,
   validateTileEntry,
   visibleEntityState,
 } from "./utils/tile-entries";
@@ -455,14 +456,17 @@ export class SaunaBadge extends LitElement {
     }
   }
 
-  /** Item keys this badge renders (mirrors _units). */
+  /** Item keys this badge renders (mirrors _units). A row's empty choice is
+   * ignored here: the badge always shows the item it names. */
   private _shownKeys(): BadgeItemKey[] {
     if (this._content === "single") {
-      const raw = this._config.single_item;
-      return [isBadgeItemKey(raw) ? raw : "current_temp"];
+      const item = tileItemKey(this._config.single_item);
+      return [isBadgeItemKey(item) ? item : "current_temp"];
     }
     if (this._content === "row") {
-      const configured = (this._config.items ?? []).filter(isBadgeItemKey);
+      const configured = (this._config.items ?? [])
+        .map((e) => tileItemKey(e))
+        .filter(isBadgeItemKey);
       return configured.length ? configured : DEFAULT_ITEMS;
     }
     return ["current_temp"];
@@ -587,7 +591,8 @@ export class SaunaBadge extends LitElement {
   }
 
   /** Item keys the badge shows: the single item, or the row's items (the
-   * primary content shows none of the catalog items). */
+   * primary content shows none of the catalog items). A row's empty choice is
+   * ignored: the badge always shows the item it names. */
   private _shownItemKeys(): string[] {
     const entries: unknown[] =
       this._content === "single"
@@ -595,7 +600,9 @@ export class SaunaBadge extends LitElement {
         : this._content === "row"
           ? (this._config.items ?? [])
           : [];
-    return entries.filter((e): e is string => typeof e === "string");
+    return entries
+      .map((e) => tileItemKey(e))
+      .filter((k): k is string => k !== undefined);
   }
 
   /** Cost figures the badge shows: the single item, or the row's items. */
@@ -698,11 +705,12 @@ export class SaunaBadge extends LitElement {
     };
   }
 
-  /** One unit for a configured entry (catalog key or custom sensor). */
+  /** One unit for a configured entry (catalog item or custom sensor). */
   private _entryUnit(entry: unknown, s: SaunaState): Unit | undefined {
-    if (typeof entry === "string") {
-      return isBadgeItemKey(entry)
-        ? unitFromItem(entry, s, this._t, this._note(entry, s))
+    const item = tileItemKey(entry);
+    if (item !== undefined) {
+      return isBadgeItemKey(item)
+        ? unitFromItem(item, s, this._t, this._note(item, s))
         : undefined;
     }
     return isCustomTile(entry) ? this._customUnit(entry) : undefined;
@@ -725,16 +733,16 @@ export class SaunaBadge extends LitElement {
     const ds = this._displayState(s);
     if (this._content === "single") {
       const configured = this._entryUnit(this._config.single_item, ds);
-      const key: BadgeItemKey = isBadgeItemKey(this._config.single_item)
-        ? this._config.single_item
-        : "current_temp";
+      const item = tileItemKey(this._config.single_item);
+      const key: BadgeItemKey = isBadgeItemKey(item) ? item : "current_temp";
       return [configured ?? unitFromItem(key, ds, this._t, this._note(key, s))];
     }
     if (this._content === "row") {
       const raw = this._config.items ?? [];
-      const valid = raw.some((e) =>
-        typeof e === "string" ? isBadgeItemKey(e) : isCustomTile(e),
-      );
+      const valid = raw.some((e) => {
+        const item = tileItemKey(e);
+        return item !== undefined ? isBadgeItemKey(item) : isCustomTile(e);
+      });
       const entries: unknown[] = valid ? raw : DEFAULT_ITEMS;
       const units = entries
         .map((e) => this._entryUnit(e, ds))

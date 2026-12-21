@@ -248,6 +248,12 @@ export interface BadgeItemDef {
    * (e.g. `eta`) that have no backing entity; those stay non-clickable.
    */
   entityKey?: string;
+  /**
+   * Another item that makes sense in this one's place when it has no value
+   * (e.g. the session length for the remaining time while the sauna is off).
+   * The renderer shows that item's own name, value, icon and entity.
+   */
+  alternative?: (s: SaunaState) => BadgeItemKey | undefined;
 }
 
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
@@ -955,4 +961,9 @@ export function isBadgeItemKey(k: unknown): k is BadgeItemKey {
     typeof k === "string" &&
     Object.prototype.hasOwnProperty.call(BADGE_ITEMS, k)
   );
+}
+
+/** Whether the item has another value to show when it has none. */
+export function itemHasAlternative(k: string): boolean {
+  return isBadgeItemKey(k) && BADGE_ITEMS[k].alternative !== undefined;
 }

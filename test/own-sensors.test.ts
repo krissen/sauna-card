@@ -413,17 +413,17 @@ function expected(family: FamilySpec, source: Source, ownCase: OwnCase) {
       };
     case "totalUnavailable":
       // The own total is still queried (its statistics may answer), but the
-      // total tile itself has no value.
+      // total tile itself has no value: a user list shows it as a dash.
       return {
         month: family.monthShown,
-        total: undefined,
+        total: "—",
         monthStat: family.ownTotal,
         monthTap: family.ownTotal,
       };
     case "periodUnavailable":
-      // An unavailable own period sensor hides that tile, with no request.
+      // An unavailable own period sensor dashes that tile, with no request.
       return {
-        month: undefined,
+        month: "—",
         total: family.integrationTotal[source],
         monthStat: undefined,
         monthTap: undefined,
@@ -539,10 +539,10 @@ for (const family of FAMILIES) {
       }
     });
 
-    // A chosen own sensor with no value hides its figure, in the card and the
-    // badge, for every period. The integration's number must never appear
-    // under the own sensor's name.
-    it("a chosen but unavailable own sensor hides every period", async () => {
+    // A chosen own sensor with no value dashes its figure in the card, for
+    // every period. The integration's number must never appear under the own
+    // sensor's name.
+    it("a chosen but unavailable own sensor dashes every period", async () => {
       for (const [item, ownKey] of family.periodCases) {
         const ws = statsWS(family.monthAnswer, family.totalAnswer);
         const card = await mountCard(
@@ -553,10 +553,9 @@ for (const family of FAMILIES) {
           },
           makeHass("manual", "none", ws.callWS),
         );
-        expect(
-          tile(card, labelFor(family, ownKey)),
-          `card ${item}`,
-        ).toBeUndefined();
+        expect(tileText(card, labelFor(family, ownKey)), `card ${item}`).toBe(
+          "—",
+        );
         card.remove();
       }
     });

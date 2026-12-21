@@ -31,7 +31,7 @@ import {
   renderEntityMapSection,
 } from "./editor/cost-entities";
 import { renderTileList, tileListStyles } from "./editor/tile-list";
-import { isCustomTile } from "./utils/tile-entries";
+import { isCustomTile, tileItemKey } from "./utils/tile-entries";
 import { hassTempUnit } from "./utils/temperature";
 import { AVERAGE_PERIOD_CHOICES, averageKeyOfItem } from "./utils/averages";
 
@@ -390,9 +390,10 @@ export class SaunaCardEditor extends LitElement {
         ...this._config.compact_slots,
       }),
     ];
-    return items.some(
-      (k) => typeof k === "string" && averageKeyOfItem(k) !== undefined,
-    );
+    return items.some((e) => {
+      const k = tileItemKey(e);
+      return k !== undefined && averageKeyOfItem(k) !== undefined;
+    });
   }
 
   private _languageCodes(): string[] {
@@ -605,9 +606,10 @@ export class SaunaCardEditor extends LitElement {
 
   private _list(spec: TileSpec): TileEntry[] {
     const raw = this._config[spec.configKey] ?? spec.defaults;
-    return raw.filter((e) =>
-      typeof e === "string" ? isBadgeItemKey(e) : isCustomTile(e),
-    );
+    return raw.filter((e) => {
+      const item = tileItemKey(e);
+      return item !== undefined ? isBadgeItemKey(item) : isCustomTile(e);
+    });
   }
 
   private _setList(spec: TileSpec, list: TileEntry[]): void {
@@ -653,9 +655,11 @@ export class SaunaCardEditor extends LitElement {
   // ---- compact slots section ----
 
   private _setSlot(pos: "left" | "mid" | "right", value: TileEntry): void {
-    const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
-    slots[pos] = value;
-    this._emit({ compact_slots: slots });
+    // Store only the slot that changed: an untouched slot keeps its default,
+    // and with it the default rule for having no value.
+    this._emit({
+      compact_slots: { ...this._config.compact_slots, [pos]: value },
+    });
   }
 
   private _resetCompact(): void {
@@ -689,6 +693,12 @@ export class SaunaCardEditor extends LitElement {
             max: 1,
             keepSelect: true,
             entries: cur === "none" ? [] : [cur],
+            // A slot the user set follows the user-list rule; an untouched
+            // default slot keeps hiding.
+            defaultEmpty:
+              this._config.compact_slots?.[slot.pos] === undefined
+                ? "hide"
+                : "alternative",
             specials: [
               { value: "none", label: t("editor.slot_none", lang) },
               { value: "name", label: t("editor.slot_name", lang) },
@@ -789,6 +799,9 @@ export class SaunaCardEditor extends LitElement {
         hass: this.hass,
         lang,
         entries: this._list(spec),
+        // The default list keeps hiding; a list the user wrote dashes.
+        defaultEmpty:
+          this._config[spec.configKey] === undefined ? "hide" : "alternative",
         onChange: (next) => this._setList(spec, next),
         onAdd: (key) => this._add(spec, key),
         onMove: (i, dir) => this._move(spec, i, dir),

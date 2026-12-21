@@ -19,7 +19,7 @@ import {
   renderEntityMapSection,
 } from "./editor/cost-entities";
 import { renderTileList, tileListStyles } from "./editor/tile-list";
-import { tileEntry } from "./utils/tile-entries";
+import { tileEntry, tileItemKey } from "./utils/tile-entries";
 
 interface SchemaItem {
   name: string;
@@ -204,9 +204,10 @@ export class SaunaBadgeEditor extends LitElement {
         : this._config.content === "row"
           ? (this._config.items ?? [])
           : [];
-    return items.some(
-      (k) => typeof k === "string" && averageKeyOfItem(k) !== undefined,
-    );
+    return items.some((e) => {
+      const k = tileItemKey(e);
+      return k !== undefined && averageKeyOfItem(k) !== undefined;
+    });
   }
 
   private _languageCodes(): string[] {

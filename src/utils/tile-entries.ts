@@ -2,7 +2,15 @@
 // formatting, shared by the card, the badge and the editors.
 
 import { html, type TemplateResult } from "lit";
-import type { CustomTile, Hass, HassEntityState, TileEntry } from "../types";
+import type {
+  CatalogTile,
+  CustomTile,
+  EmptyMode,
+  Hass,
+  HassEntityState,
+  TileEntry,
+} from "../types";
+import { itemHasAlternative } from "../status";
 
 /** States that hide an entity everywhere (a missing entity hides too). */
 const HIDDEN_STATES = new Set(["unavailable", "unknown"]);
@@ -17,16 +25,40 @@ export function isCustomTile(v: unknown): v is CustomTile {
   );
 }
 
+/** True for a catalog row: an object with a non-empty item key. */
+export function isCatalogTile(v: unknown): v is CatalogTile {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    typeof (v as CatalogTile).item === "string" &&
+    (v as CatalogTile).item.length > 0
+  );
+}
+
 /** A configured entry, or undefined when it is neither a non-empty string nor
- * a usable custom entry (a half-written row renders nothing). */
+ * a usable object row (a half-written row renders nothing). */
 export function tileEntry(v: unknown): TileEntry | undefined {
   if (typeof v === "string") return v;
+  if (isCatalogTile(v)) return v;
   return isCustomTile(v) ? v : undefined;
+}
+
+/** The catalog item a row shows, whatever its form (undefined for a custom
+ * sensor). */
+export function tileItemKey(e: unknown): string | undefined {
+  if (typeof e === "string") return e;
+  return isCatalogTile(e) ? e.item : undefined;
+}
+
+/** The row's own choice for having no value, when it is an object. */
+export function tileEntryEmpty(e: TileEntry): EmptyMode | undefined {
+  return typeof e === "string" ? undefined : e.empty;
 }
 
 /** A stable key for the editor's list (the index keeps duplicates apart). */
 export function tileEntryKey(e: TileEntry, i: number): string {
-  return typeof e === "string" ? e : `entity:${e.entity}:${i}`;
+  if (typeof e === "string") return e;
+  return isCatalogTile(e) ? `item:${e.item}:${i}` : `entity:${e.entity}:${i}`;
 }
 
 /**
@@ -106,8 +138,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /**
  * Validate one configured entry, throwing a `<prefix>: "where" ...` error in
  * the style of the other config errors. Callers first skip a null entry, which
- * has always meant "empty"; anything else must be a string or an object with a
- * non-empty entity and optional string name/icon.
+ * has always meant "empty"; anything else must be a string or an object with
+ * exactly one of item or entity, and an `empty` choice that exists for it.
  */
 export function validateTileEntry(
   entry: unknown,
@@ -115,22 +147,50 @@ export function validateTileEntry(
   prefix: string,
 ): void {
   if (typeof entry === "string") return;
-  if (
-    isPlainObject(entry) &&
-    typeof entry.entity === "string" &&
-    entry.entity
-  ) {
+  if (!isPlainObject(entry)) {
+    throw new Error(
+      `${prefix}: "${where}" must be a string or an object with an item or entity`,
+    );
+  }
+  const item = entry.item;
+  const entity = entry.entity;
+  if ((item === undefined) === (entity === undefined)) {
+    throw new Error(
+      `${prefix}: "${where}" must have exactly one of item or entity`,
+    );
+  }
+  if (item !== undefined) {
+    if (typeof item !== "string" || !item) {
+      throw new Error(`${prefix}: "${where}.item" must be a non-empty string`);
+    }
+  } else {
+    if (typeof entity !== "string" || !entity) {
+      throw new Error(
+        `${prefix}: "${where}.entity" must be a non-empty string`,
+      );
+    }
     for (const key of ["name", "icon"]) {
       const v = entry[key];
       if (v !== undefined && typeof v !== "string") {
         throw new Error(`${prefix}: "${where}.${key}" must be a string`);
       }
     }
-    return;
   }
-  throw new Error(
-    `${prefix}: "${where}" must be a string or an object with an entity`,
-  );
+  const empty = entry.empty;
+  if (empty === undefined) return;
+  if (empty !== "alternative" && empty !== "dash" && empty !== "hide") {
+    throw new Error(
+      `${prefix}: "${where}.empty" must be alternative, dash or hide`,
+    );
+  }
+  if (
+    empty === "alternative" &&
+    !(typeof item === "string" && itemHasAlternative(item))
+  ) {
+    throw new Error(
+      `${prefix}: "${where}.empty" is alternative, but this row has no alternative value`,
+    );
+  }
 }
 
 /** Render an icon string as an ha-icon; an HA icon element is passed through. */

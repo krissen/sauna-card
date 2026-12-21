@@ -133,21 +133,38 @@ export interface CostDisplay {
 }
 
 /**
+ * What a row does when it has no value: show another value that makes sense
+ * in that state (only where the item has one), show a dash, or hide.
+ */
+export type EmptyMode = "alternative" | "dash" | "hide";
+
+/**
+ * A catalog item as a row, with its own choice for when it has no value.
+ * `item` is a catalog key; `empty` absent follows the list's rule.
+ */
+export interface CatalogTile {
+  item: string;
+  empty?: EmptyMode;
+}
+
+/**
  * A custom sensor shown as a tile or badge value: any entity, optionally
  * renamed and re-iconed. The same entity may appear several times under
- * different names.
+ * different names. A custom sensor has no alternative value.
  */
 export interface CustomTile {
   entity: string;
   name?: string;
   icon?: string;
+  empty?: Exclude<EmptyMode, "alternative">;
 }
 
 /**
- * An entry in an ordered tile list (or a single slot): a catalog item key or a
- * custom sensor. Plain strings keep every old configuration working.
+ * An entry in an ordered tile list (or a single slot): a catalog item key, a
+ * catalog item with its own empty choice, or a custom sensor. Plain strings
+ * keep every old configuration working.
  */
-export type TileEntry = string | CustomTile;
+export type TileEntry = string | CatalogTile | CustomTile;
 
 /** A statistics-derived session count: this month, this year, a rolling
  * window, or the lifetime total. Today and this week come straight from the

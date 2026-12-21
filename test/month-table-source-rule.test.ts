@@ -651,9 +651,12 @@ describe("the table's current month matches the tile", () => {
       const shown = tiles(card);
       for (const col of Object.keys(TILE_OF) as Col[]) {
         const want = EXPECTED[c][col] ?? "";
+        // A user list dashes a tile it cannot fill; the table keeps the
+        // hand-written value (a column without data stays empty).
+        const wantTile = EXPECTED[c][col] ?? "—";
         // Both the tile and the cell against the hand-written text, so the
         // two cannot be wrong in the same way.
-        expect(shown[t(`label.${TILE_OF[col]}`, "en")] ?? "").toBe(want);
+        expect(shown[t(`label.${TILE_OF[col]}`, "en")] ?? "").toBe(wantTile);
         expect(cells[col] ?? "").toBe(want);
       }
     });
@@ -667,7 +670,7 @@ describe("the table's current month matches the tile", () => {
     card.hass = cardHass(MONTH_STATES.unavailable, ws.callWS);
     await settle(card);
     expect(tableCells(card).sessions).toBeUndefined();
-    expect(tiles(card)["Sessions this month"]).toBeUndefined();
+    expect(tiles(card)["Sessions this month"]).toBe("—");
 
     card.hass = cardHass(
       { ...MONTH_STATES.readable, "sensor.own_sessions": ["9"] },

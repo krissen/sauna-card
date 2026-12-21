@@ -125,8 +125,9 @@ unit, for an exact baseline.
 `status-dashboard` and `thermostat-hero` render an **ordered list** of tiles
 (`dashboard_tiles` / `hero_items`); `compact` renders three **slots**
 (`compact_slots`). The list/slot values are **item keys** from the catalog below,
-or a **custom sensor** (see below). A `compact_slots` value may also be `name`
-(the device name) or `none`/empty.
+a **custom sensor**, or an object with an `item` (or `entity`) and an `empty`
+choice (see below). A `compact_slots` value may also be `name` (the device name)
+or `none`/empty.
 
 Items **hide when their entity is absent or disabled** in the integration — many
 diagnostics are disabled by default, so they only appear once you enable them.
@@ -147,7 +148,43 @@ dashboard_tiles:
   - power
 ```
 
-The value is formatted by Home Assistant itself (its unit, number format and localized state words). The name falls back to the entity's friendly name, the icon to the one Home Assistant shows for the entity. Only a missing, `unavailable` or `unknown` entity is hidden: text values and a real 0 are shown. The same entity can appear several times under different names, and entries can be mixed and reordered freely. With `show_tile_icons: true` every tile shows its icon, the ordinary items and the custom sensors alike; without it a custom sensor keeps only an icon you give it. This works in `dashboard_tiles`, `hero_items`, `compact_slots`, and the badge's `items` and `single_item`.
+The value is formatted by Home Assistant itself (its unit, number format and localized state words). The name falls back to the entity's friendly name, the icon to the one Home Assistant shows for the entity. A missing, `unavailable` or `unknown` entity has no value: the row's `empty` choice decides what happens then (see below); text values and a real 0 are shown. The same entity can appear several times under different names, and entries can be mixed and reordered freely. With `show_tile_icons: true` every tile shows its icon, the ordinary items and the custom sensors alike; without it a custom sensor keeps only an icon you give it. This works in `dashboard_tiles`, `hero_items`, `compact_slots`, and the badge's `items` and `single_item`.
+
+### When a tile has no value
+
+A tile can only show a value when its source has one: remaining time while the
+sauna is on, a cost period before its statistics answer, a sensor that is
+unavailable. What happens then is chosen per row, so a tile you added never
+disappears without a word:
+
+- **Show another value that makes sense** (`alternative`): a tile that has one
+  shows it instead. Where the item has no alternative, or the alternative has
+  no value either, a dash is shown.
+- **Show a dash** (`dash`): the tile stays, with its usual name and `–`.
+- **Hide** (`hide`): the tile is left out, as before.
+
+```yaml
+dashboard_tiles:
+  - remaining                 # the list's default
+  - item: cost_month
+    empty: dash
+  - item: sessions_year
+    empty: hide
+  - entity: sensor.electricity_price
+    empty: dash               # custom sensors can dash or hide, not alternative
+```
+
+The default depends on who wrote the list. In a list you wrote yourself
+(`dashboard_tiles`, `hero_items`, each slot you set in `compact_slots`), a row
+without a value shows its alternative if it has one, else a dash. The default
+list and the default compact slots keep hiding what they cannot show, so a card
+without a cost sensor gets no empty cost tile. Set `empty: hide` on a row to get
+the old behaviour back in your own list.
+
+A dash keeps the row's usual name and opens the same more-info dialog, and a
+screen reader hears that the value is unavailable rather than just the
+character. A real `0` is a value, not an empty row. In the badge, `empty` is
+accepted and validated but ignored: the badge always shows the item it names.
 
 ### Value catalog
 

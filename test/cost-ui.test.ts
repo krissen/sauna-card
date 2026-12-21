@@ -206,8 +206,9 @@ describe("cost items in the card", () => {
         },
       }),
     );
-    // The period tile waits for the statistics answer (never a made-up 0).
-    expect(tileValues(card)).toEqual(["25 kr", "100 kr"]);
+    // The period tile waits for the statistics answer (never a made-up 0):
+    // a user list shows it as a dash meanwhile.
+    expect(tileValues(card)).toEqual(["25 kr", "—", "100 kr"]);
     expect(ws.calls()).toBe(1);
     ws.resolve(0, { change: 7 });
     await settle(card);
@@ -426,7 +427,7 @@ describe("cost items in the card", () => {
     // No new hass, no new config: the readouts are still synced again, and the
     // old amount is not kept while the refetch is out.
     expect(ws.calls()).toBe(2);
-    expect(tileValues(card)).toEqual([]);
+    expect(tileValues(card)).toEqual(["—"]);
     ws.resolve(1, { change: 9 });
     await settle(card);
     expect(tileValues(card)).toEqual(["9 kr"]);
@@ -472,7 +473,7 @@ describe("cost items in the card", () => {
       { cost_entities: { month: MONTH }, dashboard_tiles: ["humidity"] },
       makeHass({ sensors: { [MONTH]: { state: "12", unit: "SEK" } } }),
     );
-    expect(tileValues(card)).toEqual([]);
+    expect(tileValues(card)).toEqual(["—"]);
     card.setConfig({
       type: "custom:sauna-card",
       cost_entities: { month: MONTH },
@@ -514,7 +515,7 @@ describe("cost items in the card", () => {
     ws.resolve(1, { change: null });
     await vi.advanceTimersByTimeAsync(0);
     await card.updateComplete;
-    expect(tileValues(card)).toEqual([]); // never the old amount
+    expect(tileValues(card)).toEqual(["—"]); // never the old amount
 
     card.hass = makeHass({
       callWS: ws.callWS,
@@ -555,12 +556,12 @@ describe("cost items in the card", () => {
     vi.setSystemTime(new Date(2026, 6, 1, 0, 4, 30));
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     await card.updateComplete;
-    expect(tileValues(card)).toEqual([]);
+    expect(tileValues(card)).toEqual(["—"]);
 
     ws.reject(1, new Error("boom"));
     await vi.advanceTimersByTimeAsync(0);
     await card.updateComplete;
-    expect(tileValues(card)).toEqual([]); // never the old month's 5 kr
+    expect(tileValues(card)).toEqual(["—"]); // never the old month's 5 kr
   });
 
   it("hides a period when the shift happens in Home Assistant's time zone", async () => {
@@ -591,11 +592,11 @@ describe("cost items in the card", () => {
     vi.setSystemTime(new Date("2026-06-21T12:30:00Z"));
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     await card.updateComplete;
-    expect(tileValues(card)).toEqual([]);
+    expect(tileValues(card)).toEqual(["—"]);
     ws.reject(1, new Error("boom"));
     await vi.advanceTimersByTimeAsync(0);
     await card.updateComplete;
-    expect(tileValues(card)).toEqual([]);
+    expect(tileValues(card)).toEqual(["—"]);
   });
 });
 
