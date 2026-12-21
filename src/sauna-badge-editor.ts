@@ -15,9 +15,16 @@ import {
   ENERGY_MAP_ROWS,
   SESSION_MAP_ROWS,
   TIME_MAP_ROWS,
+  entityMapStyles,
   renderCostEntities,
   renderEntityMapSection,
 } from "./editor/cost-entities";
+import {
+  panelLoader,
+  panelStyles,
+  pickFields,
+  renderPanel,
+} from "./editor/panel";
 import { renderTileList, tileListStyles } from "./editor/tile-list";
 import { tileEntry, tileItemKey } from "./utils/tile-entries";
 
@@ -57,6 +64,46 @@ const VISUAL_OPTIONS = [
   "value",
 ] as const;
 
+// The card editor's layout in small: source, device and content first, then
+// foldable panels. Every schema field sits in exactly one of these groups.
+const TOP_FIELDS = ["name", "integration", "device_id"];
+const CONTENT_FIELDS = ["content"];
+const CONTENT_EXTRA_FIELDS = ["average_period", "include_heat_up"];
+
+type PanelId = "appearance" | "costs" | "own_sensors" | "advanced";
+
+const PANELS: ReadonlyArray<{
+  id: PanelId;
+  titleKey: string;
+  icon: string;
+  fields: readonly string[];
+}> = [
+  {
+    id: "appearance",
+    titleKey: "editor.visual",
+    icon: "mdi:palette-outline",
+    fields: ["visual", "show_label", "label_position", "scale"],
+  },
+  {
+    id: "costs",
+    titleKey: "editor.panel_costs",
+    icon: "mdi:cash-multiple",
+    fields: ["cost_currency", "show_cost_currency", "cost_decimals"],
+  },
+  {
+    id: "own_sensors",
+    titleKey: "editor.panel_own_sensors",
+    icon: "mdi:import",
+    fields: [],
+  },
+  {
+    id: "advanced",
+    titleKey: "editor.advanced",
+    icon: "mdi:cog-outline",
+    fields: ["language"],
+  },
+];
+
 /**
  * Visual config editor for sauna-badge, built on `ha-form`. The schema is built
  * from the current config so content-dependent fields (single item, row items,
@@ -67,6 +114,14 @@ export class SaunaBadgeEditor extends LitElement {
   @property({ attribute: false }) hass?: Hass;
 
   @state() private _config: SaunaBadgeConfig = { type: "custom:sauna-badge" };
+
+  // Which panels are unfolded, by id; held here so a panel stays as the user
+  // left it across re-renders and config changes.
+  @state() private _open: Record<string, boolean> = { entity_map: true };
+
+  private _setOpen(id: string, expanded: boolean): void {
+    this._open = { ...this._open, [id]: expanded };
+  }
 
   setConfig(config: SaunaBadgeConfig): void {
     this._config = { ...config, type: config.type ?? "custom:sauna-badge" };
@@ -296,45 +351,48 @@ export class SaunaBadgeEditor extends LitElement {
     if (!this._manual) return nothing;
     const lang = this._lang;
     const map = this._entityMap;
-    // Foldable, open by default. Native <details> keeps its own open state.
-    return html`<details class="section mapfold" open>
-      <summary class="mapsummary">${t("editor.entity_map", lang)}</summary>
-      <div class="hint">${t("editor.entity_map_hint", lang)}</div>
-      <div class="maprows">
-        ${MANUAL_ENTITY_CATALOG.map((spec) => {
-          const checked = spec.key in map;
-          return html`<div class="maprow">
-            <label class="mapcheck">
-              <input
-                type="checkbox"
-                .checked=${checked}
-                @change=${(e: Event) =>
-                  this._toggleMapKey(
-                    spec.key,
-                    (e.target as HTMLInputElement).checked,
-                  )}
-              />
-              <span class="maplabel">${t(spec.labelKey, lang)}</span>
-            </label>
-            ${checked
-              ? html`<ha-entity-picker
-                  .hass=${this.hass}
-                  .value=${map[spec.key] || ""}
-                  .includeDomains=${spec.domains}
-                  .allowCustomEntity=${true}
-                  allow-custom-entity
-                  aria-label=${t(spec.labelKey, lang)}
-                  @value-changed=${(e: CustomEvent) =>
-                    this._setMapEntity(
+    // Part of the source, so it sits right under it, unfolded at first.
+    return renderPanel({
+      title: t("editor.entity_map", lang),
+      icon: "mdi:link-variant",
+      expanded: this._open.entity_map === true,
+      onToggle: (v) => this._setOpen("entity_map", v),
+      content: html`<div class="hint">${t("editor.entity_map_hint", lang)}</div>
+        <div class="maprows">
+          ${MANUAL_ENTITY_CATALOG.map((spec) => {
+            const checked = spec.key in map;
+            return html`<div class="maprow">
+              <label class="mapcheck">
+                <input
+                  type="checkbox"
+                  .checked=${checked}
+                  @change=${(e: Event) =>
+                    this._toggleMapKey(
                       spec.key,
-                      (e.detail as { value: string }).value,
+                      (e.target as HTMLInputElement).checked,
                     )}
-                ></ha-entity-picker>`
-              : nothing}
-          </div>`;
-        })}
-      </div>
-    </details>`;
+                />
+                <span class="maplabel">${t(spec.labelKey, lang)}</span>
+              </label>
+              ${checked
+                ? html`<ha-entity-picker
+                    .hass=${this.hass}
+                    .value=${map[spec.key] || ""}
+                    .includeDomains=${spec.domains}
+                    .allowCustomEntity=${true}
+                    allow-custom-entity
+                    aria-label=${t(spec.labelKey, lang)}
+                    @value-changed=${(e: CustomEvent) =>
+                      this._setMapEntity(
+                        spec.key,
+                        (e.detail as { value: string }).value,
+                      )}
+                  ></ha-entity-picker>`
+                : nothing}
+            </div>`;
+          })}
+        </div>`,
+    });
   }
 
   // ---- tile entries ----
@@ -348,7 +406,7 @@ export class SaunaBadgeEditor extends LitElement {
       const entries = [tileEntry(this._config.single_item)].filter(
         (e): e is TileEntry => e !== undefined,
       );
-      return html`<div class="section tiles-single">
+      return html`<div class="tiles-single">
         <div class="title">${t("editor.item", lang)}</div>
         ${renderTileList({
           hass: this.hass,
@@ -364,7 +422,7 @@ export class SaunaBadgeEditor extends LitElement {
       const entries = (this._config.items ?? []).filter(
         (e): e is TileEntry => tileEntry(e) !== undefined,
       );
-      return html`<div class="section tiles-row">
+      return html`<div class="tiles-row">
         <div class="title">${t("editor.items", lang)}</div>
         ${renderTileList({
           hass: this.hass,
@@ -392,6 +450,10 @@ export class SaunaBadgeEditor extends LitElement {
       this._config.cost_entities ?? {},
       this._lang,
       (next) => this._setCostEntities(next),
+      {
+        expanded: this._open.cost_entities === true,
+        onToggle: (v) => this._setOpen("cost_entities", v),
+      },
     );
   }
 
@@ -413,6 +475,8 @@ export class SaunaBadgeEditor extends LitElement {
       hass: this.hass,
       lang: this._lang,
       onChange: (next) => this._setPeriodicEntities("session_entities", next),
+      expanded: this._open.session_entities === true,
+      onToggle: (v) => this._setOpen("session_entities", v),
     })}
     ${renderEntityMapSection({
       titleKey: "editor.energy_entities",
@@ -422,6 +486,8 @@ export class SaunaBadgeEditor extends LitElement {
       hass: this.hass,
       lang: this._lang,
       onChange: (next) => this._setPeriodicEntities("energy_entities", next),
+      expanded: this._open.energy_entities === true,
+      onToggle: (v) => this._setOpen("energy_entities", v),
     })}
     ${renderEntityMapSection({
       titleKey: "editor.time_entities",
@@ -431,26 +497,51 @@ export class SaunaBadgeEditor extends LitElement {
       hass: this.hass,
       lang: this._lang,
       onChange: (next) => this._setPeriodicEntities("time_entities", next),
+      expanded: this._open.time_entities === true,
+      onToggle: (v) => this._setOpen("time_entities", v),
     })}`;
   }
 
-  // ---- advanced section ----
+  // ---- panels ----
 
-  /** Folded-by-default section with the version banner toggle, debug toggle and
-   * the build-version readout. */
-  private _advancedSection(): TemplateResult {
+  /** One ha-form over the given fields, or nothing when none of them is shown. */
+  private _form(
+    schema: readonly SchemaItem[],
+    data: Record<string, unknown>,
+    names: readonly string[],
+  ): TemplateResult | typeof nothing {
+    const items = pickFields(schema, names);
+    if (!items.length) return nothing;
+    return html`<ha-form
+      .hass=${this.hass}
+      .data=${data}
+      .schema=${items}
+      .computeLabel=${this._computeLabel}
+      @value-changed=${this._valueChanged}
+    ></ha-form>`;
+  }
+
+  /** The sections a panel holds besides its form fields. */
+  private _panelSections(id: PanelId): unknown[] {
     const lang = this._lang;
-    const cfg = this._config;
-    return html`<details class="section advfold">
-      <summary>${t("editor.advanced", lang)}</summary>
-      <div class="hint">${t("editor.advanced_hint", lang)}</div>
-      ${renderAdvancedToggles(this.hass, cfg, lang, (patch) =>
-        this._emit(patch),
-      )}
-      <div class="version-info">
-        ${t("editor.badge_version", lang)}: ${__VERSION__}
-      </div>
-    </details>`;
+    switch (id) {
+      case "costs":
+        return [this._costSection()];
+      case "own_sensors":
+        return [this._periodicSections()];
+      case "advanced":
+        return [
+          html`<div class="hint">${t("editor.advanced_hint", lang)}</div>`,
+          renderAdvancedToggles(this.hass, this._config, lang, (patch) =>
+            this._emit(patch),
+          ),
+          html`<div class="version-info">
+            ${t("editor.badge_version", lang)}: ${__VERSION__}
+          </div>`,
+        ];
+      default:
+        return [];
+    }
   }
 
   override render(): TemplateResult | typeof nothing {
@@ -461,93 +552,42 @@ export class SaunaBadgeEditor extends LitElement {
       show_cost_currency: this._config.show_cost_currency ?? true,
       include_heat_up: this._config.include_heat_up ?? true,
     };
-    // Split the form at the source picker so the manual entity-map section can
-    // sit directly under it (ha-form renders its schema as one contiguous block).
     const schema = this._schema();
-    const cut = schema.findIndex((s) => s.name === "integration") + 1;
-    const top = schema.slice(0, cut);
-    const rest = schema.slice(cut);
-    return html`<ha-form
-        .hass=${this.hass}
-        .data=${data}
-        .schema=${top}
-        .computeLabel=${this._computeLabel}
-        @value-changed=${this._valueChanged}
-      ></ha-form>
-      ${this._manualSection()} ${this._costSection()}
-      ${this._periodicSections()}
-      <ha-form
-        .hass=${this.hass}
-        .data=${data}
-        .schema=${rest}
-        .computeLabel=${this._computeLabel}
-        @value-changed=${this._valueChanged}
-      ></ha-form>
-      ${this._tilesSection()}${this._advancedSection()}`;
+    const lang = this._lang;
+    // Source, device (or the manual entity map) and content first; the rest
+    // sits in foldable panels below.
+    return html`${this._form(schema, data, TOP_FIELDS)}${this._manualSection()}
+    ${this._form(schema, data, CONTENT_FIELDS)}${this._tilesSection()}
+    ${this._form(schema, data, CONTENT_EXTRA_FIELDS)}
+    ${PANELS.map((panel) => {
+      const form = this._form(schema, data, panel.fields);
+      const parts = [form, ...this._panelSections(panel.id)].filter(
+        (p) => p !== nothing,
+      );
+      if (!parts.length) return nothing;
+      return renderPanel({
+        title: t(panel.titleKey, lang),
+        icon: panel.icon,
+        expanded: this._open[panel.id] === true,
+        onToggle: (v) => this._setOpen(panel.id, v),
+        content: parts,
+      });
+    })}
+    ${panelLoader()}`;
   }
 
   static override styles = [
     tileListStyles,
+    entityMapStyles,
+    panelStyles,
     css`
-      .section {
-        margin-top: 16px;
-      }
-      .section .title {
-        font-weight: 600;
-        margin-bottom: 4px;
-      }
-      .mapfold {
-        /* Space before the next form half, kept whether expanded or folded. */
-        margin-bottom: 16px;
-      }
-      .mapfold > summary,
-      .advfold > summary {
-        font-weight: 600;
-        cursor: pointer;
-        list-style-position: inside;
-        user-select: none;
-        padding: 2px 0;
-        margin-bottom: 4px;
-      }
-      .advfold ha-form {
-        display: block;
-        margin-top: 6px;
-      }
-      .version-info {
-        font-size: 0.72rem;
-        color: var(--secondary-text-color);
-        margin-top: 10px;
-      }
-      .hint {
-        font-size: 0.72rem;
-        color: var(--secondary-text-color);
+      .title {
+        font-weight: 500;
         margin-bottom: 8px;
       }
-      .maprows {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-      }
-      .maprow {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        flex-wrap: wrap;
-      }
-      .mapcheck {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        width: 11em;
-        flex-shrink: 0;
-        cursor: pointer;
-      }
-      .maplabel {
-        font-size: 0.9rem;
-      }
-      .maprow ha-entity-picker {
-        flex: 1;
-        min-width: 14em;
+      .version-info {
+        font-size: 0.8rem;
+        color: var(--secondary-text-color);
       }
     `,
   ];
