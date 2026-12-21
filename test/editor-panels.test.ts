@@ -236,6 +236,168 @@ describe("card editor panels by layout", () => {
   });
 });
 
+/** The editor's whole layout, top to bottom: form fields by key, panels and
+ * sections by title, the reset button and the version line. */
+function layoutOf(root: ParentNode): string[] {
+  const out: string[] = [];
+  for (const el of [...root.children] as HTMLElement[]) {
+    if (el.tagName === "STYLE" || el.style?.display === "none") continue;
+    if (el.tagName === "HA-FORM") {
+      out.push(...(el as Form).schema.map((s) => s.name));
+    } else if (el.tagName === "HA-EXPANSION-PANEL") {
+      out.push(`panel: ${el.querySelector("h3")!.textContent!.trim()}`);
+      const body = el.querySelector(":scope > .content");
+      out.push(...layoutOf(body!).map((l) => `  ${l}`));
+    } else if (el.classList.contains("foot")) {
+      out.push("reset all");
+    } else if (el.classList.contains("version-info")) {
+      out.push("version");
+    } else if (
+      el.classList.contains("hint") ||
+      el.classList.contains("maprows")
+    ) {
+      continue;
+    } else {
+      const title = el.querySelector(".title");
+      out.push(`section: ${title?.textContent?.trim() ?? el.className}`);
+    }
+  }
+  return out;
+}
+
+// The whole layout of each editor, locked: a new option must be placed here on
+// purpose, and a field cannot drift into another panel unnoticed.
+const CARD_LAYOUT = [
+  "name",
+  "integration",
+  "device_id",
+  "layout",
+  "panel: Content",
+  "  section: Dashboard tiles",
+  "  show_tile_icons",
+  "  show_status",
+  "  show_main",
+  "  reset all",
+  "panel: Controls",
+  "  controls",
+  "  buttons",
+  "  show_presets",
+  "  show_preheat",
+  "  remote_off_action",
+  "panel: Graphs",
+  "  show_heatup_graph",
+  "  show_heatup_forecast",
+  "  show_cooldown_graph",
+  "  cooldown_target_temp",
+  "  cooldown_include_heatup",
+  "panel: Statistics",
+  "  table",
+  "  table_period",
+  "  table_length",
+  "  table_columns",
+  "  average_period",
+  "  include_heat_up",
+  "panel: Costs",
+  "  cost_currency",
+  "  show_cost_currency",
+  "  cost_decimals",
+  "  show_start_cost",
+  "  panel: Cost sensors",
+  "panel: Own sensors",
+  "  panel: Session counters",
+  "  panel: Energy sensors",
+  "  panel: Sauna time sensors",
+  "panel: Advanced",
+  "  language",
+  "  tap_more_info",
+  "  show_version",
+  "  debug",
+  "  version",
+];
+
+const without = (layout: string[], drop: string[]): string[] =>
+  layout.filter((l) => !drop.includes(l.trim()));
+
+describe("editor layout, locked", () => {
+  it("card: status dashboard with the table and an average tile", async () => {
+    const { editor } = await mount(SaunaCardEditor as never, CARD_CONFIGS[0]);
+    expect(layoutOf(editor.shadowRoot!)).toEqual(CARD_LAYOUT);
+  });
+
+  it("card: compact (slots, no tile icons, status or main-area switch)", async () => {
+    const { editor } = await mount(SaunaCardEditor as never, CARD_CONFIGS[1]);
+    const expected = without(CARD_LAYOUT, [
+      "show_tile_icons",
+      "show_status",
+      "show_main",
+      "table",
+      "table_period",
+      "table_length",
+      "table_columns",
+      "average_period",
+    ]).map((l) =>
+      l === "  section: Dashboard tiles" ? "  section: Compact slots" : l,
+    );
+    expect(layoutOf(editor.shadowRoot!)).toEqual(expected);
+  });
+
+  it("card: manual source, entity map right under the source", async () => {
+    const { editor } = await mount(SaunaCardEditor as never, CARD_CONFIGS[3]);
+    const expected = without(CARD_LAYOUT, [
+      "table_period",
+      "table_length",
+      "table_columns",
+      "average_period",
+    ]);
+    expected.splice(2, 1, "panel: Entity mapping");
+    expect(layoutOf(editor.shadowRoot!)).toEqual(expected);
+  });
+
+  const BADGE_LAYOUT = [
+    "name",
+    "integration",
+    "device_id",
+    "content",
+    "section: Values",
+    "average_period",
+    "include_heat_up",
+    "panel: Appearance",
+    "  visual",
+    "  show_label",
+    "  label_position",
+    "  scale",
+    "panel: Costs",
+    "  cost_currency",
+    "  show_cost_currency",
+    "  cost_decimals",
+    "  panel: Cost sensors",
+    "panel: Own sensors",
+    "  panel: Session counters",
+    "  panel: Energy sensors",
+    "  panel: Sauna time sensors",
+    "panel: Advanced",
+    "  language",
+    "  show_version",
+    "  debug",
+    "  version",
+  ];
+
+  it("badge: a row of values with labels", async () => {
+    const { editor } = await mount(SaunaBadgeEditor as never, BADGE_CONFIGS[0]);
+    expect(layoutOf(editor.shadowRoot!)).toEqual(BADGE_LAYOUT);
+  });
+
+  it("badge: manual source, one value", async () => {
+    const { editor } = await mount(SaunaBadgeEditor as never, BADGE_CONFIGS[1]);
+    const expected = without(BADGE_LAYOUT, [
+      "average_period",
+      "label_position",
+    ]).map((l) => (l === "section: Values" ? "section: Value" : l));
+    expected.splice(2, 1, "panel: Entity mapping");
+    expect(layoutOf(editor.shadowRoot!)).toEqual(expected);
+  });
+});
+
 // Shown defaults (#75): no field shows blank where the card has a default, and
 // no edit writes a default into the config.
 const EMPTY = {
