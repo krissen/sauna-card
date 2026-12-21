@@ -142,7 +142,7 @@
   "editor.controls_none": "Ei mitään",
   "editor.controls_power": "Vain virta",
   "editor.controls_power_temp": "Virta + lämpötila",
-  "editor.hide_buttons": "Piilota painikkeet",
+  "editor.buttons": "Näytä painikkeet",
   "editor.show_presets": "Näytä esiasetuspainikkeet",
   "editor.show_preheat": "Näytä älykäs esilämmitys",
   "editor.remote_off_action": "Kun etäkäyttö on pois",

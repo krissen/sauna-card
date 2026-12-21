@@ -142,7 +142,7 @@
   "editor.controls_none": "Keine",
   "editor.controls_power": "Nur Ein/Aus",
   "editor.controls_power_temp": "Ein/Aus + Temperatur",
-  "editor.hide_buttons": "Schaltflächen ausblenden",
+  "editor.buttons": "Schaltflächen anzeigen",
   "editor.show_presets": "Voreinstellungs-Chips anzeigen",
   "editor.show_preheat": "Intelligentes Vorheizen anzeigen",
   "editor.remote_off_action": "Wenn Fernsteuerung aus ist",

@@ -217,16 +217,13 @@ export const DEFAULT_DASHBOARD_TILES: BadgeItemKey[] = [
 export const DEFAULT_COOLDOWN_TARGET = 25;
 
 // Read-only control chips shown in I5. Interactivity (callService) lands in I6.
-const CONTROLS: Array<{ key: string; icon: string; labelKey: string }> = [
-  { key: "power", icon: "mdi:power", labelKey: "control.power" },
-  { key: "light", icon: "mdi:lightbulb", labelKey: "control.light" },
-  { key: "fan", icon: "mdi:fan", labelKey: "control.fan" },
-  { key: "steamer", icon: "mdi:pot-steam", labelKey: "control.steamer" },
-];
-
-// Chips that `hide_buttons` can remove. The start button, the stepper and the
-// other chips (fan, steamer, …) are never affected.
-export const HIDEABLE_BUTTONS = ["power", "light"] as const;
+export const CONTROLS: Array<{ key: string; icon: string; labelKey: string }> =
+  [
+    { key: "power", icon: "mdi:power", labelKey: "control.power" },
+    { key: "light", icon: "mdi:lightbulb", labelKey: "control.light" },
+    { key: "fan", icon: "mdi:fan", labelKey: "control.fan" },
+    { key: "steamer", icon: "mdi:pot-steam", labelKey: "control.steamer" },
+  ];
 
 // After a start, the integration optimistically flips power on, then the device
 // reverts to off if the device refuses (some models do with the door open). We
@@ -532,15 +529,13 @@ export class SaunaCard extends LitElement {
         `sauna-card: "table_length" must be an integer 1-${maxLength} for the chosen period`,
       );
     }
-    if (config.hide_buttons !== undefined) {
-      if (!Array.isArray(config.hide_buttons)) {
-        throw new Error('sauna-card: "hide_buttons" must be an array');
+    if (config.buttons !== undefined) {
+      if (!Array.isArray(config.buttons)) {
+        throw new Error('sauna-card: "buttons" must be an array');
       }
-      for (const b of config.hide_buttons) {
-        if (!(HIDEABLE_BUTTONS as readonly unknown[]).includes(b)) {
-          throw new Error(
-            `sauna-card: invalid hide_buttons entry "${String(b)}"`,
-          );
+      for (const b of config.buttons) {
+        if (!CONTROLS.some((c) => c.key === b)) {
+          throw new Error(`sauna-card: invalid buttons entry "${String(b)}"`);
         }
       }
     }
@@ -2098,12 +2093,11 @@ export class SaunaCard extends LitElement {
     // must respect the same block as the start button (e.g. an open door). The
     // auxiliary chips (light, fan, steamer) stay usable under disable_start.
     const startBlocked = this._remoteBlocked(s);
-    const hidden = this._config.hide_buttons ?? [];
+    const wanted = this._config.buttons;
     const shown = CONTROLS.filter(
-      (c) =>
-        s.entities[c.key] && !(hidden as readonly string[]).includes(c.key),
+      (c) => s.entities[c.key] && (!wanted || wanted.includes(c.key)),
     );
-    // No empty row when every chip is hidden.
+    // No empty row when no chip is left.
     if (!shown.length) return nothing;
     return html`<div class="chips">
       ${shown.map((c) => {

@@ -142,7 +142,7 @@
   "editor.controls_none": "None",
   "editor.controls_power": "Power only",
   "editor.controls_power_temp": "Power + temperature",
-  "editor.hide_buttons": "Hide buttons",
+  "editor.buttons": "Show buttons",
   "editor.show_presets": "Show preset chips",
   "editor.show_preheat": "Show smart preheat",
   "editor.remote_off_action": "When remote control is off",

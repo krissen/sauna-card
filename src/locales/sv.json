@@ -142,7 +142,7 @@
   "editor.controls_none": "Inga",
   "editor.controls_power": "Endast ström",
   "editor.controls_power_temp": "Ström + temperatur",
-  "editor.hide_buttons": "Dölj knappar",
+  "editor.buttons": "Visa knappar",
   "editor.show_presets": "Visa förinställningsknappar",
   "editor.show_preheat": "Visa smart förvärmning",
   "editor.remote_off_action": "När fjärrstyrning är av",
