@@ -225,12 +225,13 @@ function expected(
         : form === "alternative"
           ? "alternative"
           : undefined;
-  const mode = own ?? (place === "default" ? "hide" : "alternative");
+  const mode = own ?? "alternative";
   if (mode === "hide") return "hidden";
   // The alternative row type only has one while the sauna is off (it is here),
   // and it is the session length.
-  if (mode === "alternative" && kind === "alternative") return "alt";
-  return "dash";
+  if (kind === "alternative") return mode === "alternative" ? "alt" : "dash";
+  // In the default list an item without an alternative is hidden, never dashed.
+  return place === "default" ? "hidden" : "dash";
 }
 
 const PLACES: Place[] = ["dashboard", "hero", "compact", "default"];
@@ -262,6 +263,7 @@ describe("empty rows", () => {
             if (want === "hidden") {
               expect(out.text).not.toContain(LABEL[kind]);
               if (place !== "default") expect(out.count).toBe(0);
+              else expect(out.text).not.toContain("Unavailable");
               return;
             }
             if (want === "dash") {

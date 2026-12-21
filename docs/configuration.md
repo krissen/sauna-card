@@ -177,9 +177,10 @@ dashboard_tiles:
 The default depends on who wrote the list. In a list you wrote yourself
 (`dashboard_tiles`, `hero_items`, each slot you set in `compact_slots`), a row
 without a value shows its alternative if it has one, else a dash. The default
-list and the default compact slots keep hiding what they cannot show, so a card
-without a cost sensor gets no empty cost tile. Set `empty: hide` on a row to get
-the old behaviour back in your own list.
+list and the default compact slots show a row's alternative when it has one and
+hide it otherwise, so a card without a cost sensor still gets no empty cost
+tile. Set `empty: hide` on a row to get the old behaviour back in your own
+list.
 
 A dash keeps the row's usual name and opens the same more-info dialog, and a
 screen reader hears that the value is unavailable rather than just the

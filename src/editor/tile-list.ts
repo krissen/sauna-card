@@ -68,7 +68,7 @@ export interface TileListOptions {
   onMoved?: (oldIndex: number, newIndex: number) => void;
   /** What a row without its own empty choice does, shown selected in each
    * row's selector. Omit to offer no choice (the badge ignores it). */
-  defaultEmpty?: "alternative" | "hide";
+  defaultEmpty?: "alternative" | "hide" | "alternative-or-hide";
 }
 
 const labelOf = (key: string, lang: string): string =>
@@ -145,11 +145,16 @@ export function renderTileList(o: TileListOptions): TemplateResult {
 
   /** What a row does without its own choice: the list's default, except that
    * "alternative" is a dash for an item that has none. */
-  const defaultEmptyFor = (item: BadgeItemKey | undefined): EmptyMode =>
-    o.defaultEmpty === "alternative" &&
-    (item === undefined || !itemHasAlternative(item))
-      ? "dash"
-      : (o.defaultEmpty ?? "hide");
+  const defaultEmptyFor = (item: BadgeItemKey | undefined): EmptyMode => {
+    const hasAlt = item !== undefined && itemHasAlternative(item);
+    if (o.defaultEmpty === "alternative") {
+      return hasAlt ? "alternative" : "dash";
+    }
+    if (o.defaultEmpty === "alternative-or-hide") {
+      return hasAlt ? "alternative" : "hide";
+    }
+    return "hide";
+  };
 
   /** Store an empty choice: the row's default is stored as nothing, so a
    * catalog row stays (or becomes) a plain string. */

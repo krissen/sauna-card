@@ -169,6 +169,12 @@ const UNAVAILABLE_STATES = new Set(["unavailable", "unknown", "none", ""]);
 // card warns that it was not confirmed.
 const PREHEAT_WAIT_MS = 30_000;
 
+// What a row without its own empty choice does when it has no value. A list the
+// user wrote shows the alternative if there is one, else a dash; the default
+// list and slots try the alternative and hide when there is none, so an item
+// without a source never leaves a dash on an untouched card.
+type EmptyFallback = "alternative" | "hide" | "alternative-or-hide";
+
 function entityUnavailable(state: string | undefined): boolean {
   return state === undefined || UNAVAILABLE_STATES.has(state);
 }
@@ -2491,12 +2497,15 @@ export class SaunaCard extends LitElement {
    * unknown; text states and a real 0 are shown. */
   private _customTile(
     entry: CustomTile,
-    mode: EmptyMode,
+    choice: EmptyMode | undefined,
+    fallback: EmptyFallback,
   ): TemplateResult | typeof nothing {
     const st = visibleEntityState(this.hass, entry.entity);
     if (!st) {
-      if (mode === "hide") return nothing;
-      // A custom sensor has no alternative value: a dash is what is left.
+      const mode = choice ?? fallback;
+      // A custom sensor has no alternative value: outside a dash request it
+      // is hidden, like the default list always did.
+      if (mode === "hide" || mode === "alternative-or-hide") return nothing;
       return this._dashTile(
         entityDisplayName(this.hass, entry),
         entry.entity,
@@ -2526,17 +2535,20 @@ export class SaunaCard extends LitElement {
   private _catalogTile(
     s: SaunaState,
     key: BadgeItemKey,
-    mode: EmptyMode,
+    choice: EmptyMode | undefined,
+    fallback: EmptyFallback,
   ): TemplateResult | typeof nothing {
     const def = BADGE_ITEMS[key];
     const ds = this._displayState(s);
     if (def.value(ds, this._t)) return this._itemTile(s, key);
+    const mode = choice ?? fallback;
     if (mode === "hide") return nothing;
-    if (mode === "alternative" && def.alternative) {
-      const alt = def.alternative(ds);
+    if (mode === "alternative" || mode === "alternative-or-hide") {
+      const alt = def.alternative?.(ds);
       if (alt && BADGE_ITEMS[alt].value(ds, this._t)) {
         return this._itemTile(s, alt);
       }
+      if (mode === "alternative-or-hide") return nothing;
     }
     return this._dashTile(
       this._t(def.labelKey),
@@ -2565,21 +2577,21 @@ export class SaunaCard extends LitElement {
   private _entryTile(
     s: SaunaState,
     entry: unknown,
-    fallback: "alternative" | "hide",
+    fallback: EmptyFallback,
   ): TemplateResult | typeof nothing {
     const parsed = tileEntry(entry);
     if (!parsed) return nothing;
     if (isCatalogTile(parsed)) {
       return isBadgeItemKey(parsed.item)
-        ? this._catalogTile(s, parsed.item, parsed.empty ?? fallback)
+        ? this._catalogTile(s, parsed.item, parsed.empty, fallback)
         : nothing;
     }
     if (typeof parsed === "string") {
       return isBadgeItemKey(parsed)
-        ? this._catalogTile(s, parsed, fallback)
+        ? this._catalogTile(s, parsed, undefined, fallback)
         : nothing;
     }
-    return this._customTile(parsed, parsed.empty ?? fallback);
+    return this._customTile(parsed, parsed.empty, fallback);
   }
 
   // ---- month table ----
@@ -2769,7 +2781,7 @@ export class SaunaCard extends LitElement {
   private _tilesRow(
     s: SaunaState,
     entries: readonly unknown[],
-    fallback: "alternative" | "hide",
+    fallback: EmptyFallback,
   ): TemplateResult | typeof nothing {
     // Build the tiles first and drop the container entirely when every
     // configured entry is absent, so we never render an empty grid.
@@ -3135,9 +3147,11 @@ export class SaunaCard extends LitElement {
         ${this._tilesRow(
           s,
           this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES,
-          // The default list keeps hiding what it has no source for; a list
-          // the user wrote shows a dash instead.
-          this._config.dashboard_tiles === undefined ? "hide" : "alternative",
+          // The default list tries an item's alternative and hides the rest;
+          // a list the user wrote dashes instead.
+          this._config.dashboard_tiles === undefined
+            ? "alternative-or-hide"
+            : "alternative",
         )}
         ${this._monthTableBlock()}
         ${this._showMain
@@ -3225,13 +3239,13 @@ export class SaunaCard extends LitElement {
   private _slot(
     s: SaunaState,
     value: TileEntry | undefined,
-    fallback: "alternative" | "hide",
+    fallback: EmptyFallback,
   ): TemplateResult | typeof nothing {
     const parsed = tileEntry(value);
     if (!parsed) return nothing;
     if (isCatalogTile(parsed)) {
       return isBadgeItemKey(parsed.item)
-        ? this._catalogSlot(s, parsed.item, parsed.empty ?? fallback)
+        ? this._catalogSlot(s, parsed.item, parsed.empty, fallback)
         : nothing;
     }
     if (typeof parsed === "string") {
@@ -3240,27 +3254,30 @@ export class SaunaCard extends LitElement {
         return html`<span class="cname">${this._configName(s)}</span>`;
       }
       return isBadgeItemKey(parsed)
-        ? this._catalogSlot(s, parsed, fallback)
+        ? this._catalogSlot(s, parsed, undefined, fallback)
         : nothing;
     }
-    return this._customSlot(parsed, parsed.empty ?? fallback);
+    return this._customSlot(parsed, parsed.empty, fallback);
   }
 
   /** One catalog item in a compact slot, with the tiles' no-value rule. */
   private _catalogSlot(
     s: SaunaState,
     key: BadgeItemKey,
-    mode: EmptyMode,
+    choice: EmptyMode | undefined,
+    fallback: EmptyFallback,
   ): TemplateResult | typeof nothing {
     const def = BADGE_ITEMS[key];
     const ds = this._displayState(s);
     const v = def.value(ds, this._t);
     if (v) return this._slotValue(s, key, v.text, v.unit);
+    const mode = choice ?? fallback;
     if (mode === "hide") return nothing;
-    if (mode === "alternative" && def.alternative) {
-      const alt = def.alternative(ds);
+    if (mode === "alternative" || mode === "alternative-or-hide") {
+      const alt = def.alternative?.(ds);
       const altV = alt ? BADGE_ITEMS[alt].value(ds, this._t) : null;
       if (alt && altV) return this._slotValue(s, alt, altV.text, altV.unit);
+      if (mode === "alternative-or-hide") return nothing;
     }
     const inner = html`<ha-icon icon=${def.icon(ds)}></ha-icon>
       <span class="cval">—</span>
@@ -3304,11 +3321,13 @@ export class SaunaCard extends LitElement {
    * readable (or dashed, when the row asks for that). */
   private _customSlot(
     entry: CustomTile,
-    mode: EmptyMode,
+    choice: EmptyMode | undefined,
+    fallback: EmptyFallback,
   ): TemplateResult | typeof nothing {
     const st = visibleEntityState(this.hass, entry.entity);
     if (!st) {
-      if (mode === "hide") return nothing;
+      const mode = choice ?? fallback;
+      if (mode === "hide" || mode === "alternative-or-hide") return nothing;
       return this._readout(
         MI_TAG.span,
         "citem",
@@ -3334,9 +3353,11 @@ export class SaunaCard extends LitElement {
     // fills the other slots rather than leaving them blank.
     const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
     // A slot the config sets follows the user-list rule; an untouched default
-    // slot keeps hiding.
-    const fallback = (pos: "left" | "mid" | "right"): "alternative" | "hide" =>
-      this._config.compact_slots?.[pos] === undefined ? "hide" : "alternative";
+    // slot tries the alternative and hides the rest.
+    const fallback = (pos: "left" | "mid" | "right"): EmptyFallback =>
+      this._config.compact_slots?.[pos] === undefined
+        ? "alternative-or-hide"
+        : "alternative";
     // The remote-off cue lives in the status slot; if the user removed status
     // from compact, surface the lock in the left slot so the cue isn't lost.
     const lockLeft =

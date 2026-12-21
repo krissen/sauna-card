@@ -694,10 +694,10 @@ export class SaunaCardEditor extends LitElement {
             keepSelect: true,
             entries: cur === "none" ? [] : [cur],
             // A slot the user set follows the user-list rule; an untouched
-            // default slot keeps hiding.
+            // default slot tries the alternative and hides the rest.
             defaultEmpty:
               this._config.compact_slots?.[slot.pos] === undefined
-                ? "hide"
+                ? "alternative-or-hide"
                 : "alternative",
             specials: [
               { value: "none", label: t("editor.slot_none", lang) },
@@ -799,9 +799,12 @@ export class SaunaCardEditor extends LitElement {
         hass: this.hass,
         lang,
         entries: this._list(spec),
-        // The default list keeps hiding; a list the user wrote dashes.
+        // The default list tries an alternative and hides the rest; a list
+        // the user wrote dashes.
         defaultEmpty:
-          this._config[spec.configKey] === undefined ? "hide" : "alternative",
+          this._config[spec.configKey] === undefined
+            ? "alternative-or-hide"
+            : "alternative",
         onChange: (next) => this._setList(spec, next),
         onAdd: (key) => this._add(spec, key),
         onMove: (i, dir) => this._move(spec, i, dir),
