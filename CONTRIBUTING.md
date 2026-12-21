@@ -1,8 +1,6 @@
 # Contributing to sauna-card
 
-Thanks for considering it. This card was built for one person's sauna and shared
-in case it's useful to others, so contributions — especially from people with
-hardware and integrations I can't test myself — genuinely move it forward.
+Thanks for considering it. This card was built for one person's sauna and shared in case it's useful to others, so contributions, especially from people with hardware and integrations I can't test myself, genuinely move it forward.
 
 ## Ways to help
 
@@ -21,10 +19,7 @@ hardware and integrations I can't test myself — genuinely move it forward.
 
 ## Developer docs
 
-The entry point for working on the card is
-**[docs/dev/](docs/dev/README.md)** — code layout, the build/test commands, the
-adapter contract, and the per-task guides above. It's written for the community,
-not just the maintainers.
+The entry point for working on the card is **[docs/dev/](docs/dev/README.md)**: code layout, the build/test commands, the adapter contract, and the per-task guides above. It's written for the community, not just the maintainers.
 
 ## Working on a change
 
@@ -41,12 +36,7 @@ npm run check      # the same gate CI runs: prek + lint + typecheck + test + bui
 `npm run check` expects `prek` and `gitleaks` to be resolvable; run `npm run
 setup` once first if either is missing (see below).
 
-A pull request should build cleanly and pass `npm run check` (or at least
-`npm run test` and `npm run lint`). Keep commits focused (one logical change
-each), follow the commit message format below, label your issue or PR, and
-describe what you tested against — including any model or integration you
-*couldn't* test, so a reviewer knows where to look. Open PRs against the `dev`
-branch.
+A pull request should build cleanly and pass `npm run check` (or at least `npm run test` and `npm run lint`). Keep commits focused (one logical change each), follow the commit message format below, label your issue or PR, and describe what you tested against, including any model or integration you *couldn't* test, so a reviewer knows where to look. Open PRs against the `dev` branch.
 
 ### Local quality gate (pre-commit/pre-push hooks)
 
@@ -54,34 +44,13 @@ branch.
 automatically as Git hooks from `.pre-commit-config.yaml`. Setup differs
 depending on how your machine runs Git hooks:
 
-- **Ordinary clone (most contributors):** run `npm run setup` once. It
-  resolves `prek` on demand via `pipx run --spec`/`uv tool run --from`
-  (pinned to the exact version this repo's CI uses, regardless of any other
-  `prek` on your machine) and checks for `gitleaks`, then runs `prek install`
-  / `prek install --hook-type pre-push` to wire the hooks into this clone's
-  own `.git/hooks` — the generated hook scripts point straight at the
-  resolved, version-pinned binary, so `pipx`/`uv` aren't invoked again on
-  every commit. Re-run it any time; it's idempotent.
-- **A machine that routes all repos through a global `core.hooksPath`
-  dispatcher** (a maintainer convention, not the norm): `prek install`
-  refuses to write local hooks there on purpose, since Git would never read
-  them. Use `git config prek.enabled true` instead — the dispatcher runs prek
-  for any repo that opts in that way. `npm run setup` detects this case
-  automatically and tells you which command to run.
+- **Ordinary clone (most contributors):** run `npm run setup` once. It resolves `prek` on demand via `pipx run --spec`/`uv tool run --from` (pinned to the exact version this repo's CI uses, regardless of any other `prek` on your machine) and checks for `gitleaks`, then runs `prek install` / `prek install --hook-type pre-push` to wire the hooks into this clone's own `.git/hooks`. The generated hook scripts point straight at the resolved, version-pinned binary, so `pipx`/`uv` aren't invoked again on every commit. Re-run it any time; it's idempotent.
+- **A machine that routes all repos through a global `core.hooksPath` dispatcher** (a maintainer convention, not the norm): `prek install` refuses to write local hooks there on purpose, since Git would never read them. Use `git config prek.enabled true` instead: the dispatcher runs prek for any repo that opts in that way. `npm run setup` detects this case automatically and tells you which command to run.
 
 The escape hatch differs by clone, and the two must not be confused:
 
-- **Ordinary clone:** `git commit --no-verify` skips every hook
-  `npm run setup` installed, for one commit. To skip specific hooks
-  instead of all of them, set `SKIP=<hook-id>[,<hook-id>...]` or
-  `PREK_SKIP=<hook-id>[,<hook-id>...]` (both are read directly by
-  `prek`, comma-delimited, e.g. `SKIP=eslint,prettier git commit`) —
-  this works on any ordinary clone and needs no dispatcher.
-- **A maintainer machine routing hooks through a global
-  `core.hooksPath` dispatcher:** `SKIP_PREK=1 git commit` only does
-  something there (the `git config prek.enabled true` case above) —
-  that dispatcher, not `prek` or Git itself, is what reads
-  `SKIP_PREK`. It has no effect on an ordinary clone.
+- **Ordinary clone:** `git commit --no-verify` skips every hook `npm run setup` installed, for one commit. To skip specific hooks instead of all of them, set `SKIP=<hook-id>[,<hook-id>...]` or `PREK_SKIP=<hook-id>[,<hook-id>...]` (both are read directly by `prek`, comma-delimited, e.g. `SKIP=eslint,prettier git commit`); this works on any ordinary clone and needs no dispatcher.
+- **A maintainer machine routing hooks through a global `core.hooksPath` dispatcher:** `SKIP_PREK=1 git commit` only does something there (the `git config prek.enabled true` case above): that dispatcher, not `prek` or Git itself, is what reads `SKIP_PREK`. It has no effect on an ordinary clone.
 
 Either way, the separate AI-attribution guard is unaffected.
 
@@ -92,8 +61,7 @@ mandatory scope: `type(scope): subject`.
 
 - **type**: one of `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`,
   `build`, `ci`, `chore`, `revert`.
-- **scope**: required, lowercase, short — a filename without its extension or
-  a module/feature name (e.g. `adapters`, `editor`, `i18n`).
+- **scope**: required, lowercase, short: a filename without its extension or a module/feature name (e.g. `adapters`, `editor`, `i18n`).
 - **subject**: imperative mood, lowercase first letter, no trailing period.
 - **Breaking change**: `type(scope)!: subject` with a `BREAKING CHANGE:`
   footer.
