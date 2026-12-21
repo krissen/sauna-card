@@ -2,7 +2,6 @@ import { LitElement, html, css, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import type {
   CostEntities,
-  EmptyFallback,
   Hass,
   PeriodicEntities,
   SaunaCardConfig,
@@ -36,7 +35,12 @@ import {
   renderEntityMapSection,
 } from "./editor/cost-entities";
 import { renderTileList, tileListStyles } from "./editor/tile-list";
-import { isCatalogTile, isCustomTile, tileItemKey } from "./utils/tile-entries";
+import {
+  fallbackFor,
+  isCatalogTile,
+  isCustomTile,
+  tileItemKey,
+} from "./utils/tile-entries";
 import { hassTempUnit } from "./utils/temperature";
 import { AVERAGE_PERIOD_CHOICES, averageKeyOfItem } from "./utils/averages";
 
@@ -122,12 +126,6 @@ const CONTENT_CONFIG_KEYS = [
   "hero_items",
   "compact_slots",
 ] as const;
-
-/** The rule for a list or slot: an untouched default tries an alternative and
- * hides the rest; a saved one is the user's own and dashes the rest. */
-function fallbackFor(saved: boolean): EmptyFallback {
-  return saved ? "alternative" : "alternative-or-hide";
-}
 
 /**
  * Keep a default row's outcome when the list or slot becomes the user's own:

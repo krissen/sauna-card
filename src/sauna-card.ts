@@ -64,6 +64,8 @@ import {
   entityDisplayName,
   entityIcon,
   formatEntityState,
+  emptyModeFor,
+  fallbackFor,
   iconTemplate,
   isCatalogTile,
   tileEntry,
@@ -2541,16 +2543,24 @@ export class SaunaCard extends LitElement {
     s: SaunaState,
     key?: BadgeItemKey,
   ): EmptyOutcome {
-    const mode = choice ?? fallback;
-    if (mode === "hide") return { kind: "hide" };
-    if (mode === "alternative" || mode === "alternative-or-hide") {
+    // Resolve the alternative (and whether it has a value) only for a catalog
+    // row, so a custom sensor never computes the display state for nothing.
+    let alt: BadgeItemKey | undefined;
+    if (key !== undefined) {
       const ds = this._displayState(s);
-      const alt =
-        key === undefined ? undefined : BADGE_ITEMS[key].alternative?.(ds);
-      if (alt !== undefined && BADGE_ITEMS[alt].value(ds, this._t) !== null) {
-        return { kind: "alternative", key: alt };
+      const candidate = BADGE_ITEMS[key].alternative?.(ds);
+      if (
+        candidate !== undefined &&
+        BADGE_ITEMS[candidate].value(ds, this._t) !== null
+      ) {
+        alt = candidate;
       }
-      if (mode === "alternative-or-hide") return { kind: "hide" };
+    }
+    // The same mapping the editor's selector uses, so they cannot disagree.
+    const mode = choice ?? emptyModeFor(fallback, alt !== undefined);
+    if (mode === "hide") return { kind: "hide" };
+    if (mode === "alternative" && alt !== undefined) {
+      return { kind: "alternative", key: alt };
     }
     return { kind: "dash" };
   }
@@ -3168,9 +3178,7 @@ export class SaunaCard extends LitElement {
           this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES,
           // The default list tries an item's alternative and hides the rest;
           // a list the user wrote dashes instead.
-          this._config.dashboard_tiles === undefined
-            ? "alternative-or-hide"
-            : "alternative",
+          fallbackFor(this._config.dashboard_tiles !== undefined),
         )}
         ${this._monthTableBlock()}
         ${this._showMain
@@ -3373,9 +3381,7 @@ export class SaunaCard extends LitElement {
     // A slot the config sets follows the user-list rule; an untouched default
     // slot tries the alternative and hides the rest.
     const fallback = (pos: "left" | "mid" | "right"): EmptyFallback =>
-      this._config.compact_slots?.[pos] === undefined
-        ? "alternative-or-hide"
-        : "alternative";
+      fallbackFor(this._config.compact_slots?.[pos] !== undefined);
     // The remote-off cue lives in the status slot; if the user removed status
     // from compact, surface the lock in the left slot so the cue isn't lost.
     const lockLeft =

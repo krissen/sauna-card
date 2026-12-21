@@ -509,10 +509,21 @@ describe("the first save keeps each row's outcome", () => {
             const expectedShown =
               storedEmpty ?? (kind === "hasAlt" ? "alternative" : "dash");
             const again = targetRow(editor, place, kind)!;
+            const shownAfter =
+              again.querySelector<HTMLSelectElement>("select.empty")!.value;
+            expect(shownAfter, "selector").toBe(expectedShown);
+            // The selector can never show another mode than the card follows.
+            const shownMode = shownAfter as EmptyMode;
             expect(
-              again.querySelector<HTMLSelectElement>("select.empty")!.value,
-              "selector",
-            ).toBe(expectedShown);
+              shownMode === "hide"
+                ? "hidden"
+                : shownMode === "dash"
+                  ? "dash"
+                  : kind === "hasAlt"
+                    ? "alt"
+                    : "dash",
+              "editor vs card",
+            ).toBe(displayOf(card, place, kind));
           });
         }
       }

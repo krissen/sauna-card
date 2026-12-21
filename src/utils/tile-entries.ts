@@ -5,6 +5,7 @@ import { html, type TemplateResult } from "lit";
 import type {
   CatalogTile,
   CustomTile,
+  EmptyFallback,
   EmptyMode,
   Hass,
   HassEntityState,
@@ -53,6 +54,23 @@ export function tileItemKey(e: unknown): string | undefined {
 /** The row's own choice for having no value, when it is an object. */
 export function tileEntryEmpty(e: TileEntry): EmptyMode | undefined {
   return typeof e === "string" ? undefined : e.empty;
+}
+
+/** The rule for a tile list or slot: an untouched default tries an
+ * alternative and hides the rest; a saved one is the user's own and dashes
+ * the rest. */
+export function fallbackFor(saved: boolean): EmptyFallback {
+  return saved ? "alternative" : "alternative-or-hide";
+}
+
+/** The mode a row shows without its own choice: its alternative when it has
+ * one, else a dash in an own list and a hide in the default one. */
+export function emptyModeFor(
+  fallback: EmptyFallback,
+  hasAlternative: boolean,
+): EmptyMode {
+  if (hasAlternative) return "alternative";
+  return fallback === "alternative" ? "dash" : "hide";
 }
 
 /** A stable key for the editor's list (the index keeps duplicates apart). */
