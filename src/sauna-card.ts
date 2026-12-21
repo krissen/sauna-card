@@ -43,7 +43,7 @@ import {
   type TempSample,
   type CooldownAnchor,
 } from "./graph-phase";
-import { fetchHistory, fetchLastSession, lastChangedAt } from "./utils/history";
+import { fetchHistory, fetchLastSession } from "./utils/history";
 import { PassHistory } from "./utils/pass-history";
 import { FetchGate } from "./utils/fetch-gate";
 import { withPassLengths } from "./utils/duration";
@@ -801,7 +801,7 @@ export class SaunaCard extends LitElement {
           s.currentTemp,
           this._cooldownTargetC(),
           this._cooldownAnchor,
-          lastChangedAt(this.hass, s.entities.power),
+          s.powerChangedAt,
           Date.now(),
         ),
       averages: this._averages.snapshot,

@@ -183,6 +183,58 @@ describe("cooling down status", () => {
     }
   }
 
+  // An app-started pass leaves the switch off, long ago; the heating sensor
+  // went off just now and dates the end of the pass.
+  for (const surface of ["header", "badge"] as Surface[]) {
+    for (const [name, heatAge, cooling] of [
+      ["the heating sensor just went off", MIN, true],
+      ["nothing datable", null, false],
+    ] as const) {
+      it(`app-started pass: ${name}, ${surface}`, async () => {
+        const h = makeHass("off", 60, 3 * MAX_AGE);
+        if (heatAge !== null) {
+          h.entities!["binary_sensor.heat"] = {
+            entity_id: "binary_sensor.heat",
+            platform: "harvia_sauna",
+            translation_key: "heat_on",
+            device_id: DEVICE,
+          };
+          h.states["binary_sensor.heat"] = {
+            entity_id: "binary_sensor.heat",
+            state: "off",
+            attributes: {},
+            last_changed: new Date(Date.now() - heatAge).toISOString(),
+          };
+        } else {
+          delete h.states["switch.power"].last_changed;
+        }
+        const el =
+          surface === "badge"
+            ? new SaunaBadge()
+            : (new SaunaCard() as unknown as SaunaBadge);
+        el.setConfig(
+          surface === "badge"
+            ? ({
+                type: "custom:sauna-badge",
+                content: "single",
+                single_item: "status",
+              } as SaunaBadgeConfig)
+            : ({ type: "custom:sauna-card" } as never),
+        );
+        document.body.appendChild(el);
+        mounted.push(el);
+        el.hass = h;
+        await el.updateComplete;
+        const text = norm(
+          surface === "badge"
+            ? el.shadowRoot!.textContent
+            : el.shadowRoot!.querySelector(".badge")?.textContent,
+        );
+        expect(text.includes(COOLING)).toBe(cooling);
+      });
+    }
+  }
+
   it("does not depend on the graph being shown", async () => {
     const card = new SaunaCard();
     card.setConfig({

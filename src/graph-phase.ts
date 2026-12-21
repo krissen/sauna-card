@@ -205,9 +205,11 @@ export const DEFAULT_COOLDOWN_TARGET = 25;
  * graph uses, and within the window's 24h cap. The open window's baseline and
  * start win; without one (the badge, a reloaded card, no graph) the configured
  * target or the default stands in, as in the card's reconstruction, and the cap
- * counts from `offSince`, when the power switch last changed. A restart of Home
- * Assistant resets that to the restart, which at worst keeps "cooling down"
- * for up to a day after it: acceptable. An unknown start or temperature is not
+ * counts from `offSince`, when the pass ended (SaunaState.powerChangedAt: the
+ * latest of the heating, ready and switch signals that went off, so a pass
+ * started from the app counts too). A restart of Home Assistant resets the
+ * signals' change time to the restart, which at worst keeps "cooling down" for
+ * up to a day after it: acceptable. An unknown start or temperature is not
  * cooling, so a room warmer than the limit cannot show it forever.
  */
 export function isCooling(

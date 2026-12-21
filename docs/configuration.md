@@ -106,11 +106,12 @@ sauna counts as off meanwhile: controls, the start button and the remaining-time
 fallback behave as before. This works without the graph (`show_cooldown_graph:
 false`) and after a page reload. Without an open cool-down window (the badge, a
 reloaded card) the limit is `cooldown_target_temp`, else 25 °C (77 °F). Cooling
-down also ends 24 hours after the power switch last turned off, the same cap as
-the cool-down graph, so a room warmer than the limit does not show it forever.
-When that time is unknown the status is Off. A Home Assistant restart resets the
-switch's change time to the restart, which at worst keeps Cooling down for up
-to a day longer.
+down also ends 24 hours after the pass ended, the same cap as the cool-down
+graph, so a room warmer than the limit does not show it forever. The end is the
+latest of the heating, ready and power switch signals that went off, so a pass
+started from the Harvia app counts too; when none can be dated the status is
+Off. A Home Assistant restart resets those signals' change time to the restart,
+which at worst keeps Cooling down for up to a day longer.
 
 ## Layouts
 
