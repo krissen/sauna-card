@@ -745,7 +745,7 @@ describe("sauna-card-editor tile icons toggle", () => {
       ),
     ) as unknown as HTMLElement & { data: Record<string, unknown> };
     expect(form).toBeTruthy();
-    expect(form.data.show_tile_icons).toBeUndefined();
+    expect(form.data.show_tile_icons).toBe(false);
     const toggle = (on: boolean): boolean =>
       form.dispatchEvent(
         new CustomEvent("value-changed", {

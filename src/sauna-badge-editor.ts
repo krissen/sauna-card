@@ -27,6 +27,30 @@ import {
 } from "./editor/panel";
 import { renderTileList, tileListStyles } from "./editor/tile-list";
 import { tileEntry, tileItemKey } from "./utils/tile-entries";
+import {
+  dropFormDefaults,
+  withFormDefaults,
+  type FormDefaults,
+} from "./editor/form-defaults";
+import { DEFAULT_ITEMS } from "./sauna-badge";
+
+// Each form field with a default, shown at it while absent and never stored
+// when equal to it (see form-defaults).
+const FORM_DEFAULTS: FormDefaults = {
+  content: "primary",
+  average_period: "total",
+  include_heat_up: true,
+  visual: "chip",
+  show_label: false,
+  label_position: "right",
+  scale: 1,
+  show_cost_currency: true,
+  cost_decimals: 0,
+  language: "",
+};
+
+// What the badge shows while single_item is unset.
+const DEFAULT_SINGLE_ITEM = "current_temp";
 
 interface SchemaItem {
   name: string;
@@ -257,7 +281,7 @@ export class SaunaBadgeEditor extends LitElement {
       this._config.content === "single"
         ? [this._config.single_item]
         : this._config.content === "row"
-          ? (this._config.items ?? [])
+          ? this._rowEntries()
           : [];
     return items.some((e) => {
       const k = tileItemKey(e);
@@ -311,6 +335,18 @@ export class SaunaBadgeEditor extends LitElement {
     // fields hidden by the current content mode).
     const value = (ev.detail as { value: Partial<SaunaBadgeConfig> }).value;
     const patch: Partial<SaunaBadgeConfig> = { ...value };
+    // render() shows every absent field at its default; a default-equal
+    // value is dropped again, so no edit writes a default into the config.
+    const patchRec = patch as Record<string, unknown>;
+    dropFormDefaults(patchRec, FORM_DEFAULTS);
+    // The source shows Harvia while absent (auto-detect); only that shown,
+    // unchanged value is not written. An explicit Harvia is kept.
+    if (
+      patchRec.integration === "harvia_sauna" &&
+      this._config.integration === undefined
+    ) {
+      patchRec.integration = undefined;
+    }
     const was = this._config.integration;
     if (value.integration === "manual" && was !== "manual") {
       patch.entity_map = this._config.entity_map ?? {};
@@ -397,15 +433,24 @@ export class SaunaBadgeEditor extends LitElement {
 
   // ---- tile entries ----
 
+  /** The row's entries as the badge shows them: its default items while the
+   * list is unset or holds nothing it can show. */
+  private _rowEntries(): TileEntry[] {
+    const entries = (this._config.items ?? []).filter(
+      (e): e is TileEntry => tileEntry(e) !== undefined,
+    );
+    return entries.length ? entries : [...DEFAULT_ITEMS];
+  }
+
   /** The single item or the row's items: one shared list editor, so a custom
    * sensor can be added, renamed, re-iconed, moved and removed. */
   private _tilesSection(): TemplateResult | typeof nothing {
     const lang = this._lang;
     const content = this._config.content ?? "primary";
     if (content === "single") {
-      const entries = [tileEntry(this._config.single_item)].filter(
-        (e): e is TileEntry => e !== undefined,
-      );
+      const entries = [
+        tileEntry(this._config.single_item ?? DEFAULT_SINGLE_ITEM),
+      ].filter((e): e is TileEntry => e !== undefined);
       return html`<div class="tiles-single">
         <div class="title">${t("editor.item", lang)}</div>
         ${renderTileList({
@@ -419,9 +464,7 @@ export class SaunaBadgeEditor extends LitElement {
       </div>`;
     }
     if (content === "row") {
-      const entries = (this._config.items ?? []).filter(
-        (e): e is TileEntry => tileEntry(e) !== undefined,
-      );
+      const entries = this._rowEntries();
       return html`<div class="tiles-row">
         <div class="title">${t("editor.items", lang)}</div>
         ${renderTileList({
@@ -547,10 +590,9 @@ export class SaunaBadgeEditor extends LitElement {
   override render(): TemplateResult | typeof nothing {
     if (!this.hass) return nothing;
     const data = {
-      ...this._config,
+      ...withFormDefaults(this._config, FORM_DEFAULTS),
+      // Pre-select Harvia while no integration is set (auto-detect).
       integration: this._config.integration || "harvia_sauna",
-      show_cost_currency: this._config.show_cost_currency ?? true,
-      include_heat_up: this._config.include_heat_up ?? true,
     };
     const schema = this._schema();
     const lang = this._lang;

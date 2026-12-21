@@ -85,7 +85,11 @@ const VISUALS: BadgeVisual[] = [
 const LABEL_POSITIONS: BadgeLabelPosition[] = ["right", "below"];
 
 /** Items shown by content="row" when the user hasn't picked any. */
-const DEFAULT_ITEMS: BadgeItemKey[] = ["status", "current_temp", "humidity"];
+export const DEFAULT_ITEMS: BadgeItemKey[] = [
+  "status",
+  "current_temp",
+  "humidity",
+];
 
 /** HA badge base height in px; scaled by config.scale. */
 const BASE_SIZE = 36;

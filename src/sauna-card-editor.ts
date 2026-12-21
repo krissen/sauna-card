@@ -41,6 +41,11 @@ import {
   pickFields,
   renderPanel,
 } from "./editor/panel";
+import {
+  dropFormDefaults,
+  withFormDefaults,
+  type FormDefaults,
+} from "./editor/form-defaults";
 import { renderTileList, tileListStyles } from "./editor/tile-list";
 import {
   fallbackFor,
@@ -89,22 +94,33 @@ const LABEL_KEY: Record<string, string> = {
   language: "editor.language",
 };
 
-// Boolean options that default to on. The editor shows them on (render()'s data
-// normalisation), and a default-equal value is stripped on emit so it isn't
-// baked into the config (see _valueChanged).
-const DEFAULT_ON_BOOLEANS = [
-  "show_main",
-  "show_status",
-  "show_presets",
-  "show_heatup_graph",
-  "show_heatup_forecast",
-  "show_cooldown_graph",
-  "cooldown_include_heatup",
-  "include_heat_up",
-  "tap_more_info",
-  "show_start_cost",
-  "show_cost_currency",
-] as const;
+// Each form field with a default, shown at it while absent and never stored
+// when equal to it (see form-defaults). table_length depends on the period and
+// buttons on the set of chips, so both are handled on their own.
+const FORM_DEFAULTS: FormDefaults = {
+  layout: "status-dashboard",
+  show_tile_icons: false,
+  show_main: true,
+  show_status: true,
+  controls: "power+temp",
+  show_presets: true,
+  show_preheat: false,
+  remote_off_action: "disable_start",
+  show_heatup_graph: true,
+  show_heatup_forecast: true,
+  show_cooldown_graph: true,
+  cooldown_include_heatup: true,
+  table: false,
+  table_period: "month",
+  table_columns: DEFAULT_MONTH_TABLE_COLUMNS,
+  average_period: "total",
+  include_heat_up: true,
+  show_cost_currency: true,
+  cost_decimals: 0,
+  show_start_cost: true,
+  language: "",
+  tap_more_info: true,
+};
 
 /** A layout's configurable tile list: which config key, its defaults, its title. */
 interface TileSpec {
@@ -585,22 +601,18 @@ export class SaunaCardEditor extends LitElement {
     // everything else (the per-layout tile lists, the entity map).
     const value = (ev.detail as { value: Partial<SaunaCardConfig> }).value;
     const patch: Partial<SaunaCardConfig> = { ...value };
-    // render() shows the default-on toggles at their real default; strip a
-    // default-equal value back out so an unrelated edit doesn't bake the
-    // defaults into the saved config (absent === default), keeping the config
-    // minimal and letting a future default change still reach the user.
+    // render() shows every absent field at its default; a default-equal
+    // value is dropped again, so no edit writes a default into the config.
     const patchRec = patch as Record<string, unknown>;
-    for (const key of DEFAULT_ON_BOOLEANS) {
-      if (patchRec[key] === true) patchRec[key] = undefined;
-    }
-    // The months and columns fields show their defaults; an unchanged value
-    // is not baked in.
-    // Tile icons default off: only an explicit on is stored.
-    if (patchRec.show_tile_icons === false) {
-      patchRec.show_tile_icons = undefined;
-    }
-    if (patchRec.table_period === "month") {
-      patchRec.table_period = undefined;
+    dropFormDefaults(patchRec, FORM_DEFAULTS);
+    // The source shows Harvia while absent (auto-detect). Absent and an
+    // explicit Harvia differ (auto-detect vs that integration), so an explicit
+    // one is kept; only the shown, unchanged value is not written.
+    if (
+      patchRec.integration === "harvia_sauna" &&
+      this._config.integration === undefined
+    ) {
+      patchRec.integration = undefined;
     }
     // The table's length is one key for both periods, and the form shows it
     // with the current period's default. ha-form sends the shown value back
@@ -643,15 +655,6 @@ export class SaunaCardEditor extends LitElement {
       ) {
         patchRec.table_length = undefined;
       }
-    }
-    if (
-      Array.isArray(patchRec.table_columns) &&
-      patchRec.table_columns.length === DEFAULT_MONTH_TABLE_COLUMNS.length &&
-      patchRec.table_columns.every(
-        (c, i) => c === DEFAULT_MONTH_TABLE_COLUMNS[i],
-      )
-    ) {
-      patchRec.table_columns = undefined;
     }
     // All buttons selected is the default (absent); an empty list is kept.
     if (
@@ -1036,35 +1039,20 @@ export class SaunaCardEditor extends LitElement {
 
   override render(): TemplateResult | typeof nothing {
     if (!this.hass) return nothing;
-    // Pre-select Harvia in the source dropdown when no integration is set yet
-    // (auto-detected configs omit it), so the select never shows blank.
     const data = {
-      ...this._config,
+      ...withFormDefaults(this._config, FORM_DEFAULTS),
+      // Pre-select Harvia while no integration is set (auto-detected configs
+      // omit it), so the source never shows blank.
       integration: this._config.integration || "harvia_sauna",
-      // Reflect the default (disable_start) so the dropdown never shows blank.
-      remote_off_action: this._config.remote_off_action ?? "disable_start",
-      // Reflect the real (on) defaults so a fresh card's toggles aren't shown
-      // off just because the keys are absent (ha-form renders undefined as off).
-      show_main: this._config.show_main ?? true,
-      show_status: this._config.show_status ?? true,
-      show_presets: this._config.show_presets ?? true,
-      show_heatup_graph: this._config.show_heatup_graph ?? true,
-      show_heatup_forecast: this._config.show_heatup_forecast ?? true,
-      show_cooldown_graph: this._config.show_cooldown_graph ?? true,
-      cooldown_include_heatup: this._config.cooldown_include_heatup ?? true,
-      include_heat_up: this._config.include_heat_up ?? true,
-      tap_more_info: this._config.tap_more_info ?? true,
-      show_start_cost: this._config.show_start_cost ?? true,
-      table_period: this._config.table_period ?? "month",
       table_length:
         this._config.table_length ??
         (this._config.table_period === "week"
           ? DEFAULT_MONTH_TABLE_WEEKS
           : DEFAULT_MONTH_TABLE_MONTHS),
+      // An empty column list falls back to the default columns too.
       table_columns: this._config.table_columns?.length
         ? this._config.table_columns
         : [...DEFAULT_MONTH_TABLE_COLUMNS],
-      show_cost_currency: this._config.show_cost_currency ?? true,
       buttons: this._config.buttons ?? CONTROLS.map((c) => c.key),
     };
     const schema = this._schema();

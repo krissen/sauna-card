@@ -235,3 +235,145 @@ describe("card editor panels by layout", () => {
     expect(panelOf(editor, "Content").querySelector(".slotrow")).toBeTruthy();
   });
 });
+
+// Shown defaults (#75): no field shows blank where the card has a default, and
+// no edit writes a default into the config.
+const EMPTY = {
+  card: { type: "custom:sauna-card", table: true, show_label: true },
+  badge: { type: "custom:sauna-badge", content: "row", show_label: true },
+} as const;
+
+for (const [kind, Ctor] of [
+  ["card", SaunaCardEditor],
+  ["badge", SaunaBadgeEditor],
+] as const) {
+  describe(`${kind} editor defaults`, () => {
+    it("shows no select blank", async () => {
+      const { editor } = await mount(Ctor as never, EMPTY[kind]);
+      for (const form of forms(editor)) {
+        for (const f of form.schema) {
+          const sel = f.selector.select as
+            | { options: { value: string }[]; multiple?: boolean }
+            | undefined;
+          if (!sel || sel.multiple) continue;
+          expect(
+            sel.options.map((o) => o.value),
+            f.name,
+          ).toContain(form.data[f.name]);
+        }
+      }
+    });
+
+    it("shows every switch and number at its effective value", async () => {
+      const { editor } = await mount(Ctor as never, EMPTY[kind]);
+      for (const form of forms(editor)) {
+        for (const f of form.schema) {
+          if ("boolean" in f.selector) {
+            expect(typeof form.data[f.name], f.name).toBe("boolean");
+          }
+        }
+      }
+      // Numbers with a default: the rest (cooldown_target_temp) mean "auto".
+      expect(formOf(editor, "cost_decimals").data.cost_decimals).toBe(0);
+    });
+
+    for (const config of [
+      EMPTY[kind],
+      ...(kind === "card" ? CARD_CONFIGS : BADGE_CONFIGS),
+    ]) {
+      it(`saves nothing when a form sends back what it shows: ${JSON.stringify(config)}`, async () => {
+        const { editor, emitted } = await mount(Ctor as never, config);
+        for (const form of forms(editor)) {
+          form.dispatchEvent(
+            new CustomEvent("value-changed", {
+              detail: { value: { ...form.data } },
+            }),
+          );
+          expect(emitted.at(-1)).toEqual(config);
+        }
+      });
+    }
+
+    it("does not store an explicit choice of a default", async () => {
+      // Every select, switch and number set away from its default ...
+      const { editor, emitted } = await mount(Ctor as never, EMPTY[kind]);
+      const defaults = new Map<string, unknown>();
+      for (const form of forms(editor)) {
+        for (const f of form.schema) {
+          if (f.name === "integration" || f.name === "name") continue;
+          // Only fields the config leaves out show their default.
+          if (f.name in EMPTY[kind]) continue;
+          if (form.data[f.name] !== undefined) {
+            defaults.set(f.name, form.data[f.name]);
+          }
+        }
+      }
+      for (const [name, shown] of defaults) {
+        if (name === "table_length" || name === "buttons") continue;
+        editor.setConfig(EMPTY[kind]);
+        await editor.updateComplete;
+        const form = formOf(editor, name);
+        const field = form.schema.find((s) => s.name === name)!;
+        const set = { ...EMPTY[kind], [name]: otherValue(field, shown) };
+        editor.setConfig(set);
+        await editor.updateComplete;
+        // ... and then back to the default: the key goes away again.
+        const back = formOf(editor, name);
+        if (!back) continue; // the change hid the field (show_label off)
+        back.dispatchEvent(
+          new CustomEvent("value-changed", {
+            detail: { value: { ...back.data, [name]: shown } },
+          }),
+        );
+        expect(name in emitted.at(-1)!, name).toBe(false);
+      }
+      expect(defaults.size).toBeGreaterThan(5);
+    });
+  });
+}
+
+it("keeps an explicit Harvia source but never writes the shown one", async () => {
+  for (const Ctor of [SaunaCardEditor, SaunaBadgeEditor]) {
+    const type =
+      Ctor === SaunaCardEditor ? "custom:sauna-card" : "custom:sauna-badge";
+    const explicit = await mount(Ctor as never, {
+      type,
+      integration: "harvia_sauna",
+    });
+    const f1 = formOf(explicit.editor, "name");
+    f1.dispatchEvent(
+      new CustomEvent("value-changed", {
+        detail: { value: { ...f1.data, name: "X" } },
+      }),
+    );
+    expect(explicit.emitted.at(-1)!.integration).toBe("harvia_sauna");
+    const auto = await mount(Ctor as never, { type });
+    const f2 = formOf(auto.editor, "name");
+    f2.dispatchEvent(
+      new CustomEvent("value-changed", {
+        detail: { value: { ...f2.data, name: "X" } },
+      }),
+    );
+    expect("integration" in auto.emitted.at(-1)!).toBe(false);
+  }
+});
+
+it("badge editor shows the default values the badge shows", async () => {
+  const row = await mount(SaunaBadgeEditor as never, {
+    type: "custom:sauna-badge",
+    content: "row",
+  });
+  const names = [
+    ...row.editor.shadowRoot!.querySelectorAll(".tiles-row .row .name"),
+  ].map((n) => n.textContent!.trim());
+  expect(names).toEqual(["Status", "Temperature", "Humidity"]);
+  const single = await mount(SaunaBadgeEditor as never, {
+    type: "custom:sauna-badge",
+    content: "single",
+  });
+  expect(
+    [
+      ...single.editor.shadowRoot!.querySelectorAll(".tiles-single .row .name"),
+    ].map((n) => n.textContent!.trim()),
+  ).toEqual(["Temperature"]);
+});
