@@ -120,7 +120,7 @@ const FORM_DEFAULTS: FormDefaults = {
   show_cost_currency: true,
   cost_decimals: 0,
   show_start_cost: true,
-  language: "",
+  language: "auto",
   tap_more_info: true,
 };
 
@@ -530,7 +530,7 @@ export class SaunaCardEditor extends LitElement {
           select: {
             mode: "dropdown",
             options: [
-              { value: "", label: t("editor.auto", lang) },
+              { value: "auto", label: t("editor.auto", lang) },
               ...this._languageCodes().map((l) => ({
                 value: l,
                 label: this._languageLabel(l, lang),

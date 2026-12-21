@@ -74,3 +74,12 @@ Both write `<name>.png` (light) and `<name>-dark.png` (dark). The card images
 reflect the **live** test device's current state (it exposes only the entities
 the integration enables), so a heating-state hero needs the device heating at
 capture time.
+
+## The editors in Home Assistant itself
+
+`capture_editors.py` uses stand-ins for Home Assistant's elements, so it shows structure and spacing but not every picker. `live_editor.py` mounts the real card or badge editor inside a running Home Assistant page instead, folded and with every panel unfolded, and reports anything the editor would save just by opening. Service calls are held back, and nothing is saved to Home Assistant. The editor is mounted inside Home Assistant's own tree, because pickers such as the device selector get their data from it and stay empty outside.
+
+```bash
+tmp/.venv/bin/python scripts/screenshots/live_editor.py card '{"name":"Sauna"}' tmp/editor
+tmp/.venv/bin/python scripts/screenshots/live_editor.py badge '{}' tmp/badge-editor
+```
