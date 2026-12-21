@@ -7,13 +7,16 @@ import { SaunaBadge } from "../src/sauna-badge";
 import { BADGE_ITEMS } from "../src/status";
 import { t } from "../src/i18n";
 import type {
+  EmptyMode,
   Hass,
   HassEntityState,
   HassRegistryEntry,
   HassWsMessage,
   SaunaBadgeConfig,
   SaunaCardConfig,
+  TileEntry,
 } from "../src/types";
+import { tileItemKey } from "../src/utils/tile-entries";
 
 const DEVICE = "d1";
 const CUSTOM = "sensor.custom";
@@ -335,6 +338,184 @@ describe("remaining while the sauna is in another state", () => {
           expect(out.text).not.toContain("40 min");
         }
       });
+    }
+  }
+});
+
+// The invariant matrix behind the rule: place (a list or one slot) x whether
+// it was already saved x the selector choice x the row type. Every cell checks
+// what is stored, what the card shows and what the selector shows after saving.
+// A first save must never change an untouched row's outcome.
+describe("the first save keeps each row's outcome", () => {
+  const KINDS = ["hasAlt", "noAlt", "custom"] as const;
+  type Kind = (typeof KINDS)[number];
+  const CHOICES = ["alternative", "dash", "hide", "default"] as const;
+  type Saved = "untouched" | "own";
+  type Place = "list" | "slot";
+
+  const ROW: Record<Kind, TileEntry> = {
+    hasAlt: "remaining",
+    noAlt: "humidity",
+    custom: { entity: CUSTOM },
+  };
+  const LABEL: Record<Kind, string> = {
+    hasAlt: "Remaining time",
+    noAlt: "Humidity",
+    // A custom row without a readable entity shows its entity id.
+    custom: CUSTOM,
+  };
+
+  const world = (): Hass => makeHass({ sessionLength: "40" });
+
+  async function open(
+    place: Place,
+    saved: Saved,
+    kind: Kind,
+  ): Promise<SaunaCardEditor> {
+    const editor = new SaunaCardEditor();
+    const entry = ROW[kind];
+    editor.setConfig({
+      type: "custom:sauna-card",
+      ...(place === "list"
+        ? saved === "own"
+          ? { dashboard_tiles: [entry] }
+          : {}
+        : {
+            layout: "compact",
+            ...(saved === "own" ? { compact_slots: { right: entry } } : {}),
+          }),
+    } as SaunaCardConfig);
+    editor.hass = world();
+    document.body.appendChild(editor);
+    mounted.push(editor);
+    await editor.updateComplete;
+    return editor;
+  }
+
+  function targetRow(
+    editor: SaunaCardEditor,
+    place: Place,
+    kind: Kind,
+  ): Element | undefined {
+    if (place === "slot") {
+      return (
+        editor
+          .shadowRoot!.querySelectorAll(".slotrow")[2]
+          ?.querySelector(".row") ?? undefined
+      );
+    }
+    if (kind === "custom") {
+      return editor.shadowRoot!.querySelector(".row.custom") ?? undefined;
+    }
+    return [...editor.shadowRoot!.querySelectorAll(".row")].find(
+      (r) => norm(r.querySelector(".name")?.textContent) === LABEL[kind],
+    );
+  }
+
+  function displayOf(card: SaunaCard, place: Place, kind: Kind): string {
+    if (place === "slot") {
+      const slot = card.shadowRoot!.querySelector(".cslot.right");
+      if (!slot?.querySelector(".citem")) return "hidden";
+      if (norm(slot.textContent).includes("Unavailable")) return "dash";
+      const aria = [...slot.querySelectorAll("[aria-label]")]
+        .map((e) => e.getAttribute("aria-label"))
+        .join(" ");
+      return aria.includes("Session length") ? "alt" : "value";
+    }
+    const map = new Map(
+      [...card.shadowRoot!.querySelectorAll(".tile")].map((tile) => [
+        norm(tile.querySelector(".k")?.textContent),
+        norm(tile.querySelector(".v")?.textContent),
+      ]),
+    );
+    if (map.has(LABEL[kind])) {
+      return map.get(LABEL[kind]) === "—" ? "dash" : "value";
+    }
+    if (kind === "hasAlt" && map.has("Session length")) return "alt";
+    return "hidden";
+  }
+
+  const displayFor = (mode: EmptyMode, kind: Kind): string =>
+    mode === "hide"
+      ? "hidden"
+      : mode === "dash"
+        ? "dash"
+        : kind === "hasAlt"
+          ? "alt"
+          : "dash";
+
+  /** What the row does before anything is saved. */
+  const ruleBefore = (saved: Saved, kind: Kind): EmptyMode =>
+    saved === "own" || kind === "hasAlt" ? "alternative" : "hide";
+
+  /** What the selector shows for a mode (alternative needs an alternative). */
+  const shown = (mode: EmptyMode, kind: Kind): string =>
+    mode === "hide" ? "hide" : kind === "hasAlt" ? "alternative" : "dash";
+
+  for (const place of ["list", "slot"] as const) {
+    for (const saved of ["untouched", "own"] as const) {
+      for (const kind of KINDS) {
+        // An untouched slot holds only its default row; an untouched list has
+        // no custom row.
+        if (place === "slot" && saved === "untouched" && kind !== "noAlt") {
+          continue;
+        }
+        if (place === "list" && saved === "untouched" && kind === "custom") {
+          continue;
+        }
+        for (const choice of CHOICES) {
+          it(`${place} / ${saved} / ${kind} / ${choice}`, async () => {
+            const editor = await open(place, saved, kind);
+            const row = targetRow(editor, place, kind)!;
+            const select =
+              row.querySelector<HTMLSelectElement>("select.empty")!;
+            const modeBefore = ruleBefore(saved, kind);
+            const shownBefore = shown(modeBefore, kind);
+            const picked = choice === "default" ? shownBefore : choice;
+            if (![...select.options].some((o) => o.value === picked)) return;
+            select.value = picked;
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+            await editor.updateComplete;
+
+            const config = (editor as unknown as { _config: SaunaCardConfig })
+              ._config;
+            const stored =
+              place === "slot"
+                ? config.compact_slots!.right!
+                : config.dashboard_tiles!.find((e) =>
+                    kind === "custom"
+                      ? typeof e === "object" && "entity" in e
+                      : tileItemKey(e) === ROW[kind],
+                  )!;
+
+            // What the card shows: the chosen mode, or the old rule when the
+            // choice is the one already in effect.
+            const modeAfter =
+              picked === shownBefore ? modeBefore : (picked as EmptyMode);
+            const card = await mount(
+              place === "list"
+                ? { dashboard_tiles: config.dashboard_tiles }
+                : { layout: "compact", compact_slots: config.compact_slots },
+              world(),
+            );
+            expect(displayOf(card, place, kind), "display").toBe(
+              displayFor(modeAfter, kind),
+            );
+
+            // What the selector shows after saving, and that the stored value
+            // agrees with it.
+            const storedEmpty =
+              typeof stored === "string" ? undefined : stored.empty;
+            const expectedShown =
+              storedEmpty ?? (kind === "hasAlt" ? "alternative" : "dash");
+            const again = targetRow(editor, place, kind)!;
+            expect(
+              again.querySelector<HTMLSelectElement>("select.empty")!.value,
+              "selector",
+            ).toBe(expectedShown);
+          });
+        }
+      }
     }
   }
 });

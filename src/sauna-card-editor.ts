@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import type {
   CostEntities,
+  EmptyFallback,
   Hass,
   PeriodicEntities,
   SaunaCardConfig,
@@ -122,11 +123,17 @@ const CONTENT_CONFIG_KEYS = [
   "compact_slots",
 ] as const;
 
+/** The rule for a list or slot: an untouched default tries an alternative and
+ * hides the rest; a saved one is the user's own and dashes the rest. */
+function fallbackFor(saved: boolean): EmptyFallback {
+  return saved ? "alternative" : "alternative-or-hide";
+}
+
 /**
- * Keep a default-list row's outcome when the list becomes the user's own: the
- * default tries an alternative and hides the rest, while an own list dashes
+ * Keep a default row's outcome when the list or slot becomes the user's own:
+ * the default tries an alternative and hides the rest, while an own list dashes
  * the rest. A row with an alternative needs nothing; the others are pinned to
- * hide, so no tile starts dashing just because the list was edited.
+ * hide, so no tile starts dashing just because the list was saved.
  */
 function pinnedEmpty(entry: TileEntry): TileEntry {
   const item = tileItemKey(entry);
@@ -137,6 +144,12 @@ function pinnedEmpty(entry: TileEntry): TileEntry {
     return entry.empty === undefined ? { ...entry, empty: "hide" } : entry;
   }
   return entry;
+}
+
+/** The one way a list or slot value is stored: on the first write, pin what
+ * the default rows did, so saving changes no row's outcome. */
+function firstWrite(entry: TileEntry, isDefaultRow: boolean): TileEntry {
+  return isDefaultRow ? pinnedEmpty(entry) : entry;
 }
 
 // Compact slot positions, in display order, with their editor label keys.
@@ -635,19 +648,16 @@ export class SaunaCardEditor extends LitElement {
 
   private _setList(spec: TileSpec, list: TileEntry[]): void {
     // The first edit turns the default list into the user's own, which changes
-    // the rule for a row without a value (a dash instead of hiding). Pin what
-    // each default row did before that happens; a row the user just added
-    // follows the own list's rule, since it is exactly the tile #77 exists to
-    // keep visible.
+    // the rule for a row without a value. Pin each default row; a row the user
+    // just added follows the own list's rule, since it is exactly the tile #77
+    // exists to keep visible.
     const first = this._config[spec.configKey] === undefined;
     const defaults = new Set<string>(spec.defaults);
     this._emit({
       [spec.configKey]: first
         ? list.map((e) => {
             const item = tileItemKey(e);
-            return item !== undefined && defaults.has(item)
-              ? pinnedEmpty(e)
-              : e;
+            return firstWrite(e, item !== undefined && defaults.has(item));
           })
         : list,
     } as Partial<SaunaCardConfig>);
@@ -692,10 +702,19 @@ export class SaunaCardEditor extends LitElement {
   // ---- compact slots section ----
 
   private _setSlot(pos: "left" | "mid" | "right", value: TileEntry): void {
-    // Store only the slot that changed: an untouched slot keeps its default,
-    // and with it the default rule for having no value.
+    // Store only the slot that changed: an untouched slot keeps its default.
+    // The first write pins the default row, so choosing the default's own mode
+    // (Hide) is kept instead of flipping the slot to the own-list dash.
+    const first = this._config.compact_slots?.[pos] === undefined;
     this._emit({
-      compact_slots: { ...this._config.compact_slots, [pos]: value },
+      compact_slots: {
+        ...this._config.compact_slots,
+        [pos]: firstWrite(
+          value,
+          first &&
+            tileItemKey(value) === tileItemKey(DEFAULT_COMPACT_SLOTS[pos]),
+        ),
+      },
     });
   }
 
@@ -730,12 +749,9 @@ export class SaunaCardEditor extends LitElement {
             max: 1,
             keepSelect: true,
             entries: cur === "none" ? [] : [cur],
-            // A slot the user set follows the user-list rule; an untouched
-            // default slot tries the alternative and hides the rest.
-            defaultEmpty:
-              this._config.compact_slots?.[slot.pos] === undefined
-                ? "alternative-or-hide"
-                : "alternative",
+            defaultEmpty: fallbackFor(
+              this._config.compact_slots?.[slot.pos] !== undefined,
+            ),
             specials: [
               { value: "none", label: t("editor.slot_none", lang) },
               { value: "name", label: t("editor.slot_name", lang) },
@@ -836,12 +852,7 @@ export class SaunaCardEditor extends LitElement {
         hass: this.hass,
         lang,
         entries: this._list(spec),
-        // The default list tries an alternative and hides the rest; a list
-        // the user wrote dashes.
-        defaultEmpty:
-          this._config[spec.configKey] === undefined
-            ? "alternative-or-hide"
-            : "alternative",
+        defaultEmpty: fallbackFor(this._config[spec.configKey] !== undefined),
         onChange: (next) => this._setList(spec, next),
         onAdd: (key) => this._add(spec, key),
         onMove: (i, dir) => this._move(spec, i, dir),
