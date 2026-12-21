@@ -87,11 +87,13 @@ function deferredWS(): {
     reject: (e: unknown) => void;
     msg: Record<string, unknown>;
   }> = [];
-  const mock = vi.fn(
-    (msg: Record<string, unknown>) =>
-      new Promise((resolve, reject) => {
-        pending.push({ resolve, reject, msg });
-      }),
+  const mock = vi.fn((msg: Record<string, unknown>) =>
+    // The start-of-statistics lookup is not one of the table's calls.
+    msg.period === "hour"
+      ? Promise.resolve({})
+      : new Promise((resolve, reject) => {
+          pending.push({ resolve, reject, msg });
+        }),
   );
   return {
     callWS: mock as unknown as Hass["callWS"],

@@ -226,6 +226,12 @@ automation:
             {{ (states('input_number.sauna_cost_accumulator') | float(0) + delta * price + surcharge) | round(4) }}
 ```
 
+## Starting values
+
+A cost total created with a starting value, say 900 kr on 10 November, is recorded by Home Assistant as 0 in its first hour and 900 in the next. The whole amount is booked on the hour the sensor was created, so any period that includes that hour, such as November in the statistics table, counts it as that period's cost.
+
+The card does not guess a corrected number. In the statistics table the cell keeps its value and says when the statistics began, for example `since Nov 10`. To correct the figure itself, open Developer tools > Statistics, find the total, choose Adjust sum and set the value for the first hour back to 0 (or the amount you actually paid that hour).
+
 ## Good to know
 
 - **Entity ids.** The template sensors' entity ids come from their names (`Sauna cost total` becomes `sensor.sauna_cost_total`), which is what the card examples refer to.

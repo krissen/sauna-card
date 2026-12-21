@@ -62,6 +62,9 @@ export interface MonthRow {
   start: number;
   partial: boolean;
   values: Partial<Record<MonthColumnKey, number>>;
+  /** Columns whose statistics begin inside this period: when, in ms. The value
+   * stays; the period is not a whole, comparable one for that column. */
+  since?: Partial<Record<MonthColumnKey, number>>;
 }
 
 /** Where one column's series comes from. */
@@ -176,7 +179,11 @@ const rowStart = (row: MonthSeriesRow): number | undefined => {
  * - the current period (HA zone: this month or this week) is marked partial;
  * - a negative cost change is a correction and is left out, as in the cost
  *   tiles;
- * - cost per visit needs both numbers and visits above 0.
+ * - cost per visit needs both numbers and visits above 0;
+ * - `firsts` (statistic id to the hour its statistics begin) marks a cell whose
+ *   statistics begin after the period's start, so a starting value is not read
+ *   as a whole period's use. Own period sensors are read directly and never
+ *   marked; cost per visit takes the later of its two marks.
  */
 export function buildMonthRows(
   res: Record<string, MonthSeriesRow[] | undefined>,
@@ -185,6 +192,7 @@ export function buildMonthRows(
   now: number,
   timeZone?: string,
   period: MonthTablePeriod = "month",
+  firsts: Record<string, number> = {},
 ): MonthRow[] {
   const currentStart = periodStart({ calendar: period }, now, timeZone);
   const byStart = new Map<number, MonthRow>();
@@ -221,7 +229,12 @@ export function buildMonthRows(
           continue;
         }
         if (col === "cost" && v < 0) continue;
-        rowFor(start).values[col] = v;
+        const row = rowFor(start);
+        row.values[col] = v;
+        const first = firsts[src.statisticId];
+        if (first !== undefined && first > start) {
+          (row.since ??= {})[col] = first;
+        }
       }
     }
     // The current month follows the tile's source rule: an own month sensor,
@@ -232,6 +245,7 @@ export function buildMonthRows(
     if (src.currentId !== undefined && currentStart !== undefined) {
       const row = rowFor(currentStart);
       delete row.values[col];
+      if (row.since) delete row.since[col];
       if (src.current !== undefined && !(col === "cost" && src.current < 0)) {
         row.values[col] = src.current;
       }
@@ -248,6 +262,8 @@ export function buildMonthRows(
     const s = row.values.sessions;
     if (c !== undefined && s !== undefined && s > 0) {
       row.values.cost_per_session = c / s;
+      const from = Math.max(row.since?.cost ?? 0, row.since?.sessions ?? 0);
+      if (from > 0) (row.since ??= {}).cost_per_session = from;
     }
   }
   return [...byStart.values()]
@@ -304,6 +320,16 @@ export function monthWindowStart(
   return periodWindowStart(now, months, "month", timeZone);
 }
 
+/** [year, month, day] of the first of the month after `ts`, in the HA zone. */
+const nextMonthParts = (
+  ts: number,
+  timeZone?: string,
+): [number, number, number] => {
+  const { year, month } = zonedParts(ts, timeZone);
+  const d = new Date(Date.UTC(year, month, 1));
+  return [d.getUTCFullYear(), d.getUTCMonth() + 1, 1];
+};
+
 const unitsOf = (sources: MonthSources): Record<string, string> => {
   const out: Record<string, string> = {};
   for (const s of Object.values(sources) as Array<MonthSource | undefined>) {
@@ -329,11 +355,15 @@ export class MonthTableController {
   private _count = 12;
   private _period: MonthTablePeriod = "month";
   private _hass?: Hass;
+  // The hour each statistic's data begins, found once per statistic and kept:
+  // it only moves for an import of older data.
+  private _firsts: Record<string, number> = {};
+  private _asked = new Set<string>();
 
-  constructor(onUpdate: () => void) {
+  constructor(private _onUpdate: () => void) {
     this._tracker = new StatisticTracker<
       Record<string, MonthSeriesRow[] | undefined>
-    >(onUpdate, { fetch: (hass) => this._fetch(hass) });
+    >(_onUpdate, { fetch: (hass) => this._fetch(hass) });
   }
 
   get rows(): MonthRow[] {
@@ -345,6 +375,7 @@ export class MonthTableController {
       Date.now(),
       this._hass?.config?.time_zone,
       this._period,
+      this._firsts,
     );
   }
 
@@ -441,9 +472,64 @@ export class MonthTableController {
         return { status: "error" };
       }
     }
+    void this._lookupFirsts(hass, res, period, tz);
     return Object.keys(res).length
       ? { status: "value", value: res }
       : { status: "empty" };
+  }
+
+  /**
+   * One extra recorder call per answer, and only for statistics not yet known:
+   * hourly rows from the earliest period the answer shows for them to the end
+   * of the latest such period; the first row of each is where its data begins.
+   * It runs beside the table, so a failed call just leaves the cells unmarked.
+   */
+  private async _lookupFirsts(
+    hass: Hass,
+    res: Record<string, MonthSeriesRow[] | undefined>,
+    period: MonthTablePeriod,
+    tz: string | undefined,
+  ): Promise<void> {
+    const firstRow = new Map<string, number>();
+    for (const [id, rows] of Object.entries(res)) {
+      if (id in this._firsts || this._asked.has(id)) continue;
+      const starts = (rows ?? [])
+        .map(rowStart)
+        .filter((n): n is number => n !== undefined);
+      if (starts.length) firstRow.set(id, Math.min(...starts));
+    }
+    if (!firstRow.size || !hass.callWS) return;
+    const ids = [...firstRow.keys()];
+    ids.forEach((id) => this._asked.add(id));
+    const from = Math.min(...firstRow.values());
+    const last = Math.max(...firstRow.values());
+    // A whole period past the latest first row; the extra days of a week cover
+    // a DST shift and are harmless, since only each statistic's first row counts.
+    const to =
+      period === "month"
+        ? zonedTimeToUtc(...nextMonthParts(last, tz), 0, 0, 0, tz)
+        : last + 8 * 86_400_000;
+    try {
+      const out = await hass.callWS<
+        Record<string, MonthSeriesRow[] | undefined> | undefined
+      >({
+        type: "recorder/statistics_during_period",
+        start_time: new Date(from).toISOString(),
+        end_time: new Date(to).toISOString(),
+        statistic_ids: ids,
+        period: "hour",
+        types: ["change"],
+      });
+      for (const id of ids) {
+        const first = rowStart(out?.[id]?.[0] ?? {});
+        if (first !== undefined) this._firsts[id] = first;
+      }
+    } catch {
+      // Unmarked cells; asked again with the next answer.
+    } finally {
+      ids.forEach((id) => this._asked.delete(id));
+    }
+    if (!this._tracker.disposed) this._onUpdate();
   }
 }
 

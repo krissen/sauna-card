@@ -2443,6 +2443,16 @@ export class SaunaCard extends LitElement {
                       : this._t(`month_table.${c}`)}
                   >
                     ${text ?? nothing}
+                    ${text !== undefined && r.since?.[c] !== undefined
+                      ? html`<span class="since"
+                          >${this._t("label.average_window", {
+                            date: formatSessionDate(
+                              r.since[c],
+                              this._timeDisplay,
+                            ),
+                          })}</span
+                        >`
+                      : nothing}
                   </td>`;
                 })}
               </tr>`,
@@ -3660,6 +3670,14 @@ export class SaunaCard extends LitElement {
     .month-table tbody tr + tr th,
     .month-table tbody tr + tr td {
       border-top: 1px solid var(--divider-color);
+    }
+    /* Where a column's statistics begin inside the period: below the value,
+       so the column keeps its width. */
+    .month-table .since {
+      display: block;
+      font-weight: 400;
+      font-size: 0.85em;
+      color: var(--secondary-text-color);
     }
     .month-table .partial {
       font-weight: 400;
