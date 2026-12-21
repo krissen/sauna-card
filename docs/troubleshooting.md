@@ -57,13 +57,7 @@ curve, update the card; a hard refresh clears a stale cached bundle.
 
 ### "Ready in N min" / remaining time isn't shown
 
-The card shows a live "ready in N min" while heating. It prefers the
-integration's `time_to_ready` sensor; when that has no value — it stays
-*unknown* for app-started sessions — it falls back to estimating from the
-**temperature trend**. That `temp_trend` sensor is **disabled by default** by the
-integration, so enable it (Settings → Devices & services → the *Temperature
-trend* entity → ⚙ → *Enabled*) for the estimate to appear. Without either source
-the remaining-time tile hides rather than showing a misleading `0 min`.
+The card shows a live "ready in N min" while heating. It prefers the integration's `time_to_ready` sensor. When that has no value (it stays *unknown* for app-started sessions), it falls back to estimating from the **temperature trend**. That `temp_trend` sensor is **disabled by default** by the integration, so enable it (Settings → Devices & services → the *Temperature trend* entity → ⚙ → *Enabled*) for the estimate to appear. Without either source the remaining-time tile shows a dash instead of a misleading `0 min`, or hides on a card without its own list of tiles (see [When a tile has no value](configuration.md#when-a-tile-has-no-value)).
 
 ### The card or badge doesn't appear in the picker
 

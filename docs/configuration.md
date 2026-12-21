@@ -151,14 +151,9 @@ The value is formatted by Home Assistant itself (its unit, number format and loc
 
 ### When a tile has no value
 
-A tile can only show a value when its source has one: remaining time while the
-sauna is on, a cost period before its statistics answer, a sensor that is
-unavailable. What happens then is chosen per row, so a tile you added never
-disappears without a word:
+A tile can only show a value when its source has one: remaining time while the sauna is on, a cost period before its statistics answer, a sensor that is unavailable. What happens then is chosen per row, so a tile you added never disappears without a word:
 
-- **Show another value that makes sense** (`alternative`): the remaining time
-  tile shows the session length while the sauna is off. Where the item has no
-  alternative, or the alternative has no value either, a dash is shown.
+- **Show another value that makes sense** (`alternative`): the remaining time tile shows the session length while the sauna is off. Where the item has no alternative, or the alternative has no value either, a dash is shown.
 - **Show a dash** (`dash`): the tile stays, with its usual name and a dash.
 - **Hide** (`hide`): the tile is left out, as before.
 
@@ -173,18 +168,9 @@ dashboard_tiles:
     empty: dash               # custom sensors can dash or hide, not alternative
 ```
 
-The default depends on who wrote the list. In a list you wrote yourself
-(`dashboard_tiles`, `hero_items`, each slot you set in `compact_slots`), a row
-without a value shows its alternative if it has one, else a dash. The default
-list and the default compact slots show a row's alternative when it has one and
-hide it otherwise, so a card without a cost sensor still gets no empty cost
-tile. Set `empty: hide` on a row to get the old behaviour back in your own
-list.
+The default depends on who wrote the list. In a list you wrote yourself (`dashboard_tiles`, `hero_items`, each slot you set in `compact_slots`), a row without a value shows its alternative if it has one, else a dash. The default list and the default compact slots show a row's alternative when it has one and hide it otherwise, so a card without a cost sensor still gets no empty cost tile. Set `empty: hide` on a row to get the old behaviour back in your own list.
 
-A dash keeps the row's usual name and opens the same more-info dialog, and a
-screen reader hears that the value is unavailable rather than just the
-character. A real `0` is a value, not an empty row. In the badge, `empty` is
-accepted and validated but ignored: the badge always shows the item it names.
+A dash keeps the row's usual name and opens the same more-info dialog, and a screen reader hears that the value is unavailable rather than just the character. A real `0` is a value, not an empty row. In the badge, `empty` is accepted and validated but ignored: the badge always shows the item it names.
 
 ### Value catalog
 
