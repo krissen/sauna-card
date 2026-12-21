@@ -542,6 +542,13 @@ describe("the editor's empty choice", () => {
             `${edit}: unexpected ${label} = ${value}`,
           ).toBeUndefined();
       }
+      // A row the user added is never pinned to hide: it dashes instead.
+      if (edit === "add") {
+        expect(
+          after.get(addedLabel),
+          "an added row is not silently hidden",
+        ).toBe("—");
+      }
     }
   });
 });

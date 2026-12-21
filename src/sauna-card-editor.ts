@@ -635,10 +635,20 @@ export class SaunaCardEditor extends LitElement {
   private _setList(spec: TileSpec, list: TileEntry[]): void {
     // The first edit turns the default list into the user's own, which changes
     // the rule for a row without a value (a dash instead of hiding). Pin what
-    // each row did before that happens.
+    // each default row did before that happens; a row the user just added
+    // follows the own list's rule, since it is exactly the tile #77 exists to
+    // keep visible.
     const first = this._config[spec.configKey] === undefined;
+    const defaults = new Set<string>(spec.defaults);
     this._emit({
-      [spec.configKey]: first ? list.map(pinnedEmpty) : list,
+      [spec.configKey]: first
+        ? list.map((e) => {
+            const item = tileItemKey(e);
+            return item !== undefined && defaults.has(item)
+              ? pinnedEmpty(e)
+              : e;
+          })
+        : list,
     } as Partial<SaunaCardConfig>);
   }
 
