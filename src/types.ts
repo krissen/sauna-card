@@ -171,7 +171,7 @@ export type TileEntry = string | CatalogTile | CustomTile;
  * the user wrote tries the alternative and then dashes; the default list tries
  * it and hides.
  */
-export type EmptyFallback = "alternative" | "hide" | "alternative-or-hide";
+export type EmptyFallback = "alternative" | "alternative-or-hide";
 
 /** A statistics-derived session count: this month, this year, a rolling
  * window, or the lifetime total. Today and this week come straight from the

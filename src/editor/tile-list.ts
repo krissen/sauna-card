@@ -156,15 +156,13 @@ export function renderTileList(o: TileListOptions): TemplateResult {
 
   /** What a row does without its own choice: the list's default, except that
    * "alternative" is a dash for an item that has none. */
-  const defaultEmptyFor = (item: BadgeItemKey | undefined): EmptyMode => {
+  const defaultEmptyFor = (
+    item: BadgeItemKey | undefined,
+    fallback: EmptyFallback,
+  ): EmptyMode => {
     const hasAlt = item !== undefined && itemHasAlternative(item);
-    if (o.defaultEmpty === "alternative") {
-      return hasAlt ? "alternative" : "dash";
-    }
-    if (o.defaultEmpty === "alternative-or-hide") {
-      return hasAlt ? "alternative" : "hide";
-    }
-    return "hide";
+    if (fallback === "alternative") return hasAlt ? "alternative" : "dash";
+    return hasAlt ? "alternative" : "hide";
   };
 
   /** Store an empty choice: the row's default is stored as nothing, so a
@@ -202,7 +200,7 @@ export function renderTileList(o: TileListOptions): TemplateResult {
     const hasAlt = item !== undefined && itemHasAlternative(item);
     // What applies: an item without an alternative falls back to a dash, so
     // the selector shows that rather than an option it cannot offer.
-    const fallback = defaultEmptyFor(item);
+    const fallback = defaultEmptyFor(item, o.defaultEmpty);
     const shown = tileEntryEmpty(entry) ?? fallback;
     return html`<select
       class="empty"
