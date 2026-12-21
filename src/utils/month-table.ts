@@ -16,7 +16,14 @@ import type {
   SaunaState,
   NumberDisplay,
 } from "../types";
-import { StatisticTracker, periodStart, type FetchOutcome } from "./statistics";
+import {
+  StatisticTracker,
+  firstStatisticTime,
+  periodStart,
+  type FetchOutcome,
+} from "./statistics";
+
+const HOUR_MS = 3_600_000;
 import {
   formatCost,
   numericEntityState,
@@ -320,16 +327,6 @@ export function monthWindowStart(
   return periodWindowStart(now, months, "month", timeZone);
 }
 
-/** [year, month, day] of the first of the month after `ts`, in the HA zone. */
-const nextMonthParts = (
-  ts: number,
-  timeZone?: string,
-): [number, number, number] => {
-  const { year, month } = zonedParts(ts, timeZone);
-  const d = new Date(Date.UTC(year, month, 1));
-  return [d.getUTCFullYear(), d.getUTCMonth() + 1, 1];
-};
-
 const unitsOf = (sources: MonthSources): Record<string, string> => {
   const out: Record<string, string> = {};
   for (const s of Object.values(sources) as Array<MonthSource | undefined>) {
@@ -472,64 +469,35 @@ export class MonthTableController {
         return { status: "error" };
       }
     }
-    void this._lookupFirsts(hass, res, period, tz);
+    this._lookupFirsts(hass, res);
     return Object.keys(res).length
       ? { status: "value", value: res }
       : { status: "empty" };
   }
 
   /**
-   * One extra recorder call per answer, and only for statistics not yet known:
-   * hourly rows from the earliest period the answer shows for them to the end
-   * of the latest such period; the first row of each is where its data begins.
-   * It runs beside the table, so a failed call just leaves the cells unmarked.
+   * Where each statistic's data begins, looked up once per statistic that has
+   * rows in the answer and kept (firstStatisticTime searches from the epoch, so
+   * the window length does not matter). It runs beside the table: a failed or
+   * empty lookup leaves the cells unmarked and is asked again with the next
+   * answer.
    */
-  private async _lookupFirsts(
+  private _lookupFirsts(
     hass: Hass,
     res: Record<string, MonthSeriesRow[] | undefined>,
-    period: MonthTablePeriod,
-    tz: string | undefined,
-  ): Promise<void> {
-    const firstRow = new Map<string, number>();
+  ): void {
     for (const [id, rows] of Object.entries(res)) {
-      if (id in this._firsts || this._asked.has(id)) continue;
-      const starts = (rows ?? [])
-        .map(rowStart)
-        .filter((n): n is number => n !== undefined);
-      if (starts.length) firstRow.set(id, Math.min(...starts));
-    }
-    if (!firstRow.size || !hass.callWS) return;
-    const ids = [...firstRow.keys()];
-    ids.forEach((id) => this._asked.add(id));
-    const from = Math.min(...firstRow.values());
-    const last = Math.max(...firstRow.values());
-    // A whole period past the latest first row; the extra days of a week cover
-    // a DST shift and are harmless, since only each statistic's first row counts.
-    const to =
-      period === "month"
-        ? zonedTimeToUtc(...nextMonthParts(last, tz), 0, 0, 0, tz)
-        : last + 8 * 86_400_000;
-    try {
-      const out = await hass.callWS<
-        Record<string, MonthSeriesRow[] | undefined> | undefined
-      >({
-        type: "recorder/statistics_during_period",
-        start_time: new Date(from).toISOString(),
-        end_time: new Date(to).toISOString(),
-        statistic_ids: ids,
-        period: "hour",
-        types: ["change"],
+      if (!rows?.length || id in this._firsts || this._asked.has(id)) continue;
+      this._asked.add(id);
+      void firstStatisticTime(hass, id).then((first) => {
+        this._asked.delete(id);
+        // `at` is the hour after the first row; the row's start is the bound.
+        if (first.found && first.at !== undefined) {
+          this._firsts[id] = first.at - HOUR_MS;
+          if (!this._tracker.disposed) this._onUpdate();
+        }
       });
-      for (const id of ids) {
-        const first = rowStart(out?.[id]?.[0] ?? {});
-        if (first !== undefined) this._firsts[id] = first;
-      }
-    } catch {
-      // Unmarked cells; asked again with the next answer.
-    } finally {
-      ids.forEach((id) => this._asked.delete(id));
     }
-    if (!this._tracker.disposed) this._onUpdate();
   }
 }
 

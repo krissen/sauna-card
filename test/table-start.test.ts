@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   MonthTableController,
   buildMonthRows,
@@ -148,55 +148,145 @@ describe("statistics that begin inside a period (rows)", () => {
 
 describe("looking up where statistics begin", () => {
   const cur = periodWindowStart(Date.now(), 1, "month", TZ);
-  const made = (hourly: (m: Record<string, unknown>) => unknown) => {
+  const sync = { sessions: { statisticId: "s.visits" } } as MonthSources;
+
+  // The recorder as the lookup sees it: the table call carries `units`, the
+  // lookup's month, day and hour calls narrow down to `first`.
+  const made = (opts: {
+    first: number | undefined;
+    tableRows: number[] | ((from: number) => number[]);
+    gap?: [number, number];
+    failMonth?: () => boolean;
+  }) => {
     const calls: Array<Record<string, unknown>> = [];
     const hass = {
       states: {},
       config: { time_zone: TZ },
       callWS: async (m: Record<string, unknown>) => {
         calls.push(m);
-        if (m.period === "hour") return hourly(m);
-        return { "s.visits": [{ start: cur, change: 43 }] };
+        if ("units" in m) {
+          return {
+            "s.visits": (typeof opts.tableRows === "function"
+              ? opts.tableRows(Date.parse(String(m.start_time)))
+              : opts.tableRows
+            ).map((start) => ({ start, change: 43 })),
+          };
+        }
+        if (m.period === "month" && opts.failMonth?.()) throw new Error("boom");
+        if (opts.first === undefined) return {};
+        const f = opts.first;
+        const start =
+          m.period === "month"
+            ? f - (f % DAY) - 3 * DAY
+            : m.period === "day"
+              ? f - (f % DAY)
+              : f;
+        // Rows only exist from the data's start; a query from later sees the
+        // first row of its own range, as the recorder does.
+        const from = Date.parse(String(m.start_time));
+        let row = Math.max(start, from);
+        // A hole in the hourly rows (Home Assistant was down): the first row
+        // after it.
+        if (opts.gap && row >= opts.gap[0] && row < opts.gap[1]) {
+          row = opts.gap[1];
+        }
+        return { "s.visits": [{ start: row, change: 0 }] };
       },
     } as unknown as Hass;
-    return { calls, hass };
+    return { calls, hass, lookups: () => calls.filter((m) => !("units" in m)) };
   };
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(0);
+  };
+  const first = Math.floor((cur + 9 * DAY) / HOUR) * HOUR + 5 * HOUR;
 
-  it("asks once, with hourly rows, and keeps the answer", async () => {
-    const { calls, hass } = made(() => ({
-      "s.visits": [{ start: cur + 9 * DAY, change: 0 }],
-    }));
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("marks from the statistic's own first hour and keeps it", async () => {
+    vi.useFakeTimers();
+    const { hass, lookups } = made({ first, tableRows: [cur] });
     const c = new MonthTableController(() => {});
-    c.sync(hass, { sessions: { statisticId: "s.visits" } } as MonthSources, 5);
-    await flush();
-    await flush();
-    expect(calls.filter((m) => m.period === "hour")).toHaveLength(1);
-    expect(calls.find((m) => m.period === "hour")).toMatchObject({
-      statistic_ids: ["s.visits"],
-      types: ["change"],
-    });
-    expect(c.rows[0].since?.sessions).toBe(cur + 9 * DAY);
+    c.sync(hass, sync, 5);
+    await settle();
+    expect(lookups().map((m) => m.period)).toEqual(["month", "day", "hour"]);
+    expect(c.rows[0].since?.sessions).toBe(first);
     c.dispose();
   });
 
-  it("shows the table unmarked when the lookup fails, and asks again later", async () => {
-    let fail = true;
-    const { calls, hass } = made(() => {
-      if (fail) throw new Error("boom");
-      return { "s.visits": [{ start: cur + DAY, change: 0 }] };
+  it("does not mark an older statistic after the length changes", async () => {
+    vi.useFakeTimers();
+    const old = cur - 400 * DAY;
+    const w5 = periodWindowStart(Date.now(), 5, "month", TZ);
+    const w6 = periodWindowStart(Date.now(), 6, "month", TZ);
+    const w7 = periodWindowStart(Date.now(), 7, "month", TZ);
+    const { hass, lookups } = made({
+      first: old,
+      tableRows: (from) => [w7, w6, w5, cur].filter((r) => r >= from),
     });
     const c = new MonthTableController(() => {});
-    c.sync(hass, { sessions: { statisticId: "s.visits" } } as MonthSources, 5);
-    await flush();
-    await flush();
+    c.sync(hass, sync, 5);
+    await settle();
+    expect(c.rows.map((r) => r.since?.sessions)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    // A longer window shows older months: still no mark, and no second search.
+    const n = lookups().length;
+    c.sync(hass, sync, 7);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await settle();
+    expect(c.rows.map((r) => r.start)).toEqual([cur, w5, w6, w7]);
+    expect(c.rows.every((r) => r.since === undefined)).toBe(true);
+    expect(lookups().length).toBe(n);
+    c.dispose();
+  });
+
+  it("does not mark an old statistic whose first table row follows a gap", async () => {
+    vi.useFakeTimers();
+    const { hass } = made({
+      first: cur - 200 * DAY,
+      tableRows: [cur],
+      gap: [cur, cur + 3 * HOUR],
+    });
+    const c = new MonthTableController(() => {});
+    c.sync(hass, sync, 5);
+    await settle();
+    expect(c.rows[0].values.sessions).toBe(43);
+    expect(c.rows[0].since).toBeUndefined();
+    c.dispose();
+  });
+
+  it("shows the table unmarked when the lookup fails, and asks again", async () => {
+    vi.useFakeTimers();
+    let fail = true;
+    const { hass } = made({ first, tableRows: [cur], failMonth: () => fail });
+    const c = new MonthTableController(() => {});
+    c.sync(hass, sync, 5);
+    await settle();
     expect(c.rows[0].values.sessions).toBe(43);
     expect(c.rows[0].since).toBeUndefined();
     fail = false;
-    // A second answer (a new window) asks again.
-    c.sync(hass, { sessions: { statisticId: "s.visits" } } as MonthSources, 6);
-    await flush();
-    await flush();
-    expect(calls.filter((m) => m.period === "hour").length).toBeGreaterThan(0);
+    c.sync(hass, sync, 6);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await settle();
+    expect(c.rows[0].since?.sessions).toBe(first);
+    c.dispose();
+  });
+
+  it("does not keep a 'no statistics' answer", async () => {
+    vi.useFakeTimers();
+    const { hass, lookups } = made({ first: undefined, tableRows: [cur] });
+    const c = new MonthTableController(() => {});
+    c.sync(hass, sync, 5);
+    await settle();
+    const n = lookups().length;
+    c.sync(hass, sync, 6);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await settle();
+    expect(lookups().length).toBeGreaterThan(n);
+    expect(c.rows[0].since).toBeUndefined();
     c.dispose();
   });
 });
@@ -227,8 +317,8 @@ describe("the cell in the card", () => {
       locale: { language: "en" },
       config: { time_zone: TZ },
       callWS: async (m: Record<string, unknown>) =>
-        m.period === "hour"
-          ? { "sensor.records": [{ start: cur + 9 * DAY, change: 0 }] }
+        !("units" in m)
+          ? { "sensor.records": [{ start: cur + 9 * DAY - HOUR, change: 0 }] }
           : {
               "sensor.records": [{ start: cur, change: 43 }],
             },

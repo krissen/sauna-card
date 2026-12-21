@@ -88,8 +88,8 @@ function deferredWS(): {
     msg: Record<string, unknown>;
   }> = [];
   const mock = vi.fn((msg: Record<string, unknown>) =>
-    // The start-of-statistics lookup is not one of the table's calls.
-    msg.period === "hour"
+    // The start-of-statistics lookup (no units) is not one of the table's calls.
+    !("units" in msg)
       ? Promise.resolve({})
       : new Promise((resolve, reject) => {
           pending.push({ resolve, reject, msg });

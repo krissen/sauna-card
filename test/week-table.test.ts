@@ -192,8 +192,8 @@ describe("the week controller", () => {
       msg: Record<string, unknown>;
     }> = [];
     const mock = vi.fn((msg: Record<string, unknown>) =>
-      // The start-of-statistics lookup is not one of the table's calls.
-      msg.period === "hour"
+      // The start-of-statistics lookup (no units) is not one of the table's calls.
+      !("units" in msg)
         ? Promise.resolve({})
         : new Promise((resolve) => pending.push({ resolve, msg })),
     );
@@ -321,8 +321,8 @@ describe("the week table in the card", () => {
       msg: Record<string, unknown>;
     }> = [];
     const mock = vi.fn((msg: Record<string, unknown>) =>
-      // The start-of-statistics lookup is not one of the table's calls.
-      msg.period === "hour"
+      // The start-of-statistics lookup (no units) is not one of the table's calls.
+      !("units" in msg)
         ? Promise.resolve({})
         : new Promise((resolve) => pending.push({ resolve, msg })),
     );

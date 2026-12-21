@@ -348,7 +348,7 @@ automation:
 
 A counter created with a starting value, say 40 visits when you set it up on 10 November, is recorded by Home Assistant as 0 in its first hour and 40 in the next. Everything is booked on the hour the counter was created, so any period that includes that hour, such as November in the statistics table or this year's visits, counts the 40 as if they happened then.
 
-The card does not guess a corrected number. In the statistics table the cell keeps its value and says when the statistics began, for example `since Nov 10`, so you can see the month is not a whole one. To correct the figure itself, open Developer tools > Statistics, find the counter, choose Adjust sum and set the value for the first hour back to 0 (or the amount you actually used that hour).
+The card does not guess a corrected number. In the statistics table the cell keeps its value and says when the statistics began, for example `since Nov 10`, so you can see the month is not a whole one. To correct the figure itself, open Developer tools > Statistics, find the counter, choose Adjust sum, pick the hour where the sum jumps (the one after the first, which holds 0) and set that hour's change to what was really used.
 
 ## Good to know
 

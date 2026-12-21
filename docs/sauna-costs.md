@@ -230,7 +230,7 @@ automation:
 
 A cost total created with a starting value, say 900 kr on 10 November, is recorded by Home Assistant as 0 in its first hour and 900 in the next. The whole amount is booked on the hour the sensor was created, so any period that includes that hour, such as November in the statistics table, counts it as that period's cost.
 
-The card does not guess a corrected number. In the statistics table the cell keeps its value and says when the statistics began, for example `since Nov 10`. To correct the figure itself, open Developer tools > Statistics, find the total, choose Adjust sum and set the value for the first hour back to 0 (or the amount you actually paid that hour).
+The card does not guess a corrected number. In the statistics table the cell keeps its value and says when the statistics began, for example `since Nov 10`. To correct the figure itself, open Developer tools > Statistics, find the total, choose Adjust sum, pick the hour where the sum jumps (the one after the first, which holds 0) and set that hour's change to what was really used.
 
 ## Good to know
 
