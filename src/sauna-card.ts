@@ -2505,7 +2505,7 @@ export class SaunaCard extends LitElement {
   ): TemplateResult | typeof nothing {
     const st = visibleEntityState(this.hass, entry.entity);
     if (!st) {
-      const out = this._emptyOutcome(choice, fallback, this._displayState(s));
+      const out = this._emptyOutcome(choice, fallback, s);
       if (out.kind !== "dash") return nothing;
       return this._dashTile(
         entityDisplayName(this.hass, entry),
@@ -3344,7 +3344,7 @@ export class SaunaCard extends LitElement {
   ): TemplateResult | typeof nothing {
     const st = visibleEntityState(this.hass, entry.entity);
     if (!st) {
-      const out = this._emptyOutcome(choice, fallback, this._displayState(s));
+      const out = this._emptyOutcome(choice, fallback, s);
       if (out.kind !== "dash") return nothing;
       return this._readout(
         MI_TAG.span,
