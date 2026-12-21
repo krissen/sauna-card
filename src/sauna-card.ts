@@ -108,6 +108,7 @@ import {
   setPresetMode,
   scheduleReadyAt,
   cancelPreheat,
+  updateEntity,
   MIN_TEMP,
   MAX_TEMP,
 } from "./controls";
@@ -160,6 +161,10 @@ const MI_TAG = {
 
 // HA states that mean "no usable value" — mirrors the adapter's handling.
 const UNAVAILABLE_STATES = new Set(["unavailable", "unknown", "none", ""]);
+
+// How long a preheat request waits for the entity to confirm it before the
+// card warns that it was not confirmed.
+const PREHEAT_WAIT_MS = 30_000;
 
 function entityUnavailable(state: string | undefined): boolean {
   return state === undefined || UNAVAILABLE_STATES.has(state);
@@ -939,9 +944,9 @@ export class SaunaCard extends LitElement {
       !this.hass ||
       this._controlsLocked(s) ||
       this._preheatPending !== undefined ||
-      // A schedule, or a reading that cannot tell: never assume "nothing
-      // scheduled" from an unavailable or missing entity.
-      s.nextSessionIso !== undefined ||
+      // A schedule (a time ahead), or a reading that cannot tell: never
+      // assume "nothing scheduled" from an unavailable or missing entity.
+      this._scheduledAt(s) !== undefined ||
       s.nextSessionKnown !== true
     )
       return;
@@ -975,10 +980,17 @@ export class SaunaCard extends LitElement {
     if (!scheduled) {
       this._clearPreheatPending();
       this._preheatError = this._t("warn.preheat_failed");
+      return;
     }
     // On success stay pending: the entity state, or the timeout, settles it.
     // The draft stays in the disabled field meanwhile, so what waits is the
     // time that was asked for, not a confirmed schedule.
+    //
+    // The integration does not push the changed next-session datetime, so ask
+    // Home Assistant to refresh it now. A failed refresh changes nothing: no
+    // error, and the wait goes on.
+    if (s.entities.nextSession)
+      void updateEntity(this.hass, s.entities.nextSession, this._debug);
   }
 
   private async _onCancelPreheat(s: SaunaState): Promise<void> {
@@ -995,7 +1007,12 @@ export class SaunaCard extends LitElement {
     if (!cancelled) {
       this._clearPreheatPending();
       this._preheatError = this._t("warn.preheat_cancel_failed");
+      return;
     }
+    // Same refresh as a schedule: the entity is not pushed after the cancel,
+    // and a failed refresh changes nothing.
+    if (s.entities.nextSession)
+      void updateEntity(this.hass, s.entities.nextSession, this._debug);
   }
 
   /** Mark a preheat request as sent, and wait for it in a bounded way. */
@@ -1019,7 +1036,7 @@ export class SaunaCard extends LitElement {
       // The request stays awaited: a late confirmation of it still clears
       // this warning, while an unrelated state change never does.
       this._preheatError = this._t("warn.preheat_unconfirmed");
-    }, 8000);
+    }, PREHEAT_WAIT_MS);
   }
 
   private _clearPreheatPending(): void {
@@ -1054,6 +1071,15 @@ export class SaunaCard extends LitElement {
     return Number.isNaN(direct) ? undefined : direct;
   }
 
+  /** The scheduled preheat instant, only while it lies ahead: a readable time
+   * in the past means nothing is planned (a future integration may leave the
+   * old value on the entity). One rule for every reader: the display, the
+   * Schedule guard and the Cancel acknowledgement. */
+  private _scheduledAt(s: SaunaState): number | undefined {
+    const instant = this._instantOf(s.nextSessionIso);
+    return instant !== undefined && instant > Date.now() ? instant : undefined;
+  }
+
   /** Acknowledge a wait only with the result the action asked for: a cancel
    * when the schedule is gone, a schedule when the reported time is the
    * requested instant. Another future schedule may be shown, but it never
@@ -1086,7 +1112,7 @@ export class SaunaCard extends LitElement {
     requested: string | undefined,
     s: SaunaState,
   ): boolean {
-    const current = s.nextSessionIso;
+    const current = this._scheduledAt(s);
     if (action === "cancel") {
       // Only a readable entity with no schedule confirms a cancel; a missing
       // or unavailable one says nothing.
@@ -1094,9 +1120,7 @@ export class SaunaCard extends LitElement {
     }
     const instant = this._instantOf(requested);
     return (
-      instant !== undefined &&
-      current !== undefined &&
-      this._instantOf(current) === instant
+      instant !== undefined && current !== undefined && current === instant
     );
   }
 
@@ -2316,12 +2340,12 @@ export class SaunaCard extends LitElement {
   private _preheat(s: SaunaState): TemplateResult {
     const locked = this._controlsLocked(s);
     const pending = this._preheatPending;
-    // Only the entity confirms a schedule, and only a readable entity says
-    // there is none. While a request waits, the form shows it as pending (its
-    // button and field disabled), never the requested time as if it were
-    // already scheduled.
-    const scheduledIso = s.nextSessionIso;
-    const scheduled = !!scheduledIso;
+    // Only the entity confirms a schedule, only a readable entity says there
+    // is none, and only a time ahead counts as one. While a request waits,
+    // the form shows it as pending (its button and field disabled), never the
+    // requested time as if it were already scheduled.
+    const scheduled = this._scheduledAt(s) !== undefined;
+    const scheduledIso = scheduled ? s.nextSessionIso : undefined;
     const known = s.nextSessionKnown === true;
     const blocked = locked || pending !== undefined || !known;
     const fmt = (iso?: string): string => {

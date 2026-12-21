@@ -2657,7 +2657,7 @@ describe("smart preheat request outcomes", () => {
       it("no confirmation by the timeout", async () => {
         await c.start();
         c.pending();
-        vi.advanceTimersByTime(8000);
+        vi.advanceTimersByTime(30_000);
         await card!.updateComplete;
         await card!.updateComplete;
         c.timedOut();
@@ -2665,7 +2665,7 @@ describe("smart preheat request outcomes", () => {
 
       it("late confirmation after the timeout", async () => {
         await c.start();
-        vi.advanceTimersByTime(8000);
+        vi.advanceTimersByTime(30_000);
         await card!.updateComplete;
         await card!.updateComplete;
         c.timedOut();
@@ -2708,7 +2708,7 @@ describe("smart preheat request outcomes", () => {
         expect(cancel()?.textContent ?? "").not.toContain("Cancelling…");
         expect(submit()?.textContent ?? "").not.toContain("Scheduling…");
         // Its timer is gone too: the warning never arrives later.
-        vi.advanceTimersByTime(8000);
+        vi.advanceTimersByTime(30_000);
         await card!.updateComplete;
         expect(warn()).toBeNull();
       });
@@ -2732,9 +2732,97 @@ describe("smart preheat request outcomes", () => {
     expect(submit()!.textContent).toContain("Schedule");
     expect(submit()!.textContent).not.toContain("Scheduling…");
     // The old wait's timer is gone: no warning arrives later.
-    vi.advanceTimersByTime(8000);
+    vi.advanceTimersByTime(30_000);
     await card!.updateComplete;
     expect(warn()).toBeNull();
+  });
+
+  it("warns only after the 30 s wait, not before", async () => {
+    await setup(false);
+    await startSchedule();
+    vi.advanceTimersByTime(29_000);
+    await card!.updateComplete;
+    expect(warn()).toBeNull();
+    expect(submit()!.textContent).toContain("Scheduling…");
+    vi.advanceTimersByTime(1000);
+    await card!.updateComplete;
+    expect(warn()).toBe(UNCONFIRMED);
+  });
+
+  it("refreshes the next-session entity after a successful schedule, in order", async () => {
+    await setup(false);
+    await startSchedule();
+    expect(callService.mock.calls).toEqual([
+      [
+        "harvia_sauna",
+        "ready_at",
+        {
+          device_id: "d1",
+          ready_at: new Date("2099-06-15T19:45").toISOString(),
+        },
+      ],
+      [
+        "homeassistant",
+        "update_entity",
+        { entity_id: "datetime.next_session" },
+      ],
+    ]);
+  });
+
+  it("refreshes the next-session entity after a successful cancel, in order", async () => {
+    await setup(true);
+    await startCancel();
+    expect(callService.mock.calls).toEqual([
+      ["harvia_sauna", "cancel_preheat", { device_id: "d1" }],
+      [
+        "homeassistant",
+        "update_entity",
+        { entity_id: "datetime.next_session" },
+      ],
+    ]);
+  });
+
+  it("keeps waiting without an error when the refresh fails", async () => {
+    await setup(false);
+    callService
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("refresh denied"));
+    await startSchedule();
+    expect(callService).toHaveBeenCalledTimes(2);
+    expect(warn()).toBeNull();
+    expect(submit()!.textContent).toContain("Scheduling…");
+    // The wait is still bounded: the timeout still warns.
+    vi.advanceTimersByTime(30_000);
+    await card!.updateComplete;
+    expect(warn()).toBe(UNCONFIRMED);
+  });
+
+  it("does not refresh after a rejected service call", async () => {
+    await setup(false);
+    callService.mockRejectedValue(new Error("denied"));
+    await startSchedule();
+    expect(callService).toHaveBeenCalledTimes(1);
+    expect(warn()).toBe("Could not schedule the preheat");
+  });
+
+  it("does not refresh when another request or config took over", async () => {
+    await setup(false);
+    let resolveCall!: () => void;
+    callService.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveCall = resolve;
+      }),
+    );
+    await startSchedule();
+    card!.setConfig({
+      device_id: "d1",
+      show_preheat: true,
+      show_version: false,
+    });
+    await card!.updateComplete;
+    resolveCall();
+    await flush();
+    expect(callService).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -2746,8 +2834,16 @@ describe("smart preheat x entity reading", () => {
   const SCHEDULED = "2099-06-15 19:45:00";
   // The same instant as the input writes it.
   const REQUESTED = "2099-06-15T19:45";
+  // A readable time that has already passed: nothing is planned then.
+  const PAST = "2000-01-01 12:00:00";
   const UNCONFIRMED = "No confirmation from the sauna yet";
-  const READINGS = ["schedule", "unknown", "unavailable", "missing"] as const;
+  const READINGS = [
+    "schedule",
+    "unknown",
+    "unavailable",
+    "missing",
+    "past",
+  ] as const;
   type Reading = (typeof READINGS)[number];
   type Action = "schedule" | "cancel";
 
@@ -2758,12 +2854,14 @@ describe("smart preheat x entity reading", () => {
       unknown: false,
       unavailable: false,
       missing: false,
+      past: false,
     },
     cancel: {
       schedule: false,
       unknown: true,
       unavailable: false,
       missing: false,
+      past: true,
     },
   };
 
@@ -2858,7 +2956,12 @@ describe("smart preheat x entity reading", () => {
         entity_id: "datetime.next_session",
         attributes: {},
       };
-      entity.state = reading === "schedule" ? SCHEDULED : reading;
+      entity.state =
+        reading === "schedule"
+          ? SCHEDULED
+          : reading === "past"
+            ? PAST
+            : reading;
       states["datetime.next_session"] = entity;
     }
     card!.hass = { ...card!.hass! };
@@ -2902,7 +3005,7 @@ describe("smart preheat x entity reading", () => {
           await start(action);
           expectPending(action);
           if (mode === "after the timeout") {
-            vi.advanceTimersByTime(8000);
+            vi.advanceTimersByTime(30_000);
             await card!.updateComplete;
             await card!.updateComplete;
             expect(warn()).toBe(UNCONFIRMED);
@@ -2927,7 +3030,7 @@ describe("smart preheat x entity reading", () => {
     // Contact is lost: that says nothing about the cancel.
     await read("unavailable");
     expectPending("cancel");
-    vi.advanceTimersByTime(8000);
+    vi.advanceTimersByTime(30_000);
     await card!.updateComplete;
     await card!.updateComplete;
     expect(warn()).toBe(UNCONFIRMED);
@@ -2976,6 +3079,12 @@ describe("smart preheat x entity reading", () => {
       state: "unknown",
       attributes: {},
     };
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    expect(input()!.disabled).toBe(false);
+    expect(submit()!.disabled).toBe(false);
+    // A readable time that has passed is no schedule either: still offered.
+    card!.hass!.states["datetime.next_session"].state = PAST;
     card!.hass = { ...card!.hass! };
     await card!.updateComplete;
     expect(input()!.disabled).toBe(false);
