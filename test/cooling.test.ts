@@ -1,0 +1,218 @@
+// #83: an off sauna that is still above the cooldown limit shows "Cooling
+// down". The matrix is power x temperature x limit source x surface; the status
+// itself stays "off", so nothing that reads it changes meaning.
+import { describe, it, expect, afterEach } from "vitest";
+import { SaunaCard } from "../src/sauna-card";
+import { SaunaBadge } from "../src/sauna-badge";
+import { isCooling } from "../src/graph-phase";
+import { t } from "../src/i18n";
+import type {
+  Hass,
+  HassEntityState,
+  HassRegistryEntry,
+  SaunaBadgeConfig,
+  SaunaCardConfig,
+} from "../src/types";
+
+const DEVICE = "d1";
+const REG: Record<string, [string, string]> = {
+  "switch.power": ["harvia_sauna", "power"],
+  "sensor.temp": ["harvia_sauna", "current_temperature"],
+  "sensor.remaining": ["harvia_sauna", "remaining_time"],
+  "number.session_length": ["harvia_sauna", "on_time"],
+};
+
+function makeHass(power: "on" | "off", temp: number): Hass {
+  const entities: Record<string, HassRegistryEntry> = {};
+  for (const [id, [platform, translation_key]] of Object.entries(REG)) {
+    entities[id] = {
+      entity_id: id,
+      platform,
+      translation_key,
+      device_id: DEVICE,
+    };
+  }
+  const st = (id: string, state: string): HassEntityState => ({
+    entity_id: id,
+    state,
+    attributes: {},
+  });
+  return {
+    states: {
+      "switch.power": st("switch.power", power),
+      "sensor.temp": st("sensor.temp", String(temp)),
+      "number.session_length": st("number.session_length", "40"),
+    },
+    entities,
+    devices: { [DEVICE]: { id: DEVICE, name: "Bastu" } },
+    locale: { language: "en" },
+  } as unknown as Hass;
+}
+
+const norm = (s: string | null | undefined): string =>
+  (s ?? "")
+    .replace(/\u00a0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const mounted: HTMLElement[] = [];
+afterEach(() => {
+  for (const el of mounted.splice(0)) el.remove();
+});
+
+type Limit = "config" | "default" | "anchor";
+type Surface = "header" | "tile" | "badge";
+const COOLING = "Cooling down";
+
+// The limit under each source: a configured 40, the default 25 (a reloaded
+// card), and an open window whose baseline is the session's own 30.
+const LIMIT: Record<Limit, number> = { config: 40, default: 25, anchor: 30 };
+
+async function read(
+  surface: Surface,
+  limit: Limit,
+  power: "on" | "off",
+  temp: number,
+): Promise<string> {
+  const h = makeHass(power, temp);
+  const cfg = limit === "config" ? { cooldown_target_temp: 40 } : {};
+  if (surface === "badge") {
+    const el = new SaunaBadge();
+    el.setConfig({
+      type: "custom:sauna-badge",
+      content: "single",
+      single_item: "status",
+      ...cfg,
+    } as SaunaBadgeConfig);
+    document.body.appendChild(el);
+    mounted.push(el);
+    el.hass = h;
+    await el.updateComplete;
+    return norm(el.shadowRoot!.textContent);
+  }
+  const card = new SaunaCard();
+  card.setConfig({
+    type: "custom:sauna-card",
+    ...(surface === "tile" ? { dashboard_tiles: ["status"] } : {}),
+    ...cfg,
+  } as SaunaCardConfig);
+  if (limit === "anchor") {
+    (card as unknown as { _cooldownAnchor: unknown })._cooldownAnchor = {
+      startedAt: Date.now(),
+      baselineTemp: LIMIT.anchor,
+    };
+  }
+  document.body.appendChild(card);
+  mounted.push(card);
+  card.hass = h;
+  await card.updateComplete;
+  const root = card.shadowRoot!;
+  return norm(
+    (surface === "tile"
+      ? root.querySelector(".tiles")
+      : root.querySelector(".badge")
+    )?.textContent,
+  );
+}
+
+describe("cooling down status", () => {
+  for (const surface of ["header", "tile", "badge"] as Surface[]) {
+    // The badge has no window of its own: its limit is the target or default.
+    const limits: Limit[] =
+      surface === "badge"
+        ? ["config", "default"]
+        : ["config", "default", "anchor"];
+    for (const limit of limits) {
+      const lim = LIMIT[limit];
+      for (const [name, temp] of [
+        ["above", lim + 5],
+        ["at", lim],
+        ["below", lim - 5],
+      ] as const) {
+        it(`off, ${name} the ${limit} limit, ${surface}`, async () => {
+          const text = await read(surface, limit, "off", temp);
+          if (name === "above") {
+            expect(text).toContain(COOLING);
+          } else {
+            expect(text).not.toContain(COOLING);
+            expect(text).toContain("Off");
+          }
+        });
+        it(`on, ${name} the ${limit} limit, ${surface}`, async () => {
+          const text = await read(surface, limit, "on", temp);
+          expect(text).not.toContain(COOLING);
+        });
+      }
+    }
+  }
+
+  it("does not depend on the graph being shown", async () => {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      show_cooldown_graph: false,
+    } as SaunaCardConfig);
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = makeHass("off", 60);
+    await card.updateComplete;
+    expect(
+      norm(card.shadowRoot!.querySelector(".badge")?.textContent),
+    ).toContain(COOLING);
+  });
+
+  it("keeps the status off and the controls as for an off sauna", async () => {
+    const card = new SaunaCard();
+    card.setConfig({ type: "custom:sauna-card" } as SaunaCardConfig);
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = makeHass("off", 60);
+    await card.updateComplete;
+    const s = (
+      card as unknown as { _state(): Record<string, unknown> }
+    )._state();
+    expect(s.cooling).toBe(true);
+    expect(s.status).toBe("off");
+    expect(s.powerOn).toBe(false);
+    const cooling = card.shadowRoot!.querySelector(".cta")?.outerHTML;
+    card.hass = makeHass("off", 20);
+    await card.updateComplete;
+    expect(card.shadowRoot!.querySelector(".cta")?.outerHTML).toBe(cooling);
+  });
+
+  it("shows the session length as remaining time while cooling", async () => {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      dashboard_tiles: [{ item: "remaining", empty: "alternative" }],
+    } as unknown as SaunaCardConfig);
+    document.body.appendChild(card);
+    mounted.push(card);
+    card.hass = makeHass("off", 60);
+    await card.updateComplete;
+    const text = norm(card.shadowRoot!.querySelector(".tiles")?.textContent);
+    expect(text).toContain("40");
+  });
+
+  it("rejects a badge cooldown target that is not a number", () => {
+    const el = new SaunaBadge();
+    expect(() =>
+      el.setConfig({ type: "custom:sauna-badge", cooldown_target_temp: "x" }),
+    ).toThrow();
+  });
+
+  it("is translated", () => {
+    expect(t("state.cooling", "en")).toBe("Cooling down");
+    expect(t("state.cooling", "sv")).toBe("Svalnar");
+    expect(t("state.cooling", "fi")).toBe("Jäähtyy");
+    expect(t("state.cooling", "de")).toBe("Kühlt ab");
+  });
+
+  it("isCooling: an expired window and an unknown temperature are not cooling", () => {
+    const a = { startedAt: 0, baselineTemp: 25 };
+    expect(isCooling("off", 60, undefined, a, 1000)).toBe(true);
+    expect(isCooling("off", 60, undefined, a, 25 * 3600_000)).toBe(false);
+    expect(isCooling("off", undefined, undefined, undefined, 0)).toBe(false);
+    expect(isCooling("unknown", 60, undefined, undefined, 0)).toBe(false);
+  });
+});

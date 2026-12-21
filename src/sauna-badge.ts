@@ -22,8 +22,11 @@ import type {
   CustomTile,
 } from "./types";
 import { pickIntegration } from "./adapter-registry";
+import { isCooling } from "./graph-phase";
+import { hassTempUnit, toCelsius } from "./utils/temperature";
 import {
   STATUS_ICON,
+  displayStatus,
   BADGE_ITEMS,
   isBadgeItemKey,
   type BadgeItemKey,
@@ -137,7 +140,7 @@ function primaryUnit(s: SaunaState, tr: TFn): Unit {
   const u = unitFromItem("current_temp", s, tr);
   // Show the status icon (fire/check/…) rather than a plain thermometer, so the
   // default badge conveys status at a glance — its defining trait.
-  u.icon = STATUS_ICON[s.status];
+  u.icon = STATUS_ICON[displayStatus(s)];
   return u;
 }
 
@@ -239,6 +242,13 @@ export class SaunaBadge extends LitElement {
       throw new Error(
         `sauna-badge: invalid label_position "${String(config.label_position)}"`,
       );
+    }
+    if (
+      config.cooldown_target_temp !== undefined &&
+      (typeof config.cooldown_target_temp !== "number" ||
+        !Number.isFinite(config.cooldown_target_temp))
+    ) {
+      throw new Error('sauna-badge: "cooldown_target_temp" must be a number');
     }
     if (config.items !== undefined && !Array.isArray(config.items)) {
       throw new Error(`sauna-badge: "items" must be an array`);
@@ -683,6 +693,12 @@ export class SaunaBadge extends LitElement {
     return state;
   }
 
+  /** cooldown_target_temp is in Home Assistant's unit; the limit is °C. */
+  private _cooldownTargetC(): number | undefined {
+    const v = this._config.cooldown_target_temp;
+    return v === undefined ? undefined : toCelsius(v, hassTempUnit(this.hass));
+  }
+
   // The state render reads: raw state corrected by the hold-phase latch, with
   // the cost, session and energy readouts folded in for their items.
   private _state(): SaunaState | null {
@@ -702,6 +718,13 @@ export class SaunaBadge extends LitElement {
     );
     return {
       ...base,
+      cooling: isCooling(
+        s.status,
+        s.currentTemp,
+        this._cooldownTargetC(),
+        undefined,
+        Date.now(),
+      ),
       averages: this._averages.snapshot,
       lastSession: this._last.snapshot,
       timeDisplay: timeDisplay(this.hass, this._lang),
@@ -813,7 +836,7 @@ export class SaunaBadge extends LitElement {
   }
 
   private _renderUnit(u: Unit, s: SaunaState): TemplateResult {
-    const cls = u.statusTinted ? `status-${s.status}` : "";
+    const cls = u.statusTinted ? `status-${displayStatus(s)}` : "";
     let core: TemplateResult;
     switch (this._visual) {
       case "icon":
@@ -1078,6 +1101,9 @@ export class SaunaBadge extends LitElement {
     }
     .status-ready {
       color: var(--success-color, #43a047);
+    }
+    .status-cooling {
+      color: var(--info-color, #039be5);
     }
     /* ring gauge */
     .ring {

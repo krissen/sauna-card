@@ -36,6 +36,8 @@ import {
   graphPhase,
   cooldownAnchorOnStop,
   isCooldownExpired,
+  isCooling,
+  DEFAULT_COOLDOWN_TARGET,
   COOLDOWN_SAMPLE_INTERVAL_MS,
   COOLDOWN_MAX_MS,
   type TempSample,
@@ -102,6 +104,7 @@ import { pickIntegration } from "./adapter-registry";
 import {
   STATUS_ICON,
   STATUS_KEY,
+  displayStatus,
   BADGE_ITEMS,
   isBadgeItemKey,
   type BadgeItemKey,
@@ -228,10 +231,7 @@ export const DEFAULT_DASHBOARD_TILES: BadgeItemKey[] = [
   "cost_month",
 ];
 
-// Cooldown baseline (°C, ≈ room temperature) used when neither an explicit
-// cooldown_target_temp nor a captured ambient (session-start) temperature is
-// available — notably after a page reload, where the runtime ambient is lost.
-export const DEFAULT_COOLDOWN_TARGET = 25;
+export { DEFAULT_COOLDOWN_TARGET };
 
 // Read-only control chips shown in I5. Interactivity (callService) lands in I6.
 export const CONTROLS: Array<{ key: string; icon: string; labelKey: string }> =
@@ -298,6 +298,9 @@ export class SaunaCard extends LitElement {
   private _prevGraphPhase?: "heatup" | "cooldown" | null;
   // Open cooldown window, if any (set on shutdown after a session).
   private _cooldownAnchor?: CooldownAnchor;
+  // The window closed because the sauna cooled (or aged out): without it the
+  // fallback limit would call a sauna that cooled to a warm room "cooling" again.
+  private _cooldownDone = false;
   // Temperature the current/last session started from (≈ room temp), captured at
   // the off/idle → heating transition and reused as the cooldown baseline.
   private _sessionStartTemp?: number;
@@ -791,6 +794,15 @@ export class SaunaCard extends LitElement {
     );
     return {
       ...base,
+      cooling:
+        !this._cooldownDone &&
+        isCooling(
+          s.status,
+          s.currentTemp,
+          this._cooldownTargetC(),
+          this._cooldownAnchor,
+          Date.now(),
+        ),
       averages: this._averages.snapshot,
       lastSession: this._last.snapshot,
       timeDisplay: this._timeDisplay,
@@ -1223,6 +1235,7 @@ export class SaunaCard extends LitElement {
     this._heatup.reset();
     this._cooldown.reset();
     this._cooldownAnchor = undefined;
+    this._cooldownDone = false;
     this._cooldownReconstructFor = undefined;
     this._reconstructGate.reset();
     this._startLookup = undefined;
@@ -1640,6 +1653,7 @@ export class SaunaCard extends LitElement {
         ...opened,
         heatupStart: this._sessionStart.start,
       };
+      this._cooldownDone = false;
       dlog(this._debug, "cooldown anchor opened (live)", {
         anchor: opened,
         currentTemp: s?.currentTemp,
@@ -1663,14 +1677,16 @@ export class SaunaCard extends LitElement {
     // session owns the view again) or it has run its course (back to baseline /
     // 24h cap). A momentary unavailability (!s) only skips sampling — it must
     // not discard an in-progress cooldown.
+    const poweredOn =
+      s?.status === "heating" || s?.status === "ready" || s?.status === "idle";
+    if (poweredOn) this._cooldownDone = false;
     if (this._cooldownAnchor && s) {
-      const poweredOn =
-        s.status === "heating" || s.status === "ready" || s.status === "idle";
       if (
         poweredOn ||
         isCooldownExpired(this._cooldownAnchor, s.currentTemp, now)
       ) {
         this._cooldownAnchor = undefined;
+        this._cooldownDone = !poweredOn;
         this._startLookup = undefined;
       }
     }
@@ -1810,6 +1826,7 @@ export class SaunaCard extends LitElement {
           baselineTemp: target,
           heatupStart: session.onTime,
         };
+        this._cooldownDone = false;
         dlog(this._debug, "reconstructed cooldown from recorder", {
           offTime: session.offTime,
           onTime: session.onTime,
@@ -2252,13 +2269,14 @@ export class SaunaCard extends LitElement {
         : "";
     // Remote-off cue: the status pill keeps its text (the sauna is off, so "off")
     // but its icon becomes a lock — a visual signal that reads without hover.
-    const icon = this._remoteBlocked(s) ? LOCK_ICON : STATUS_ICON[s.status];
+    const shown = displayStatus(s);
+    const icon = this._remoteBlocked(s) ? LOCK_ICON : STATUS_ICON[shown];
     const inner = html`<ha-icon icon=${icon}></ha-icon> ${this._t(
-        STATUS_KEY[s.status],
+        STATUS_KEY[shown],
       )}${eta}`;
     return this._readout(
       MI_TAG.span,
-      `badge status-${s.status}`,
+      `badge status-${shown}`,
       this._miId(s, "thermostat"),
       this._t("label.status"),
       inner,
@@ -3323,7 +3341,7 @@ export class SaunaCard extends LitElement {
     unit?: string,
   ): TemplateResult {
     const def = BADGE_ITEMS[key];
-    const cls = def.statusTinted ? `status-${s.status}` : "";
+    const cls = def.statusTinted ? `status-${displayStatus(s)}` : "";
     // Remote-off cue in compact: the status slot's icon becomes a lock.
     const icon =
       key === "status" && this._remoteBlocked(s) ? LOCK_ICON : def.icon(s);
@@ -3474,6 +3492,9 @@ export class SaunaCard extends LitElement {
     }
     .status-ready {
       color: var(--success-color, #43a047);
+    }
+    .status-cooling {
+      color: var(--info-color, #039be5);
     }
     .body {
       display: flex;
@@ -3985,8 +4006,12 @@ export class SaunaCard extends LitElement {
     .citem.status-ready {
       color: var(--success-color, #43a047);
     }
+    .citem.status-cooling {
+      color: var(--info-color, #039be5);
+    }
     .citem.status-heating .cval,
-    .citem.status-ready .cval {
+    .citem.status-ready .cval,
+    .citem.status-cooling .cval {
       color: inherit;
     }
     .cunit {
