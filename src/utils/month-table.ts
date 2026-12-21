@@ -16,7 +16,12 @@ import type {
   SaunaState,
   NumberDisplay,
 } from "../types";
-import { StatisticTracker, periodStart, type FetchOutcome } from "./statistics";
+import {
+  StatisticTracker,
+  firstStatisticTime,
+  periodStart,
+  type FetchOutcome,
+} from "./statistics";
 import {
   formatCost,
   numericEntityState,
@@ -31,6 +36,8 @@ import {
 } from "../status";
 import { zonedParts, zonedTimeToUtc } from "./time-zone";
 import { numberDisplay } from "./number-format";
+
+const HOUR_MS = 3_600_000;
 
 /** A column of the month table, in the natural order. */
 export type MonthColumnKey = MonthTableColumn;
@@ -62,6 +69,9 @@ export interface MonthRow {
   start: number;
   partial: boolean;
   values: Partial<Record<MonthColumnKey, number>>;
+  /** Columns whose statistics begin inside this period: when, in ms. The value
+   * stays; the period is not a whole, comparable one for that column. */
+  since?: Partial<Record<MonthColumnKey, number>>;
 }
 
 /** Where one column's series comes from. */
@@ -176,7 +186,11 @@ const rowStart = (row: MonthSeriesRow): number | undefined => {
  * - the current period (HA zone: this month or this week) is marked partial;
  * - a negative cost change is a correction and is left out, as in the cost
  *   tiles;
- * - cost per visit needs both numbers and visits above 0.
+ * - cost per visit needs both numbers and visits above 0;
+ * - `firsts` (statistic id to the hour its statistics begin) marks a cell whose
+ *   statistics begin after the period's start, so a starting value is not read
+ *   as a whole period's use. Own period sensors are read directly and never
+ *   marked; cost per visit takes the later of its two marks.
  */
 export function buildMonthRows(
   res: Record<string, MonthSeriesRow[] | undefined>,
@@ -185,6 +199,7 @@ export function buildMonthRows(
   now: number,
   timeZone?: string,
   period: MonthTablePeriod = "month",
+  firsts: Record<string, number> = {},
 ): MonthRow[] {
   const currentStart = periodStart({ calendar: period }, now, timeZone);
   const byStart = new Map<number, MonthRow>();
@@ -221,7 +236,12 @@ export function buildMonthRows(
           continue;
         }
         if (col === "cost" && v < 0) continue;
-        rowFor(start).values[col] = v;
+        const row = rowFor(start);
+        row.values[col] = v;
+        const first = firsts[src.statisticId];
+        if (first !== undefined && first > start) {
+          (row.since ??= {})[col] = first;
+        }
       }
     }
     // The current month follows the tile's source rule: an own month sensor,
@@ -232,6 +252,7 @@ export function buildMonthRows(
     if (src.currentId !== undefined && currentStart !== undefined) {
       const row = rowFor(currentStart);
       delete row.values[col];
+      if (row.since) delete row.since[col];
       if (src.current !== undefined && !(col === "cost" && src.current < 0)) {
         row.values[col] = src.current;
       }
@@ -248,6 +269,8 @@ export function buildMonthRows(
     const s = row.values.sessions;
     if (c !== undefined && s !== undefined && s > 0) {
       row.values.cost_per_session = c / s;
+      const from = Math.max(row.since?.cost ?? 0, row.since?.sessions ?? 0);
+      if (from > 0) (row.since ??= {}).cost_per_session = from;
     }
   }
   return [...byStart.values()]
@@ -329,11 +352,15 @@ export class MonthTableController {
   private _count = 12;
   private _period: MonthTablePeriod = "month";
   private _hass?: Hass;
+  // The hour each statistic's data begins, found once per statistic and kept:
+  // it only moves for an import of older data.
+  private _firsts: Record<string, number> = {};
+  private _asked = new Set<string>();
 
-  constructor(onUpdate: () => void) {
+  constructor(private _onUpdate: () => void) {
     this._tracker = new StatisticTracker<
       Record<string, MonthSeriesRow[] | undefined>
-    >(onUpdate, { fetch: (hass) => this._fetch(hass) });
+    >(_onUpdate, { fetch: (hass) => this._fetch(hass) });
   }
 
   get rows(): MonthRow[] {
@@ -345,6 +372,7 @@ export class MonthTableController {
       Date.now(),
       this._hass?.config?.time_zone,
       this._period,
+      this._firsts,
     );
   }
 
@@ -441,9 +469,35 @@ export class MonthTableController {
         return { status: "error" };
       }
     }
+    this._lookupFirsts(hass, res);
     return Object.keys(res).length
       ? { status: "value", value: res }
       : { status: "empty" };
+  }
+
+  /**
+   * Where each statistic's data begins, looked up once per statistic that has
+   * rows in the answer and kept (firstStatisticTime searches from the epoch, so
+   * the window length does not matter). It runs beside the table: a failed or
+   * empty lookup leaves the cells unmarked and is asked again with the next
+   * answer.
+   */
+  private _lookupFirsts(
+    hass: Hass,
+    res: Record<string, MonthSeriesRow[] | undefined>,
+  ): void {
+    for (const [id, rows] of Object.entries(res)) {
+      if (!rows?.length || id in this._firsts || this._asked.has(id)) continue;
+      this._asked.add(id);
+      void firstStatisticTime(hass, id).then((first) => {
+        this._asked.delete(id);
+        // `at` is the hour after the first row; the row's start is the bound.
+        if (first.found && first.at !== undefined) {
+          this._firsts[id] = first.at - HOUR_MS;
+          if (!this._tracker.disposed) this._onUpdate();
+        }
+      });
+    }
   }
 }
 

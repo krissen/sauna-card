@@ -191,9 +191,11 @@ describe("the week controller", () => {
       resolve: (v: unknown) => void;
       msg: Record<string, unknown>;
     }> = [];
-    const mock = vi.fn(
-      (msg: Record<string, unknown>) =>
-        new Promise((resolve) => pending.push({ resolve, msg })),
+    const mock = vi.fn((msg: Record<string, unknown>) =>
+      // The start-of-statistics lookup (no units) is not one of the table's calls.
+      !("units" in msg)
+        ? Promise.resolve({})
+        : new Promise((resolve) => pending.push({ resolve, msg })),
     );
     return {
       callWS: mock as unknown as NonNullable<Hass["callWS"]>,
@@ -318,9 +320,11 @@ describe("the week table in the card", () => {
       resolve: (v: unknown) => void;
       msg: Record<string, unknown>;
     }> = [];
-    const mock = vi.fn(
-      (msg: Record<string, unknown>) =>
-        new Promise((resolve) => pending.push({ resolve, msg })),
+    const mock = vi.fn((msg: Record<string, unknown>) =>
+      // The start-of-statistics lookup (no units) is not one of the table's calls.
+      !("units" in msg)
+        ? Promise.resolve({})
+        : new Promise((resolve) => pending.push({ resolve, msg })),
     );
     return {
       callWS: mock as unknown as Hass["callWS"],
