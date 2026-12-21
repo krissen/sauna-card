@@ -48,7 +48,7 @@ const FORM_DEFAULTS: FormDefaults = {
   scale: 1,
   show_cost_currency: true,
   cost_decimals: 0,
-  language: "",
+  language: "auto",
 };
 
 // What the badge shows while single_item is unset.
@@ -264,7 +264,7 @@ export class SaunaBadgeEditor extends LitElement {
         select: {
           mode: "dropdown",
           options: [
-            { value: "", label: t("editor.auto", lang) },
+            { value: "auto", label: t("editor.auto", lang) },
             ...this._languageCodes().map((l) => ({
               value: l,
               label: this._languageLabel(l, lang),

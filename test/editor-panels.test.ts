@@ -422,6 +422,8 @@ for (const [kind, Ctor] of [
             sel.options.map((o) => o.value),
             f.name,
           ).toContain(form.data[f.name]);
+          // Home Assistant's select shows "" as nothing chosen.
+          expect(form.data[f.name], f.name).not.toBe("");
         }
       }
     });

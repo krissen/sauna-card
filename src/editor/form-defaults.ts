@@ -19,7 +19,8 @@ export function withFormDefaults<T extends object>(
 ): T & Record<string, unknown> {
   const out = { ...config } as T & Record<string, unknown>;
   for (const [key, value] of Object.entries(defaults)) {
-    if (out[key] === undefined) {
+    // An empty string is how an absent choice used to be written.
+    if (out[key] === undefined || out[key] === "") {
       (out as Record<string, unknown>)[key] = Array.isArray(value)
         ? [...value]
         : value;
