@@ -166,6 +166,13 @@ export interface CustomTile {
  */
 export type TileEntry = string | CatalogTile | CustomTile;
 
+/**
+ * What a row without its own empty choice does when it has no value: a list
+ * the user wrote tries the alternative and then dashes; the default list tries
+ * it and hides.
+ */
+export type EmptyFallback = "alternative" | "hide" | "alternative-or-hide";
+
 /** A statistics-derived session count: this month, this year, a rolling
  * window, or the lifetime total. Today and this week come straight from the
  * integration's sensors. */

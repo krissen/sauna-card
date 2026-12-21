@@ -27,6 +27,7 @@ import type {
   TimeDisplay,
   NumberDisplay,
   CustomTile,
+  EmptyFallback,
   EmptyMode,
   TileEntry,
   MonthTablePeriod,
@@ -168,12 +169,6 @@ const UNAVAILABLE_STATES = new Set(["unavailable", "unknown", "none", ""]);
 // How long a preheat request waits for the entity to confirm it before the
 // card warns that it was not confirmed.
 const PREHEAT_WAIT_MS = 30_000;
-
-// What a row without its own empty choice does when it has no value. A list the
-// user wrote shows the alternative if there is one, else a dash; the default
-// list and slots try the alternative and hide when there is none, so an item
-// without a source never leaves a dash on an untouched card.
-type EmptyFallback = "alternative" | "hide" | "alternative-or-hide";
 
 /** What an empty row shows: another item, a dash, or nothing. */
 type EmptyOutcome =

@@ -8,6 +8,7 @@ import { LitElement, css, html, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import type {
   CustomTile,
+  EmptyFallback,
   EmptyMode,
   Hass,
   SaunaState,
@@ -68,7 +69,7 @@ export interface TileListOptions {
   onMoved?: (oldIndex: number, newIndex: number) => void;
   /** What a row without its own empty choice does, shown selected in each
    * row's selector. Omit to offer no choice (the badge ignores it). */
-  defaultEmpty?: "alternative" | "hide" | "alternative-or-hide";
+  defaultEmpty?: EmptyFallback;
 }
 
 const labelOf = (key: string, lang: string): string =>
