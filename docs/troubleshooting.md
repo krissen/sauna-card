@@ -76,8 +76,7 @@ The card prints its version to the **browser console** on load. The console is a
    - **Safari:** first enable the Develop menu (Safari → Settings → Advanced →
      *Show features for web developers*), then press
      <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>C</kbd>.
-   - **Home Assistant Companion app:** the console isn't directly accessible, so
-     open the same dashboard in a desktop browser instead.
+   - **Home Assistant Companion app:** the console isn't directly accessible, so open the same dashboard in a desktop browser instead.
 3. Look for a line like `♨️ Sauna Card: version X.Y.Z`. This is the **actually running** version (a git tag, or a short commit hash off-tag). If it doesn't match what the Marketplace (or HACS) shows as installed, you have a cache problem, so hard-refresh.
 
 The banner is on by default. The visual editor's **Advanced** section also shows
