@@ -244,6 +244,10 @@ export type TimeStatKey =
   | "365d"
   | "total";
 
+/** What to write times, dates and numbers with: a language, completed by Home
+ * Assistant's region and formats, or a locale chosen on the card, used as is. */
+export type FormatLang = string | { locale: string };
+
 /** Everything a formatted time or date needs: the card's language, whether to
  * use a 12-hour clock, and the zone to show it in. */
 export interface TimeDisplay {
@@ -292,8 +296,11 @@ export interface SaunaCardConfig {
   /** Device id within the integration; auto-selected when omitted. */
   device_id?: string;
   layout?: SaunaLayout;
-  /** Locale override; falls back to the Home Assistant locale. */
+  /** Language of the texts; falls back to Home Assistant's. */
   language?: string;
+  /** How times, dates and numbers are written, as a locale tag such as
+   * "en-GB"; falls back to Home Assistant's settings. */
+  locale?: string;
   /** Ordered item keys shown as tiles in the status-dashboard layout. */
   dashboard_tiles?: TileEntry[];
   /** Ordered item keys shown as tiles in the thermostat-hero layout. */
@@ -316,6 +323,9 @@ export interface SaunaCardConfig {
    * `status` tile item, the remote-off lock behaviour and the warnings are
    * unaffected. Default true. */
   show_status?: boolean;
+  /** Show the title (the name) in the header. Same layouts as `show_status`;
+   * with both off the header is left out. Default true. */
+  show_title?: boolean;
   /** Control chips to show (power, light, fan, steamer). Omitted: all of them,
    * including any added later. Empty: none. The start button, the stepper,
    * presets and preheat are unaffected. */
@@ -429,8 +439,11 @@ export interface SaunaBadgeConfig {
   integration?: string;
   /** Device id within the integration; auto-selected when omitted. */
   device_id?: string;
-  /** Locale override; falls back to the Home Assistant locale. */
+  /** Language of the texts; falls back to Home Assistant's. */
   language?: string;
+  /** How times, dates and numbers are written, as a locale tag such as
+   * "en-GB"; falls back to Home Assistant's settings. */
+  locale?: string;
   /** What the badge shows (default "primary": status + current temperature). */
   content?: BadgeContent;
   /** How each value is drawn (default "chip": icon + value). */

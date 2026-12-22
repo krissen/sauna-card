@@ -8,7 +8,7 @@ import type {
   SaunaLayout,
   TileEntry,
 } from "./types";
-import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
+import { detectLang, t } from "./i18n";
 import {
   isBadgeItemKey,
   itemHasAlternative,
@@ -26,6 +26,7 @@ import {
   MONTH_COLUMNS,
 } from "./utils/month-table";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
+import { languageSchema } from "./editor/language";
 import {
   ENERGY_MAP_ROWS,
   SESSION_MAP_ROWS,
@@ -72,6 +73,7 @@ const LABEL_KEY: Record<string, string> = {
   show_tile_icons: "editor.show_tile_icons",
   show_main: "editor.show_main",
   show_status: "editor.show_status",
+  show_title: "editor.show_title",
   controls: "editor.controls",
   buttons: "editor.buttons",
   show_presets: "editor.show_presets",
@@ -94,6 +96,7 @@ const LABEL_KEY: Record<string, string> = {
   table_columns: "editor.table_columns",
   average_period: "editor.average_period",
   language: "editor.language",
+  locale: "editor.locale",
 };
 
 // Each form field with a default, shown at it while absent and never stored
@@ -104,6 +107,7 @@ const FORM_DEFAULTS: FormDefaults = {
   show_tile_icons: false,
   show_main: true,
   show_status: true,
+  show_title: true,
   controls: "power+temp",
   show_presets: true,
   show_preheat: false,
@@ -121,6 +125,7 @@ const FORM_DEFAULTS: FormDefaults = {
   cost_decimals: 0,
   show_start_cost: true,
   language: "auto",
+  locale: "auto",
   tap_more_info: true,
 };
 
@@ -157,6 +162,7 @@ type PanelId =
   | "statistics"
   | "costs"
   | "own_sensors"
+  | "language"
   | "advanced";
 
 const TOP_FIELDS = ["name", "integration", "device_id"];
@@ -172,7 +178,7 @@ const PANELS: ReadonlyArray<{
     id: "content",
     titleKey: "editor.content",
     icon: "mdi:view-dashboard-outline",
-    fields: ["show_tile_icons", "show_status", "show_main"],
+    fields: ["show_tile_icons", "show_title", "show_status", "show_main"],
   },
   {
     id: "controls",
@@ -229,10 +235,16 @@ const PANELS: ReadonlyArray<{
     fields: [],
   },
   {
+    id: "language",
+    titleKey: "editor.panel_language",
+    icon: "mdi:translate",
+    fields: ["language", "locale"],
+  },
+  {
     id: "advanced",
     titleKey: "editor.advanced",
     icon: "mdi:cog-outline",
-    fields: ["language", "tap_more_info"],
+    fields: ["tap_more_info"],
   },
 ];
 
@@ -367,12 +379,13 @@ export class SaunaCardEditor extends LitElement {
       ...(LAYOUT_TILES[layout]
         ? [{ name: "show_tile_icons", selector: { boolean: {} } }]
         : []),
-      // The main-area switch and the status badge switch do nothing in compact.
+      // The main-area, title and status badge switches do nothing in compact.
       ...(layout === "compact"
         ? []
         : [
             { name: "show_main", selector: { boolean: {} } },
             { name: "show_status", selector: { boolean: {} } },
+            { name: "show_title", selector: { boolean: {} } },
           ]),
       ...(mainHidden
         ? []
@@ -524,21 +537,7 @@ export class SaunaCardEditor extends LitElement {
         name: "cost_decimals",
         selector: { number: { min: 0, max: 10, step: 1, mode: "box" } },
       },
-      {
-        name: "language",
-        selector: {
-          select: {
-            mode: "dropdown",
-            options: [
-              { value: "auto", label: t("editor.auto", lang) },
-              ...this._languageCodes().map((l) => ({
-                value: l,
-                label: this._languageLabel(l, lang),
-              })),
-            ],
-          },
-        },
-      },
+      ...languageSchema(this._config, lang),
     ];
   }
 
@@ -556,25 +555,6 @@ export class SaunaCardEditor extends LitElement {
       const k = tileItemKey(e);
       return k !== undefined && averageKeyOfItem(k) !== undefined;
     });
-  }
-
-  private _languageCodes(): string[] {
-    const current = this._config.language;
-    if (current && !SUPPORTED_LOCALES.includes(current)) {
-      return [...SUPPORTED_LOCALES, current];
-    }
-    return SUPPORTED_LOCALES;
-  }
-
-  /** Native language name in the UI language (e.g. "Svenska"), falling back to the code. */
-  private _languageLabel(code: string, uiLang: string): string {
-    try {
-      return (
-        new Intl.DisplayNames([uiLang], { type: "language" }).of(code) ?? code
-      );
-    } catch {
-      return code;
-    }
   }
 
   private _computeLabel = (schema: { name: string }): string =>

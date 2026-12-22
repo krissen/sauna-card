@@ -8,8 +8,9 @@ import type {
   TileEntry,
 } from "./types";
 import { hassTempUnit } from "./utils/temperature";
-import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
+import { detectLang, t } from "./i18n";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
+import { languageSchema } from "./editor/language";
 import { AVERAGE_PERIOD_CHOICES, averageKeyOfItem } from "./utils/averages";
 import {
   ENERGY_MAP_ROWS,
@@ -50,6 +51,7 @@ const FORM_DEFAULTS: FormDefaults = {
   show_cost_currency: true,
   cost_decimals: 0,
   language: "auto",
+  locale: "auto",
 };
 
 // What the badge shows while single_item is unset.
@@ -79,6 +81,7 @@ const LABEL_KEY: Record<string, string> = {
   cost_decimals: "editor.cost_decimals",
   average_period: "editor.average_period",
   language: "editor.language",
+  locale: "editor.locale",
 };
 
 // Option order: default first, then alphabetical (see config-option style).
@@ -98,7 +101,7 @@ const TOP_FIELDS = ["name", "integration", "device_id"];
 const CONTENT_FIELDS = ["content"];
 const CONTENT_EXTRA_FIELDS = ["average_period", "include_heat_up"];
 
-type PanelId = "appearance" | "costs" | "own_sensors" | "advanced";
+type PanelId = "appearance" | "costs" | "own_sensors" | "language" | "advanced";
 
 const PANELS: ReadonlyArray<{
   id: PanelId;
@@ -131,10 +134,16 @@ const PANELS: ReadonlyArray<{
     fields: [],
   },
   {
+    id: "language",
+    titleKey: "editor.panel_language",
+    icon: "mdi:translate",
+    fields: ["language", "locale"],
+  },
+  {
     id: "advanced",
     titleKey: "editor.advanced",
     icon: "mdi:cog-outline",
-    fields: ["language"],
+    fields: [],
   },
 ];
 
@@ -276,21 +285,7 @@ export class SaunaBadgeEditor extends LitElement {
       name: "cost_decimals",
       selector: { number: { min: 0, max: 10, step: 1, mode: "box" } },
     });
-    schema.push({
-      name: "language",
-      selector: {
-        select: {
-          mode: "dropdown",
-          options: [
-            { value: "auto", label: t("editor.auto", lang) },
-            ...this._languageCodes().map((l) => ({
-              value: l,
-              label: this._languageLabel(l, lang),
-            })),
-          ],
-        },
-      },
-    });
+    schema.push(...languageSchema(this._config, lang));
 
     return schema;
   }
@@ -307,25 +302,6 @@ export class SaunaBadgeEditor extends LitElement {
       const k = tileItemKey(e);
       return k !== undefined && averageKeyOfItem(k) !== undefined;
     });
-  }
-
-  private _languageCodes(): string[] {
-    const current = this._config.language;
-    if (current && !SUPPORTED_LOCALES.includes(current)) {
-      return [...SUPPORTED_LOCALES, current];
-    }
-    return SUPPORTED_LOCALES;
-  }
-
-  /** Native language name in the UI language (e.g. "Svenska"), falling back to the code. */
-  private _languageLabel(code: string, uiLang: string): string {
-    try {
-      return (
-        new Intl.DisplayNames([uiLang], { type: "language" }).of(code) ?? code
-      );
-    } catch {
-      return code;
-    }
   }
 
   private _computeLabel = (schema: { name: string }): string =>

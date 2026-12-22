@@ -5,6 +5,7 @@
 
 import type {
   CostDisplay,
+  FormatLang,
   NumberDisplay,
   CostEntities,
   CostKey,
@@ -189,7 +190,7 @@ export class CostsController {
   private _hass?: Hass;
   private _opts: CostOptions = {};
   private _visible: ReadonlySet<CostKey> = new Set();
-  private _lang = "en";
+  private _lang: FormatLang = "en";
   private _snapshot: CostSnapshot = { costs: {}, entities: {} };
 
   constructor(private _onUpdate: () => void) {
@@ -215,7 +216,7 @@ export class CostsController {
     hass: Hass | undefined,
     opts: CostOptions,
     visible: ReadonlySet<CostKey>,
-    lang: string,
+    lang: FormatLang,
     now = Date.now(),
   ): void {
     this._hass = hass;

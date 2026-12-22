@@ -5,6 +5,7 @@
 
 import type {
   CostDisplay,
+  FormatLang,
   Hass,
   LastSessionField,
   LastSessionSnapshot,
@@ -258,7 +259,7 @@ export function resolveLastSession(f: LastSessionFacts): LastSessionPlan {
 }
 
 export interface LastSessionOptions {
-  lang: string;
+  lang: FormatLang;
   cost?: CostOptions;
 }
 

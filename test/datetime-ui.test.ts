@@ -350,3 +350,93 @@ describe("a planned preheat says which day it is", () => {
     }
   }
 });
+
+describe("a locale chosen on the card", () => {
+  const ITEMS = [
+    "ready_at",
+    "energy",
+    "cost_total",
+    "last_session_start",
+    "average_energy",
+    "average_cost",
+  ];
+  const values: Record<string, string> = {
+    "sensor.energy": "1234.5",
+    [COST]: "9876.54",
+  };
+  /** The card's and the badge's text under these HA settings and options. */
+  async function shown(
+    locale: Record<string, string>,
+    options: Record<string, string>,
+  ): Promise<{ card: string; badge: string }> {
+    const elements = [new SaunaCard(), new SaunaBadge()] as const;
+    elements[0].setConfig({
+      type: "custom:sauna-card",
+      dashboard_tiles: ITEMS,
+      table: true,
+      cost_entities: { total: COST },
+      cost_decimals: 2,
+      ...options,
+    });
+    elements[1].setConfig({
+      type: "custom:sauna-badge",
+      content: "row",
+      items: ITEMS,
+      cost_entities: { total: COST },
+      cost_decimals: 2,
+      ...options,
+    });
+    const out: string[] = [];
+    for (const el of elements) {
+      const hass = makeHass(LOCALES[0], statsWS());
+      hass.locale = { ...locale };
+      hass.config = { ...hass.config, currency: "EUR" };
+      for (const [id, v] of Object.entries(values)) hass.states[id].state = v;
+      document.body.appendChild(el);
+      mounted.push(el);
+      el.hass = hass;
+      await settle(el);
+      const root = document.createElement("div");
+      root.innerHTML = el.shadowRoot!.innerHTML;
+      root.querySelectorAll("style").forEach((style) => style.remove());
+      out.push(norm(root.textContent));
+    }
+    return { card: out[0], badge: out[1] };
+  }
+  // Settings that all disagree with the locales below.
+  const OTHER = {
+    language: "en-US",
+    time_format: "12",
+    number_format: "quote_decimal",
+  };
+
+  it("reads like Home Assistant set to that locale, everywhere", async () => {
+    vi.useFakeTimers({ now: T, toFake: ["Date"] });
+    const british = await shown(
+      { language: "en-GB", time_format: "language", number_format: "language" },
+      {},
+    );
+    expect(await shown(OTHER, { locale: "en-GB" })).toEqual(british);
+    expect(await shown(OTHER, {})).not.toEqual(british);
+  });
+
+  it("leaves the texts in the card's language", async () => {
+    vi.useFakeTimers({ now: T, toFake: ["Date"] });
+    const out = await shown(OTHER, { language: "en", locale: "de-DE" });
+    for (const text of [out.card, out.badge]) {
+      expect(text).toMatch(/\d{2}:\d{2}/);
+      expect(text).not.toMatch(/\d [AP]M/);
+      expect(text).toContain("1.234,5");
+      expect(text).toContain("9.876,54 €");
+    }
+    expect(out.card).toContain("Ready");
+  });
+
+  it("falls back to Home Assistant when the tag is not usable", async () => {
+    vi.useFakeTimers({ now: T, toFake: ["Date"] });
+    const plain = await shown(OTHER, {});
+    for (const locale of ["", "auto", "en_GB", "xx-YY", "!"]) {
+      expect(await shown(OTHER, { locale }), locale).toEqual(plain);
+    }
+  });
+});

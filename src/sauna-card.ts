@@ -11,6 +11,7 @@ import {
 import { property, state } from "lit/decorators.js";
 import { html as staticHtml, literal } from "lit/static-html.js";
 import type {
+  FormatLang,
   Hass,
   SaunaCardConfig,
   SaunaState,
@@ -97,6 +98,7 @@ import {
 import { PeriodStatsController } from "./utils/statistics";
 import {
   formatClock,
+  formatLang,
   formatLocale,
   formatSessionDate,
   formatSessionTime,
@@ -413,6 +415,7 @@ export class SaunaCard extends LitElement {
       "integration",
       "device_id",
       "language",
+      "locale",
     ]) {
       if (config[key] !== undefined && typeof config[key] !== "string") {
         throw new Error(`sauna-card: "${key}" must be a string`);
@@ -469,6 +472,7 @@ export class SaunaCard extends LitElement {
     for (const key of [
       "show_main",
       "show_status",
+      "show_title",
       "show_heatup_graph",
       "show_cooldown_graph",
       "cooldown_include_heatup",
@@ -644,6 +648,11 @@ export class SaunaCard extends LitElement {
     return this._config.show_status !== false;
   }
 
+  /** Whether the header shows the name; the same layouts as `_showStatus`. */
+  private get _showTitle(): boolean {
+    return this._config.show_title !== false;
+  }
+
   private get _showPresets(): boolean {
     return this._config.show_presets !== false;
   }
@@ -764,6 +773,11 @@ export class SaunaCard extends LitElement {
     return detectLang(this.hass, this._config.language);
   }
 
+  /** What times, dates and numbers are written with. */
+  private get _formatLang(): FormatLang {
+    return formatLang(this._config.locale, this._lang);
+  }
+
   // Raw derived state, straight from the adapter (no hold-phase latch). Used to
   // advance the latch; everything else reads the latched _state() below.
   private _rawState(): SaunaState | null {
@@ -856,7 +870,7 @@ export class SaunaCard extends LitElement {
 
   /** The number display: the user's number format and the card's language. */
   private get _numberDisplay(): NumberDisplay {
-    return numberDisplay(this.hass, this._lang);
+    return numberDisplay(this.hass, this._formatLang);
   }
 
   /** Whole degrees for the graph's aria text, in Home Assistant's unit. */
@@ -1335,7 +1349,7 @@ export class SaunaCard extends LitElement {
         decimals: this._config.cost_decimals,
       },
       this._visibleCostKeys(s),
-      this._lang,
+      this._formatLang,
     );
   }
 
@@ -1477,7 +1491,7 @@ export class SaunaCard extends LitElement {
       this._visibleAverageKeys(s),
       {
         choice: this._config.average_period,
-        lang: this._lang,
+        lang: this._formatLang,
         cost: {
           entities: this._config.cost_entities,
           currency: this._config.cost_currency,
@@ -1502,7 +1516,7 @@ export class SaunaCard extends LitElement {
   // The most recent session, only for the shown fields.
   private _syncLastSession(s: SaunaState | null): void {
     this._last.sync(this.hass, s, this._visibleLastSessionFields(s), {
-      lang: this._lang,
+      lang: this._formatLang,
       cost: {
         entities: this._config.cost_entities,
         currency: this._config.cost_currency,
@@ -2083,7 +2097,7 @@ export class SaunaCard extends LitElement {
 
   /** The display settings: language, 12/24 hour choice and time zone. */
   private get _timeDisplay(): TimeDisplay {
-    return timeDisplay(this.hass, this._lang);
+    return timeDisplay(this.hass, this._formatLang);
   }
 
   /** Ready-ETA derived from our own observed temperature samples. */
@@ -2740,7 +2754,7 @@ export class SaunaCard extends LitElement {
   private _monthTableBlock(): TemplateResult | typeof nothing {
     if (this._config.table !== true) return nothing;
     const all = this._monthTable.rows;
-    const lang = this._lang;
+    const lang = this._formatLang;
     const columns = monthTableColumns(this._config).filter((c) =>
       all.some((r) => r.values[c] !== undefined),
     );
@@ -2829,7 +2843,7 @@ export class SaunaCard extends LitElement {
     start: number,
     period: MonthTablePeriod,
     timeZone: string | undefined,
-    lang: string,
+    lang: FormatLang,
   ): string {
     return new Intl.DateTimeFormat(formatLocale(this.hass, lang), {
       ...(period === "week" ? { day: "numeric" as const } : {}),
@@ -2854,7 +2868,7 @@ export class SaunaCard extends LitElement {
       cost: monthCostOptions(
         this.hass,
         this._config,
-        this._lang,
+        this._formatLang,
         current,
         period,
       ),
@@ -3204,6 +3218,17 @@ export class SaunaCard extends LitElement {
     return g === nothing ? fallback : (g as TemplateResult);
   }
 
+  /** The header row: the name and the status badge, or nothing without both. */
+  private _head(s: SaunaState): TemplateResult | typeof nothing {
+    if (!this._showTitle && !this._showStatus) return nothing;
+    return html`<div class="head">
+      ${this._showTitle
+        ? html`<span class="title">${this._configName(s)}</span>`
+        : nothing}
+      ${this._showStatus ? this._statusBadge(s) : nothing}
+    </div>`;
+  }
+
   // ---- layout: status-dashboard (default) ----
 
   private _renderDashboard(s: SaunaState): TemplateResult {
@@ -3212,10 +3237,7 @@ export class SaunaCard extends LitElement {
         ? Math.max(0, Math.min(1, s.currentTemp / s.targetTemp))
         : 0;
     return html`<ha-card>
-      <div class="head">
-        <span class="title">${this._configName(s)}</span>
-        ${this._showStatus ? this._statusBadge(s) : nothing}
-      </div>
+      ${this._head(s)}
       <div class="body">
         ${this._showMain
           ? html`${this._heroOrGraph(
@@ -3262,10 +3284,7 @@ export class SaunaCard extends LitElement {
         ? "var(--success-color, #43a047)"
         : "var(--sauna-heat-color, #ff7a18)";
     return html`<ha-card>
-      <div class="head">
-        <span class="title">${this._configName(s)}</span>
-        ${this._showStatus ? this._statusBadge(s) : nothing}
-      </div>
+      ${this._head(s)}
       <div class="body">
         ${this._showMain
           ? html`${this._heroOrGraph(

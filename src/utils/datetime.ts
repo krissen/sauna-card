@@ -6,7 +6,7 @@
 // Display only: statistics period boundaries (day, week, month) keep using
 // Home Assistant's time zone, see utils/statistics.
 
-import type { Hass, TimeDisplay } from "../types";
+import type { FormatLang, Hass, TimeDisplay } from "../types";
 import { validTimeZone } from "./time-zone";
 
 /** The locale data the card follows, a subset of HA's FrontendLocaleData. */
@@ -69,9 +69,11 @@ export function resolveTimeZone(
  * hour default, the date order, the month names, the separators and the
  * currency notation. Otherwise the card's language is used (the user chose it,
  * or HA has none), and an invalid tag never throws: the card's language is
- * used then. Translations still use the short language.
+ * used then. Translations still use the short language. A locale chosen on the
+ * card wins over all of it.
  */
-export function formatLocale(hass: Hass | undefined, lang: string): string {
+export function formatLocale(hass: Hass | undefined, lang: FormatLang): string {
+  if (typeof lang !== "string") return lang.locale;
   const ha = hass?.locale?.language;
   const base = (tag: string): string => tag.toLowerCase().split(/[-_]/)[0];
   if (!ha || base(ha) !== base(lang)) return lang;
@@ -82,17 +84,44 @@ export function formatLocale(hass: Hass | undefined, lang: string): string {
   }
 }
 
-/** Resolve the display settings from hass and the card's language. */
-export function timeDisplay(hass: Hass | undefined, lang: string): TimeDisplay {
+/** The `locale` option as a tag Intl can format with; undefined when it is
+ * unset, malformed or unknown, so Home Assistant's settings apply. */
+export function chosenLocale(locale: string | undefined): string | undefined {
+  if (!locale) return undefined;
+  try {
+    return Intl.DateTimeFormat.supportedLocalesOf(locale)[0];
+  } catch {
+    return undefined;
+  }
+}
+
+/** What times, dates and numbers are written with: the `locale` option when it
+ * is usable, else the card's language. */
+export function formatLang(
+  locale: string | undefined,
+  lang: string,
+): FormatLang {
+  const chosen = chosenLocale(locale);
+  return chosen === undefined ? lang : { locale: chosen };
+}
+
+/** Resolve the display settings from hass and the card's language. A chosen
+ * locale also decides 12 or 24 hours; the time zone is always HA's. */
+export function timeDisplay(
+  hass: Hass | undefined,
+  lang: FormatLang,
+): TimeDisplay {
+  const tag = formatLocale(hass, lang);
   const locale: TimeLocale = {
     // "language" follows the card's language, with HA's region when it is the
     // same language.
-    language: formatLocale(hass, lang),
-    time_format: hass?.locale?.time_format,
+    language: tag,
+    time_format:
+      typeof lang === "string" ? hass?.locale?.time_format : "language",
     time_zone: hass?.locale?.time_zone,
   };
   return {
-    lang: formatLocale(hass, lang),
+    lang: tag,
     amPm: useAmPm(locale),
     // The server's zone is the sauna's own (schedules, statistics), and it is
     // always known, so it is the default when the user's choice is missing.

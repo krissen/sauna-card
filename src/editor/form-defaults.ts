@@ -29,12 +29,15 @@ export function withFormDefaults<T extends object>(
   return out;
 }
 
-/** Mark every patch value equal to its field's default for removal. */
+/** Mark every patch value that is empty or equal to its field's default for
+ * removal. */
 export function dropFormDefaults(
   patch: Record<string, unknown>,
   defaults: FormDefaults,
 ): void {
   for (const [key, value] of Object.entries(defaults)) {
-    if (key in patch && same(patch[key], value)) patch[key] = undefined;
+    if (key in patch && (patch[key] === "" || same(patch[key], value))) {
+      patch[key] = undefined;
+    }
   }
 }

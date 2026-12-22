@@ -8,6 +8,7 @@ import {
 } from "lit";
 import { property, state } from "lit/decorators.js";
 import type {
+  FormatLang,
   Hass,
   SaunaBadgeConfig,
   SaunaState,
@@ -67,7 +68,7 @@ import {
   lastSessionFieldOfItem,
 } from "./utils/last-session";
 import { PeriodStatsController } from "./utils/statistics";
-import { formatSessionDate, timeDisplay } from "./utils/datetime";
+import { formatLang, formatSessionDate, timeDisplay } from "./utils/datetime";
 import { numberDisplay } from "./utils/number-format";
 import {
   RunningLatch,
@@ -219,6 +220,7 @@ export class SaunaBadge extends LitElement {
       "integration",
       "device_id",
       "language",
+      "locale",
     ]) {
       if (config[key] !== undefined && typeof config[key] !== "string") {
         throw new Error(`sauna-badge: "${key}" must be a string`);
@@ -338,6 +340,11 @@ export class SaunaBadge extends LitElement {
 
   private get _lang(): string {
     return detectLang(this.hass, this._config.language);
+  }
+
+  /** What times, dates and numbers are written with. */
+  private get _formatLang(): FormatLang {
+    return formatLang(this._config.locale, this._lang);
   }
 
   private get _content(): BadgeContent {
@@ -548,7 +555,7 @@ export class SaunaBadge extends LitElement {
         decimals: this._config.cost_decimals,
       },
       this._visibleCostKeys(),
-      this._lang,
+      this._formatLang,
     );
     this._sessions.sync(
       this.hass,
@@ -589,7 +596,7 @@ export class SaunaBadge extends LitElement {
       this._visibleAverageKeys(),
       {
         choice: this._config.average_period,
-        lang: this._lang,
+        lang: this._formatLang,
         cost: {
           entities: this._config.cost_entities,
           currency: this._config.cost_currency,
@@ -599,7 +606,7 @@ export class SaunaBadge extends LitElement {
       },
     );
     this._last.sync(this.hass, s, this._visibleLastSessionFields(), {
-      lang: this._lang,
+      lang: this._formatLang,
       cost: {
         entities: this._config.cost_entities,
         currency: this._config.cost_currency,
@@ -745,8 +752,8 @@ export class SaunaBadge extends LitElement {
         : this._rawCooling(s, Date.now()),
       averages: this._averages.snapshot,
       lastSession: this._last.snapshot,
-      timeDisplay: timeDisplay(this.hass, this._lang),
-      numberDisplay: numberDisplay(this.hass, this._lang),
+      timeDisplay: timeDisplay(this.hass, this._formatLang),
+      numberDisplay: numberDisplay(this.hass, this._formatLang),
     };
   }
 
@@ -929,7 +936,10 @@ export class SaunaBadge extends LitElement {
     if (since === undefined) return undefined;
     return {
       text: this._t("label.average_window", {
-        date: formatSessionDate(since, timeDisplay(this.hass, this._lang)),
+        date: formatSessionDate(
+          since,
+          timeDisplay(this.hass, this._formatLang),
+        ),
       }),
       visible:
         this._config.average_period !== undefined &&
