@@ -391,7 +391,14 @@ export function buildSaunaState(
     cloudConnected: b("cloudConnection", e.cloudConnection),
     presetModes,
     activePreset,
-    nextSessionIso: s("nextSession", e.nextSession),
+    // The datetime can hold a time that is not planned (a date still without
+    // its time). The planned-start sensor's `ready_at` attribute is null then;
+    // without that attribute the datetime is all there is to go by.
+    nextSessionIso:
+      e.plannedStart !== undefined &&
+      hass.states[e.plannedStart]?.attributes?.ready_at === null
+        ? undefined
+        : s("nextSession", e.nextSession),
     nextSessionKnown: scheduleKnown(hass, e.nextSession),
     plannedStartIso: s("plannedStart", e.plannedStart),
     preheatCalibrated:

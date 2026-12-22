@@ -433,6 +433,29 @@ describe("harvia adapter readState", () => {
     expect(s!.preheatCalibrated).toBe(false);
   });
 
+  it.each([
+    ["is not planned", { ready_at: null }, undefined],
+    [
+      "is planned",
+      { ready_at: "2026-06-14T22:00:00+00:00" },
+      "2026-06-14T22:00:00+00:00",
+    ],
+    ["has no plan to compare with", {}, "2026-06-14T22:00:00+00:00"],
+  ])("reads a next-session time that %s", (_name, attributes, expected) => {
+    const s = harviaAdapter.readState(
+      makeHass(
+        {
+          "datetime.bastu_nasta_pass": "2026-06-14T22:00:00+00:00",
+          "sensor.bastu_planerad_start": "unknown",
+        },
+        { "sensor.bastu_planerad_start": attributes },
+      ),
+      { type: "custom:sauna-card" },
+    );
+    expect(s!.nextSessionIso).toBe(expected);
+    expect(s!.nextSessionKnown).toBe(true);
+  });
+
   it("normalizes the ambilight switch by logical key", () => {
     const s = harviaAdapter.readState(
       makeHass({ "switch.bastu_ambilight": "on" }),
