@@ -467,12 +467,7 @@ export class SaunaBadge extends LitElement {
       now,
       s.powerChangedAt,
     );
-    this._coolingLatch.observe(
-      s.status,
-      s.currentTemp,
-      this._rawCooling(s, now),
-      this._passEnd(s),
-    );
+    this._coolingLatch.observe(s, this._rawCooling(s, now), this._passEnd(s));
     // Only an item that shows time-to-ready needs the start, and only while
     // the sauna heats: one history call per session, never per update.
     if (s.status === "heating" && this._needsEstimate(s)) {
@@ -745,7 +740,7 @@ export class SaunaBadge extends LitElement {
     );
     return {
       ...base,
-      cooling: this._coolingLatch.closed(this._passEnd(s))
+      cooling: this._coolingLatch.closed(s, this._passEnd(s))
         ? false
         : this._rawCooling(s, Date.now()),
       averages: this._averages.snapshot,

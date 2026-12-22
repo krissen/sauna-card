@@ -8,39 +8,48 @@ import type { SaunaState } from "./types";
  * sauna is seen below the limit (or past the cap), that pass stays closed: the
  * status and the recorder rebuild both read `closed`. A later pass end is a new
  * pass and opens it again; a power-on seen by the element dates the next end
- * later still. The card and the badge each own one.
+ * later still. The card and the badge each own one. A pass belongs to one
+ * sauna: the latch is keyed by the device and the entities that date it, so an
+ * element repointed to another sauna never carries a closed pass across.
  */
 export class CoolingLatch {
-  private _closedAt?: { endedAt: number };
+  private _closedAt?: { key: string; endedAt: number };
 
   /** Feed once per update: `raw` is the unlatched cooling rule, `end` when the
    * pass ended. A momentary unknown state, temperature or end changes nothing
    * (a pass without a datable end shows Off by the rule itself). */
-  observe(
-    status: SaunaState["status"],
-    temp: number | undefined,
-    raw: boolean,
-    end: number | undefined,
-  ): void {
+  observe(s: SaunaState, raw: boolean, end: number | undefined): void {
     if (
-      status === "off" &&
-      temp !== undefined &&
+      s.status === "off" &&
+      s.currentTemp !== undefined &&
       end !== undefined &&
       !raw &&
-      !this.closed(end)
+      !this.closed(s, end)
     ) {
-      this._closedAt = { endedAt: end };
+      this._closedAt = { key: latchKey(s), endedAt: end };
     }
   }
 
   /** The pass that ended at `end` has already shown Off. An end that has gone
    * missing is taken to be the same pass. */
-  closed(end: number | undefined): boolean {
+  closed(s: SaunaState, end: number | undefined): boolean {
     const c = this._closedAt;
-    return c !== undefined && (end === undefined || end <= c.endedAt);
+    return (
+      c !== undefined &&
+      c.key === latchKey(s) &&
+      (end === undefined || end <= c.endedAt)
+    );
   }
 
   reset(): void {
     this._closedAt = undefined;
   }
+}
+
+/** Which sauna a pass belongs to: the device and the entities that date it. */
+function latchKey(s: SaunaState): string {
+  const e = s.entities;
+  return [s.deviceId, e.power, e.heating, e.ready, e.currentTemperature].join(
+    "|",
+  );
 }

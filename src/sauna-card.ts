@@ -794,7 +794,7 @@ export class SaunaCard extends LitElement {
     );
     return {
       ...base,
-      cooling: this._coolingLatch.closed(this._passEnd(s))
+      cooling: this._coolingLatch.closed(s, this._passEnd(s))
         ? false
         : this._rawCooling(s, Date.now()),
       averages: this._averages.snapshot,
@@ -1692,12 +1692,7 @@ export class SaunaCard extends LitElement {
       s?.status === "heating" || s?.status === "ready" || s?.status === "idle";
     // Before the window closes below: the rule still sees the open window.
     if (s) {
-      this._coolingLatch.observe(
-        s.status,
-        s.currentTemp,
-        this._rawCooling(s, now),
-        this._passEnd(s),
-      );
+      this._coolingLatch.observe(s, this._rawCooling(s, now), this._passEnd(s));
     }
     if (this._cooldownAnchor && s) {
       if (
@@ -1791,7 +1786,10 @@ export class SaunaCard extends LitElement {
     // A cooldown this card saw close (cooled, or aged out) is over: the
     // recorder would find the same pass and open it again. A later pass end
     // is a new pass, which the latch lets through.
-    if (this._cooldownAnchor || this._coolingLatch.closed(this._passEnd(s))) {
+    if (
+      this._cooldownAnchor ||
+      this._coolingLatch.closed(s, this._passEnd(s))
+    ) {
       return;
     }
     // The conditions above already stop a retry by themselves (an anchor or a
@@ -1834,7 +1832,7 @@ export class SaunaCard extends LitElement {
           cur.deviceId !== s.deviceId ||
           cur.entities.power !== switchId ||
           this._cooldownAnchor ||
-          this._coolingLatch.closed(this._passEnd(cur)) ||
+          this._coolingLatch.closed(cur, this._passEnd(cur)) ||
           cur.status !== "off" ||
           cur.currentTemp === undefined ||
           cur.currentTemp <= target
