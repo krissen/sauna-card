@@ -312,9 +312,9 @@ defaults). A tidier alternative to hiding the whole card with a conditional card
 | `single_item` | entry | `current_temp` | The value shown when `content: single` (an item key or a custom sensor). |
 | `items` | `array` | `[status, current_temp, humidity]` | The values shown when `content: row`. |
 | `show_label` | `boolean` | `false` | Show each value's label. |
-| `cooldown_target_temp` | `number` | *(25 °C)* | Temperature, in Home Assistant's unit, below which an off sauna shows Off instead of Cooling down, as for the card. |
 | `label_position` | `string` | `right` | `right` or `below` (when `show_label`). |
 | `scale` | `number` | `1` | Overall size multiplier (any positive number; the editor slider offers 0.5-3). |
+| `cooldown_target_temp` | `number` | *(25 °C)* | Temperature, in Home Assistant's unit, below which an off sauna shows Off instead of Cooling down, as for the card. |
 | `cost_entities` | `object` | *(none)* | Cost sensors by figure, as for the card. See [Costs](#costs). |
 | `session_entities` · `energy_entities` · `time_entities` · `average_period` | | | As for the card. |
 | `cost_currency` · `show_cost_currency` · `cost_decimals` | | | As for the card. |
