@@ -1769,7 +1769,10 @@ export class SaunaCard extends LitElement {
    * back to DEFAULT_COOLDOWN_TARGET when not explicitly configured.
    */
   private _maybeReconstructCooldown(s: SaunaState, now: number): void {
-    if (this._cooldownAnchor) return;
+    // A cooldown this card saw close (cooled, or aged out) is over: the
+    // recorder would find the same pass and open it again. Cleared when the
+    // sauna is next powered on, and so for a pass the card did not watch.
+    if (this._cooldownAnchor || this._cooldownDone) return;
     // The conditions above already stop a retry by themselves (an anchor or a
     // powered-on sauna), so the gate only paces a failed lookup.
     if (!this._reconstructGate.mayAsk(now)) return;
@@ -1810,6 +1813,7 @@ export class SaunaCard extends LitElement {
           cur.deviceId !== s.deviceId ||
           cur.entities.power !== switchId ||
           this._cooldownAnchor ||
+          this._cooldownDone ||
           cur.status !== "off" ||
           cur.currentTemp === undefined ||
           cur.currentTemp <= target
@@ -1825,7 +1829,6 @@ export class SaunaCard extends LitElement {
           baselineTemp: target,
           heatupStart: session.onTime,
         };
-        this._cooldownDone = false;
         dlog(this._debug, "reconstructed cooldown from recorder", {
           offTime: session.offTime,
           onTime: session.onTime,

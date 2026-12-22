@@ -1,7 +1,7 @@
 // #83: an off sauna that is still above the cooldown limit shows "Cooling
 // down". The matrix is power x temperature x limit source x surface; the status
 // itself stays "off", so nothing that reads it changes meaning.
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { SaunaCard } from "../src/sauna-card";
 import { SaunaBadge } from "../src/sauna-badge";
 import { isCooling } from "../src/graph-phase";
@@ -410,6 +410,131 @@ describe("cooling down status", () => {
       expect(await step(card, "on", 30)).toBe(false);
       expect(await step(card, "off", 60)).toBe(true);
       expect(await step(card, "off", 27)).toBe(false);
+    });
+  });
+
+  // The recorder knows the pass that just ended: a card that saw its window
+  // close must not rebuild it from there, while a card that did not see it
+  // (a reload) still can.
+  describe("the recorder and a closed window", () => {
+    // Only the clock is faked: each update comes ten minutes after the last, as
+    // the recorder lookups are paced and a tab sees updates minutes apart.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const ago = (ms: number): number => (Date.now() - ms) / 1000;
+    const stub = (): Hass["callWS"] =>
+      (async (msg: { entity_ids?: string[] }) => ({
+        [msg.entity_ids?.[0] ?? ""]:
+          msg.entity_ids?.[0] === "switch.power"
+            ? [
+                { s: "on", lc: ago(30 * MIN) },
+                { s: "off", lc: ago(2 * MIN) },
+              ]
+            : [],
+      })) as unknown as Hass["callWS"];
+    const anchorOf = (card: SaunaCard): { baselineTemp: number } | undefined =>
+      (card as unknown as { _cooldownAnchor?: { baselineTemp: number } })
+        ._cooldownAnchor;
+    const flush = async (card: SaunaCard): Promise<void> => {
+      for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
+      await card.updateComplete;
+    };
+    const step = async (
+      card: SaunaCard,
+      ws: Hass["callWS"] | undefined,
+      power: "on" | "off",
+      temp: number,
+    ): Promise<boolean | undefined> => {
+      vi.setSystemTime(Date.now() + 10 * MIN);
+      const h = makeHass(power, temp);
+      if (ws) h.callWS = ws;
+      card.hass = h;
+      await card.updateComplete;
+      await flush(card);
+      return (card as unknown as { _state(): { cooling?: boolean } })._state()
+        .cooling;
+    };
+    const newCard = (): SaunaCard => {
+      const card = new SaunaCard();
+      card.setConfig({ type: "custom:sauna-card" } as SaunaCardConfig);
+      document.body.appendChild(card);
+      mounted.push(card);
+      return card;
+    };
+
+    for (const withWs of [true, false]) {
+      it(`a window the card saw close is not rebuilt (28 °C room, recorder ${withWs ? "answers" : "absent"})`, async () => {
+        const card = newCard();
+        const ws = withWs ? stub() : undefined;
+        await step(card, ws, "off", 28);
+        await step(card, ws, "on", 30);
+        expect(await step(card, ws, "off", 60)).toBe(true);
+        // Cooled to the baseline (the 30 it started from): closed, and 27 is above the default 25.
+        expect(await step(card, ws, "off", 27)).toBe(false);
+        expect(anchorOf(card)).toBeUndefined();
+        // Later updates stay closed too.
+        expect(await step(card, ws, "off", 27)).toBe(false);
+        expect(anchorOf(card)).toBeUndefined();
+        // The next pass is watched afresh.
+        await step(card, ws, "on", 30);
+        expect(await step(card, ws, "off", 60)).toBe(true);
+        expect(anchorOf(card)?.baselineTemp).toBe(30);
+      });
+    }
+
+    it("asks the recorder nothing once the window has closed", async () => {
+      const card = newCard();
+      let asked = 0;
+      const ws = (async (msg: { entity_ids?: string[] }) => {
+        if (msg.entity_ids?.[0] === "switch.power") asked++;
+        return {};
+      }) as unknown as Hass["callWS"];
+      await step(card, ws, "off", 28);
+      await step(card, ws, "on", 30);
+      await step(card, ws, "off", 60);
+      await step(card, ws, "off", 27);
+      const before = asked;
+      await step(card, ws, "off", 27);
+      expect(asked).toBe(before);
+    });
+
+    it("drops a lookup that lands after the window has closed", async () => {
+      const card = newCard();
+      let land: (v: Record<string, unknown[]>) => void = () => {};
+      let first = true;
+      const ws = ((msg: { entity_ids?: string[] }) => {
+        if (msg.entity_ids?.[0] !== "switch.power") return Promise.resolve({});
+        if (!first) return Promise.resolve({});
+        first = false;
+        return new Promise((r) => (land = r));
+      }) as unknown as Hass["callWS"];
+      // The first lookup is still out when the card sees a whole pass.
+      await step(card, ws, "off", 60);
+      await step(card, ws, "on", 30);
+      await step(card, ws, "off", 60);
+      expect(await step(card, ws, "off", 27)).toBe(false);
+      land({
+        "switch.power": [
+          { s: "on", lc: ago(30 * MIN) },
+          { s: "off", lc: ago(2 * MIN) },
+        ],
+      });
+      await flush(card);
+      expect(anchorOf(card)).toBeUndefined();
+      expect(
+        (card as unknown as { _state(): { cooling?: boolean } })._state()
+          .cooling,
+      ).toBe(false);
+    });
+
+    it("still rebuilds a cooldown after a reload, from the recorder", async () => {
+      const card = newCard();
+      expect(await step(card, stub(), "off", 60)).toBe(true);
+      expect(anchorOf(card)?.baselineTemp).toBe(25);
     });
   });
 });
