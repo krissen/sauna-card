@@ -2,6 +2,7 @@
   "card.name": "Bastu",
   "card.no_device": "Ingen bastuenhet hittades",
   "state.off": "Av",
+  "state.stopping": "Stänger av…",
   "state.cooling": "Svalnar",
   "state.heating": "Värmer",
   "state.ready": "Klar",

@@ -2,6 +2,7 @@
   "card.name": "사우나",
   "card.no_device": "사우나 기기를 찾을 수 없습니다",
   "state.off": "꺼짐",
+  "state.stopping": "끄는 중…",
   "state.cooling": "냉각 중",
   "state.heating": "가열 중",
   "state.ready": "준비됨",

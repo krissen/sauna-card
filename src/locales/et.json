@@ -2,6 +2,7 @@
   "card.name": "Saun",
   "card.no_device": "Saunaseadet ei leitud",
   "state.off": "Väljas",
+  "state.stopping": "Väljalülitamine…",
   "state.cooling": "Jahtub",
   "state.heating": "Kuumeneb",
   "state.ready": "Valmis",

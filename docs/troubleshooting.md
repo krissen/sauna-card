@@ -47,6 +47,10 @@ Starting the sauna **from the Harvia app** (rather than from the card) leaves th
 If an older card version still shows such a session as off or drawing a cool-down
 curve, update the card; a hard refresh clears a stale cached bundle.
 
+### The card says "Turning off…"
+
+The sauna has been turned off, but a signal from the heater still says it is running. The integration's `heat_on` sensor changes with the heater's next report, which can take a few minutes. The card shows **Off** once every signal agrees. Until then the sauna counts as on, and the button still turns it off. If the heater still reports heating after six minutes, the card shows it as on again: check the sauna, since it may not have turned off.
+
 ### "Ready in N min" / remaining time isn't shown
 
 The card shows a live "ready in N min" while heating. It prefers the integration's `time_to_ready` sensor. When that has no value (it stays *unknown* for app-started sessions), it falls back to estimating from the **temperature trend**. That `temp_trend` sensor is **disabled by default** by the integration, so enable it (Settings → Devices & services → the *Temperature trend* entity → ⚙ → *Enabled*) for the estimate to appear. Without either source the remaining-time tile shows a dash instead of a misleading `0 min`, or hides on a card without its own list of tiles (see [When a tile has no value](configuration.md#when-a-tile-has-no-value)).

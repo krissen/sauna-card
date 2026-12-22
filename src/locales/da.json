@@ -2,6 +2,7 @@
   "card.name": "Sauna",
   "card.no_device": "Ingen saunaenhed fundet",
   "state.off": "Slukket",
+  "state.stopping": "Slukker…",
   "state.cooling": "Køler ned",
   "state.heating": "Varmer op",
   "state.ready": "Klar",

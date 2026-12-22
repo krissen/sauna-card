@@ -2,6 +2,7 @@
   "card.name": "Sauna",
   "card.no_device": "Geen saunatoestel gevonden",
   "state.off": "Uit",
+  "state.stopping": "Schakelt uit…",
   "state.cooling": "Koelt af",
   "state.heating": "Verwarmt",
   "state.ready": "Gereed",

@@ -2,6 +2,7 @@
   "card.name": "Szauna",
   "card.no_device": "Nem található szaunakészülék",
   "state.off": "Kikapcsolva",
+  "state.stopping": "Kikapcsolás…",
   "state.cooling": "Hűl",
   "state.heating": "Fűt",
   "state.ready": "Kész",
