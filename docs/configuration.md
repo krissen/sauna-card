@@ -31,7 +31,7 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `show_presets` | `boolean` | `true` | Show preset chips when the thermostat exposes climate presets. No effect when the integration has no presets configured. See [Presets](#presets). |
 | `show_preheat` | `boolean` | `false` | Show the smart-preheat scheduling control. Requires the integration's preheat opt-in. See [Smart preheat](#smart-preheat). |
 | `remote_off_action` | `string` | `disable_start` | What the card does while the mapped "remote control allowed" entity is off (and the sauna is off, so a start is what's blocked). See [Remote-off action](#remote-off-action). |
-| `language` | `string` | *(HA locale)* | Locale override (`sv`, `fi`, `en`, `de`, …). |
+| `language` | `string` | *(HA locale)* | Locale override, one of the codes in [Localization](localization.md#provided-locales). |
 | `tap_more_info` | `boolean` | `true` | Tap a read-only value (tile, slot, the big temperature, the status badge) to open Home Assistant's more-info dialog for its entity. Interactive controls are unaffected. |
 | `show_heatup_graph` | `boolean` | `true` | Show the rising temperature curve in the main area while heating. |
 | `show_heatup_forecast` | `boolean` | `true` | Show the estimated ready time as a forecast on the heat-up graph. See [Temperature graph](#temperature-graph). |

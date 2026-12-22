@@ -23,7 +23,7 @@ The companion **badge**, in several appearances:
 
 ![badge variants](docs/screenshots/badge-row.png)
 
-> Screenshots are shown across the supported languages: English, German, Swedish and Finnish. The card follows your Home Assistant locale (with a per-card override).
+> Screenshots are shown in English, German, Swedish and Finnish. The card speaks the same 19 languages as the Harvia integration and follows your Home Assistant locale (with a per-card override).
 
 ## Features
 
@@ -41,7 +41,7 @@ The companion **badge**, in several appearances:
   six appearances (chip, icon, value, and three gauge variants).
 - **Auto-detection**: finds your Harvia device automatically, with no entity IDs to type. Resolves entities by their translation key, so localized entity IDs don't matter.
 - **Works beyond Harvia, too**: a **manual mapping** mode lets you point the card at your own entities (a `climate` entity plus any switches and sensors), for DIY / KNX / non-Harvia saunas. See [Integrations and compatibility](docs/integrations.md).
-- **Multilingual**: Swedish, Finnish, English, German out of the box (more on request), following Home Assistant's locale, with a per-card override.
+- **Multilingual**: the same 19 languages as the Harvia integration, following Home Assistant's locale, with a per-card override.
 - **Visual editor** and **card-picker suggestion** on Home Assistant 2026.6+.
 
 ## In action

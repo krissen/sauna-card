@@ -1,7 +1,6 @@
 # Localization
 
-sauna-card ships with **Swedish, Finnish, English and German** and follows Home
-Assistant's language. English is the source and the fallback.
+sauna-card ships with the same 19 languages as the Harvia integration: Chinese (simplified), Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Hungarian, Italian, Japanese, Korean, Norwegian Bokmål, Polish, Portuguese (Brazil), Russian, Spanish and Swedish. It follows Home Assistant's language, and English is the source and the fallback.
 
 ## Language selection
 
@@ -21,7 +20,7 @@ language: fi
 
 ## Provided locales
 
-`sv`, `fi`, `en`, `de`. Missing keys in any locale fall back to English, so a partial translation is fine, and it just back-fills from `en.json`.
+`cs`, `da`, `de`, `en`, `es`, `et`, `fi`, `fr`, `hu`, `it`, `ja`, `ko`, `nb`, `nl`, `pl`, `pt-BR`, `ru`, `sv`, `zh-Hans`. The languages other than Swedish, Finnish, English and German were translated with the Harvia integration's own wording as the base and have not been read by native speakers yet; corrections are very welcome. Missing keys in any locale fall back to English, so a partial translation is fine, and it just back-fills from `en.json`.
 
 ## Adding a language
 
