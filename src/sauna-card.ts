@@ -231,8 +231,6 @@ export const DEFAULT_DASHBOARD_TILES: BadgeItemKey[] = [
   "cost_month",
 ];
 
-export { DEFAULT_COOLDOWN_TARGET };
-
 // Read-only control chips shown in I5. Interactivity (callService) lands in I6.
 export const CONTROLS: Array<{ key: string; icon: string; labelKey: string }> =
   [
@@ -1654,7 +1652,6 @@ export class SaunaCard extends LitElement {
         ...opened,
         heatupStart: this._sessionStart.start,
       };
-      this._cooldownDone = false;
       dlog(this._debug, "cooldown anchor opened (live)", {
         anchor: opened,
         currentTemp: s?.currentTemp,

@@ -306,4 +306,46 @@ describe("cooling down status", () => {
     expect(isCooling("off", undefined, undefined, undefined, 0, 0)).toBe(false);
     expect(isCooling("unknown", 60, undefined, undefined, 0, 0)).toBe(false);
   });
+
+  // The whole course through the card's own logic, in a room warmer than the
+  // default limit (25): the window closes at its baseline (28), and the status
+  // must not fall back to the default limit afterwards.
+  describe("the course of one cooldown", () => {
+    const stateOf = (card: SaunaCard): { cooling?: boolean } =>
+      (card as unknown as { _state(): { cooling?: boolean } })._state();
+    const step = async (
+      card: SaunaCard,
+      power: "on" | "off",
+      temp: number,
+    ): Promise<boolean | undefined> => {
+      card.hass = makeHass(power, temp);
+      await card.updateComplete;
+      return stateOf(card).cooling;
+    };
+    const newCard = (): SaunaCard => {
+      const card = new SaunaCard();
+      card.setConfig({ type: "custom:sauna-card" } as SaunaCardConfig);
+      document.body.appendChild(card);
+      mounted.push(card);
+      return card;
+    };
+
+    it("stays Off once the window has closed, until the next pass", async () => {
+      const card = newCard();
+      expect(await step(card, "off", 28)).toBe(true);
+      // Powered on from off: the pre-heat temperature (28) is captured.
+      expect(await step(card, "on", 30)).toBe(false);
+      // Switched off: the window opens with baseline 28.
+      expect(await step(card, "off", 60)).toBe(true);
+      expect(await step(card, "off", 40)).toBe(true);
+      // Cooled to the baseline: the window closes. 27 is above the default
+      // limit, but the cooldown is over.
+      expect(await step(card, "off", 27)).toBe(false);
+      expect(await step(card, "off", 27)).toBe(false);
+      // A new pass starts: powering on resets, and its own window opens.
+      expect(await step(card, "on", 30)).toBe(false);
+      expect(await step(card, "off", 60)).toBe(true);
+      expect(await step(card, "off", 27)).toBe(false);
+    });
+  });
 });
