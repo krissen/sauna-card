@@ -22,13 +22,7 @@ If you just want to *select* a language, that's in the user docs:
 
 3. **Leave the placeholders alone.** Some messages use [ICU MessageFormat]: interpolated values like `graph.aria_heatup` (`"…{cur}° heating toward {tgt}°"`) and plurals like `common.minutes`. Keep the `{...}` placeholders and the plural structure intact; translate the words around them. For plurals, use the categories your language needs.
 
-4. **Register the locale in the coverage test.** The card finds the file on its
-   own, but [`test/i18n.test.ts`](../../test/i18n.test.ts) pins the exact set of
-   shipped locales and checks each one for stray keys. Add your code there:
-   - add it to the `SUPPORTED_LOCALES` expectation
-     (`["de", "en", "fi", "sv"]` → include your code, kept sorted);
-   - import your JSON and add it to the object the unknown-key / empty-string
-     loops iterate over.
+4. **Nothing to register.** The card and [`test/i18n.test.ts`](../../test/i18n.test.ts) both find the file on their own. The test checks every locale for unknown keys, empty texts and dashes, and that every message parses in its language and uses the same `{arguments}` as the English one.
 
 5. **Verify locally.** Run `npm run test`, `npm run build`, and `npm run lint`. The i18n test prints how many keys are still untranslated (English will back-fill them). That's informational, not a failure.
 
