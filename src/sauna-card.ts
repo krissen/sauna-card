@@ -1789,8 +1789,8 @@ export class SaunaCard extends LitElement {
    */
   private _maybeReconstructCooldown(s: SaunaState, now: number): void {
     // A cooldown this card saw close (cooled, or aged out) is over: the
-    // recorder would find the same pass and open it again. Cleared when the
-    // sauna is next powered on, and so for a pass the card did not watch.
+    // recorder would find the same pass and open it again. A later pass end
+    // is a new pass, which the latch lets through.
     if (this._cooldownAnchor || this._coolingLatch.closed(this._passEnd(s))) {
       return;
     }
