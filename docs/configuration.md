@@ -99,19 +99,7 @@ box (falling toward ~25 °C / 77 °F when the room temperature isn't known). Set
 `cooldown_target_temp` to your actual room temperature, in Home Assistant's
 unit, for an exact baseline.
 
-The status follows the same limit. When the sauna has been turned off but is
-still above it, the status badge, the `status` tile and the badge show **Cooling
-down** in the cool-down graph's colour, then **Off** once it has cooled. The
-sauna counts as off meanwhile: controls, the start button and the remaining-time
-fallback behave as before. This works without the graph (`show_cooldown_graph:
-false`) and after a page reload. Without an open cool-down window (the badge, a
-reloaded card) the limit is `cooldown_target_temp`, else 25 °C (77 °F). Cooling
-down also ends 24 hours after the pass ended, the same cap as the cool-down
-graph, so a room warmer than the limit does not show it forever. The end is the
-latest of the heating, ready and power switch signals that went off, so a pass
-started from the Harvia app counts too; when none can be dated the status is
-Off. A Home Assistant restart resets those signals' change time to the restart,
-which at worst keeps Cooling down for up to a day longer.
+The status follows the same limit. When the sauna has been turned off but is still above it, the status badge, the `status` tile and the badge show **Cooling down** in the cool-down graph's colour, then **Off** once it has cooled. The sauna counts as off meanwhile: controls, the start button and the remaining-time fallback behave as before. This works without the graph (`show_cooldown_graph: false`) and after a page reload. Without an open cool-down window (the badge, a reloaded card) the limit is `cooldown_target_temp`, else 25 °C (77 °F). Cooling down also ends 24 hours after the pass ended, the same cap as the cool-down graph, so a room warmer than the limit does not show it forever. The end is the latest of the heating, ready and power switch signals that went off, so a pass started from the Harvia app counts too. When the card or badge itself saw the pass end, for example one that only shows in the power meter, that moment counts as well. When neither is known, the status is Off. A Home Assistant restart resets those signals' change time to the restart, which at worst keeps Cooling down for up to a day longer.
 
 ## Layouts
 
