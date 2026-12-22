@@ -2,6 +2,7 @@
   "card.name": "Sauna",
   "card.no_device": "Aucun appareil de sauna trouvé",
   "state.off": "Éteint",
+  "state.stopping": "Arrêt en cours…",
   "state.cooling": "Refroidissement",
   "state.heating": "Chauffe",
   "state.ready": "Prête",

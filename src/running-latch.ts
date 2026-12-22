@@ -63,11 +63,12 @@ const HOLD_COOLDOWN_BAND_C = 5;
  * further apart. Too long delays recognizing a genuine off while still warm. */
 const HOLD_GRACE_MS = 10 * 60_000;
 
-/** After an explicit user stop, block re-arming for this long. The post-stop
- * raw state (app-started: switch off, still warm) looks like a PID gap, and a
- * stale heat_on/draw pulse can still arrive a poll or two later (cloud lag);
- * this stops such a pulse from re-latching a session the user just ended. */
-const STOP_ARM_SUPPRESS_MS = 60_000;
+/** How long after a stop a running signal may be left over from before it.
+ * heat_on follows the heater's next telemetry frame, measured up to 3.5 min
+ * after the stop; the integration re-reads everything every 5 min. Within this
+ * time such a signal reads as "stopping" and never re-arms the latch; one that
+ * lasts longer is believed, since the stop may not have taken effect. */
+const STOP_SETTLE_MS = 6 * 60_000;
 
 /**
  * A per-component hold-phase running latch. Advance it once per hass update from
@@ -86,13 +87,19 @@ export class RunningLatch {
    * present entity) still changes it. */
   private ctxEntity?: string;
   private ctxTarget?: number;
+  /** The device and controlled entity alone: a stop outlives a target change
+   * (the integration restores the target right after a stop). */
+  private ctxDevice?: string;
   /** Epoch ms before which arming is blocked, after an explicit user stop. */
   private armBlockedUntil?: number;
+  /** Epoch ms until which signals that still say running read as "stopping". */
+  private stoppingUntil?: number;
   /** switchPower from the previous sample, to detect an external switch-off
    * (true → false) and not mistake its stale running pulse for an app start. */
   private prevSwitchPower?: boolean;
-  /** One-shot timer that fires onExpire at `until`, so the UI re-renders and
-   * releases even if no hass update arrives in the meantime. */
+  /** One-shot timer that fires onExpire at the next expiry (`until` or
+   * `stoppingUntil`), so the UI re-renders even if no hass update arrives in
+   * the meantime. */
   private wakeTimer?: number;
 
   /**
@@ -116,12 +123,21 @@ export class RunningLatch {
     const ent = controlledEntity(s);
     if (ent) this.ctxEntity = ent;
     if (s.targetTemp !== undefined) this.ctxTarget = s.targetTemp;
-    const ctx = `${s.deviceId}|${this.ctxEntity ?? ""}|${this.ctxTarget ?? ""}`;
+    const device = `${s.deviceId}|${this.ctxEntity ?? ""}`;
+    if (device !== this.ctxDevice) {
+      this.ctxDevice = device;
+      this.armBlockedUntil = undefined;
+      this.stoppingUntil = undefined;
+      this.prevSwitchPower = undefined;
+    }
+    const ctx = `${device}|${this.ctxTarget ?? ""}`;
     if (ctx !== this.ctx) {
       this.ctx = ctx;
       this.until = undefined;
-      this.armBlockedUntil = undefined;
-      this.prevSwitchPower = undefined;
+    }
+    // Every signal has gone quiet, or the sauna was switched on again.
+    if (s.powerOn === false || s.switchPower === true) {
+      this.stoppingUntil = undefined;
     }
 
     const nearTarget =
@@ -142,11 +158,11 @@ export class RunningLatch {
         // An external switch-off (physical switch, another control) can briefly
         // read switchPower false while a stale heat_on/draw pulse still reads
         // running. The previous sample's switchPower being true marks that
-        // transition — suppress arming through the stale-pulse tail, as after
-        // an explicit stop. A genuine app-started session is false throughout,
+        // transition — show "stopping" and suppress arming through the
+        // stale-pulse tail, as after an explicit stop. A genuine app-started session is false throughout,
         // so prevSwitchPower is never true for it and this never fires.
         if (this.prevSwitchPower === true) {
-          this.armBlockedUntil = now + STOP_ARM_SUPPRESS_MS;
+          this.armBlockedUntil = this.stoppingUntil = now + STOP_SETTLE_MS;
         }
         // App-started: the switch/climate is known-off yet the heater is
         // running. Arm/refresh only while holding near target — the only case
@@ -176,36 +192,43 @@ export class RunningLatch {
     this.scheduleWake();
   }
 
-  // Re-arm the one-shot wake at the current expiry. apply() is time-based, so a
-  // bare re-render at `until` releases the latch without needing a hass update.
+  // Re-arm the one-shot wake at the next expiry. apply() is time-based, so a
+  // bare re-render then shows the new state without needing a hass update.
   private scheduleWake(): void {
     if (!this.onExpire) return;
     if (this.wakeTimer !== undefined) {
       window.clearTimeout(this.wakeTimer);
       this.wakeTimer = undefined;
     }
-    if (this.until === undefined) return;
-    const delay = this.until - Date.now();
-    if (delay <= 0) return;
+    const now = Date.now();
+    const next = Math.min(
+      ...[this.until, this.stoppingUntil].filter(
+        (t): t is number => t !== undefined && t > now,
+      ),
+    );
+    if (next === Infinity) return;
     this.wakeTimer = window.setTimeout(() => {
       this.wakeTimer = undefined;
-      // Grace elapsed — release here, not via a re-arming advance(). The host's
+      // Expired — release here, not via a re-arming advance(). The host's
       // callback then only re-renders (and re-reads the now-released state).
-      this.until = undefined;
+      if (this.until === next) this.until = undefined;
+      if (this.stoppingUntil === next) this.stoppingUntil = undefined;
+      this.scheduleWake();
       this.onExpire!();
-    }, delay);
+    }, next - now);
   }
 
   /**
    * Release the latch on an explicit user stop. The post-stop raw state is
    * indistinguishable from a PID gap (app-started: switch off, still warm), so
    * without this the latch would keep reporting on until the grace expired even
-   * though the user just stopped. Also suppresses re-arming briefly so a stale
-   * pulse can't re-latch the ended session.
+   * though the user just stopped. Also suppresses re-arming, so a stale pulse
+   * can't re-latch the ended session, and shows signals that still say running
+   * as "stopping".
    */
   notifyStopped(): void {
     this.until = undefined;
-    this.armBlockedUntil = Date.now() + STOP_ARM_SUPPRESS_MS;
+    this.armBlockedUntil = this.stoppingUntil = Date.now() + STOP_SETTLE_MS;
     this.scheduleWake();
   }
 
@@ -219,11 +242,25 @@ export class RunningLatch {
 
   /**
    * Return a state corrected by the latch. While the latch holds, an
-   * otherwise-off state reads on and "ready" (hold = at temperature). A genuine
-   * running state, or null, passes through unchanged. Safe to call repeatedly.
+   * otherwise-off state reads on and "ready" (hold = at temperature). Right
+   * after a stop, a state that still reads on is marked `stopping`: still on
+   * (the heater has not confirmed the stop), but without a ready time. A
+   * genuine running state, or null, passes through unchanged. Safe to call
+   * repeatedly.
    */
   apply(s: SaunaState | null): SaunaState | null {
-    if (!s || s.powerOn === true) return s;
+    if (!s) return s;
+    if (s.powerOn === true) {
+      if (this.stoppingUntil === undefined || Date.now() >= this.stoppingUntil)
+        return s;
+      return {
+        ...s,
+        stopping: true,
+        status: "idle",
+        readyEtaMinutes: undefined,
+        readyAtIso: undefined,
+      };
+    }
     if (this.until !== undefined && Date.now() < this.until) {
       return { ...s, powerOn: true, status: "ready" };
     }

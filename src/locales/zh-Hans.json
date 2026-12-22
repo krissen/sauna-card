@@ -2,6 +2,7 @@
   "card.name": "桑拿",
   "card.no_device": "未找到桑拿设备",
   "state.off": "已关闭",
+  "state.stopping": "正在关闭…",
   "state.cooling": "降温中",
   "state.heating": "加热中",
   "state.ready": "就绪",

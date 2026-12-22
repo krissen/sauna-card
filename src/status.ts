@@ -17,15 +17,16 @@ import { timeEntityKey } from "./utils/time";
 import { formatClock, formatSessionTime } from "./utils/datetime";
 import { formatNumber } from "./utils/number-format";
 
-/** What the status shows: the sauna status, or "cooling" for an off sauna that
- * is still above the cooldown limit. */
-export type DisplayStatus = SaunaStatus | "cooling";
+/** What the status shows: the sauna status, "stopping" until the heater confirms
+ * a stop, or "cooling" for an off sauna still above the cooldown limit. */
+export type DisplayStatus = SaunaStatus | "stopping" | "cooling";
 
 export const displayStatus = (s: SaunaState): DisplayStatus =>
-  s.cooling ? "cooling" : s.status;
+  s.stopping ? "stopping" : s.cooling ? "cooling" : s.status;
 
 export const STATUS_ICON: Record<DisplayStatus, string> = {
   off: "mdi:power",
+  stopping: "mdi:power-standby",
   cooling: "mdi:snowflake",
   heating: "mdi:fire",
   ready: "mdi:check-circle",
@@ -35,6 +36,7 @@ export const STATUS_ICON: Record<DisplayStatus, string> = {
 
 export const STATUS_KEY: Record<DisplayStatus, string> = {
   off: "state.off",
+  stopping: "state.stopping",
   cooling: "state.cooling",
   heating: "state.heating",
   ready: "state.ready",

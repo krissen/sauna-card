@@ -2,6 +2,7 @@
   "card.name": "Badstu",
   "card.no_device": "Ingen badstuenhet funnet",
   "state.off": "Av",
+  "state.stopping": "Slår av…",
   "state.cooling": "Kjøler ned",
   "state.heating": "Varmer opp",
   "state.ready": "Klar",

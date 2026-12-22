@@ -511,6 +511,9 @@ export interface SaunaState {
   /** The sauna is off but still above the cooldown limit. Set by the card and
    * badge; `status` stays "off" so every control and rule keeps its meaning. */
   cooling?: boolean;
+  /** The sauna was just turned off, but a signal still says it is running. Set
+   * by the running latch; `powerOn` stays true until the heater confirms. */
+  stopping?: boolean;
   /** Authoritative on/off for the session, derived from every reliable signal
    * (power switch ∨ climate mode ∨ heat_on ∨ real power draw). The single source
    * of truth all UI reads — a Harvia-app-started session leaves switch.power off

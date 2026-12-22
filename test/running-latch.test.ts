@@ -195,7 +195,7 @@ describe("RunningLatch", () => {
     expect(latch.apply(gap2)!.powerOn).toBe(false);
 
     // Once the suppression window passes, a genuine new hold can arm again.
-    vi.advanceTimersByTime(60_000);
+    vi.advanceTimersByTime(6 * 60_000);
     latch.advance(armed());
     vi.advanceTimersByTime(60_000);
     const gap3 = makeState({
@@ -514,5 +514,90 @@ describe("RunningLatch", () => {
     latch.dispose();
     vi.advanceTimersByTime(20 * 60_000);
     expect(onExpire).not.toHaveBeenCalled();
+  });
+
+  describe("after a stop, while a signal still says running", () => {
+    const at = (p: Partial<SaunaState>) =>
+      makeState({
+        powerOn: true,
+        status: "ready",
+        currentTemp: 71,
+        targetTemp: 72,
+        ...p,
+      });
+    const on = at({ switchPower: true });
+    const lagging = at({ switchPower: false });
+    const quiet = at({ switchPower: false, powerOn: false, status: "off" });
+
+    it("reads stopping, still on and without a ready time, until all is quiet", () => {
+      const latch = new RunningLatch();
+      latch.advance(on);
+      expect(latch.apply(on)).toBe(on);
+      const heating = { ...lagging, status: "heating", readyEtaMinutes: 90 };
+      latch.advance(heating as SaunaState);
+      const out = latch.apply(heating as SaunaState)!;
+      expect(out.stopping).toBe(true);
+      expect(out.powerOn).toBe(true);
+      expect(out.status).toBe("idle");
+      expect(out.readyEtaMinutes).toBeUndefined();
+
+      vi.advanceTimersByTime(44_000);
+      latch.advance(quiet);
+      expect(latch.apply(quiet)).toBe(quiet);
+    });
+
+    // Measured: off at 0 s, the target restored at 1 s, heat_on off at 212 s.
+    it("does not hold on after a long lag with a target change", () => {
+      const latch = new RunningLatch();
+      latch.advance(on);
+      latch.advance(lagging);
+      for (let s = 1; s < 212; s += 30) {
+        vi.setSystemTime(T0 + s * 1000);
+        const cur = { ...lagging, targetTemp: 70 };
+        latch.advance(cur);
+        expect(latch.apply(cur)!.stopping, `${s} s`).toBe(true);
+      }
+      const off = { ...quiet, targetTemp: 70 };
+      latch.advance(off);
+      expect(latch.apply(off)!.powerOn).toBe(false);
+    });
+
+    it("believes a signal that lasts longer, without a hass update", () => {
+      const onExpire = vi.fn();
+      const latch = new RunningLatch(onExpire);
+      latch.advance(on);
+      latch.advance(lagging);
+      vi.advanceTimersByTime(6 * 60_000 - 1);
+      expect(latch.apply(lagging)!.stopping).toBe(true);
+      expect(onExpire).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onExpire).toHaveBeenCalledTimes(1);
+      expect(latch.apply(lagging)).toBe(lagging);
+    });
+
+    it("ends at once when the sauna is switched on again", () => {
+      const latch = new RunningLatch();
+      latch.advance(on);
+      latch.advance(lagging);
+      latch.advance(on);
+      expect(latch.apply(on)).toBe(on);
+    });
+
+    it("leaves an app-started session alone until it is stopped", () => {
+      const latch = new RunningLatch();
+      latch.advance(lagging);
+      expect(latch.apply(lagging)).toBe(lagging);
+      latch.notifyStopped();
+      expect(latch.apply(lagging)!.stopping).toBe(true);
+    });
+
+    it("does not carry over to another device", () => {
+      const latch = new RunningLatch();
+      latch.advance(on);
+      latch.advance(lagging);
+      const other = { ...lagging, deviceId: "dev2" };
+      latch.advance(other);
+      expect(latch.apply(other)).toBe(other);
+    });
   });
 });

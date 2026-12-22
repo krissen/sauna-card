@@ -2,6 +2,7 @@
   "card.name": "Sauna",
   "card.no_device": "Nebyla nalezena žádná sauna",
   "state.off": "Vypnuto",
+  "state.stopping": "Vypínání…",
   "state.cooling": "Chladne",
   "state.heating": "Zahřívá se",
   "state.ready": "Připraveno",

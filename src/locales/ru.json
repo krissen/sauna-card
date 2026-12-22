@@ -2,6 +2,7 @@
   "card.name": "Сауна",
   "card.no_device": "Устройство сауны не найдено",
   "state.off": "Выключена",
+  "state.stopping": "Выключение…",
   "state.cooling": "Остывает",
   "state.heating": "Нагревается",
   "state.ready": "Готова",

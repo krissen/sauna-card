@@ -2,6 +2,7 @@
   "card.name": "サウナ",
   "card.no_device": "サウナのデバイスが見つかりません",
   "state.off": "オフ",
+  "state.stopping": "オフにしています…",
   "state.cooling": "冷却中",
   "state.heating": "加熱中",
   "state.ready": "準備完了",
