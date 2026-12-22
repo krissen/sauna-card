@@ -75,7 +75,9 @@ function changeClock(): (power: "on" | "off", fresh?: boolean) => number {
   return (power, fresh = false) => {
     if (power !== last || fresh) {
       last = power;
-      at = Date.now() - MIN;
+      // Strictly later than the last change: two steps can run within the
+      // same millisecond, and an equal end would be the same pass.
+      at = Math.max(Date.now() - MIN, at + 1000);
     }
     return at;
   };
