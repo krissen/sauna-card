@@ -144,18 +144,16 @@ interface Candidate {
   energyId: string;
   unit?: string;
   session: SwitchSession;
-  /** When the next session started, if one has. */
-  nextOn?: number;
   retryAt: number;
   tries: number;
   inflight: boolean;
 }
 
-const windowOf = (s: SwitchSession, nextOn = Infinity): SessionWindow => ({
+const windowOf = (s: SwitchSession): SessionWindow => ({
   start: s.onTime,
   end: s.offTime,
   costStart: s.onTime,
-  costEnd: Math.min(s.offTime + COST_SETTLE_MS, nextOn),
+  costEnd: s.offTime + COST_SETTLE_MS,
   costReadyAt: s.offTime + COST_MARGIN_MS,
   approximate: false,
 });
@@ -167,7 +165,8 @@ export interface SessionWindow {
   /** The window the cost is read over: it always covers the whole session. */
   costStart: number;
   costEnd: number;
-  /** When the cost can first be shown; it may still settle until costEnd. */
+  /** When the cost can first be shown; it may still settle until costEnd,
+   * or until the next start (see _costEnd). */
   costReadyAt: number;
   /** True when the times are derived from the counter, not the history. */
   approximate: boolean;
@@ -306,8 +305,8 @@ export class LastSessionController {
   private _seq = 0;
   private _now = 0;
   private _costReady = false;
-  /** Every start of the shown sauna the card saw live. */
-  private _seenStarts = new Set<number>();
+  /** Every start of the shown sauna, from the history and as seen live. */
+  private _starts = new Set<number>();
   /** Set on dispose, so a late answer is dropped. */
   private _disposed = false;
   /** A history candidate waiting for its energy check. */
@@ -353,7 +352,7 @@ export class LastSessionController {
     this._now = now;
     this._trackIdentity(state);
     const running = this._runningId();
-    if (running) this._seenStarts.add(lastChangedAt(hass, running) ?? now);
+    if (running) this._starts.add(lastChangedAt(hass, running) ?? now);
     if (!visible.size) {
       this._tracker.sync(hass, "cost", undefined, now);
       this._snapshot = {};
@@ -391,13 +390,16 @@ export class LastSessionController {
   /**
    * The cost window ends at the first start after the session. The recorder
    * writes with a delay, so the history asked right when a session starts or
-   * ends can miss it: the starts seen live count as well.
+   * ends can miss it: a start seen live counts as well.
    */
   private _costEnd(w: SessionWindow): number {
     const ended = w.costReadyAt - COST_MARGIN_MS;
-    const later = [...this._seenStarts].filter((t) => t > ended);
-    // Running since before the end of an approximate window: no settling.
-    if (!later.length && this._runningId()) later.push(ended);
+    // An approximate session ended somewhere in the hour before `ended`, so a
+    // start in that hour may be a later one: the hour is kept, not extended.
+    const from = w.approximate ? ended - HOUR_MS : ended;
+    const later = [...this._starts]
+      .filter((t) => t > from)
+      .map((t) => Math.max(t, ended));
     return Math.min(w.costEnd, ...later);
   }
 
@@ -452,7 +454,7 @@ export class LastSessionController {
       this._fetchingIncrease = false;
       this._countSeen = undefined;
       this._increaseAt = undefined;
-      this._seenStarts.clear();
+      this._starts.clear();
       this._tracker.sync(this._hass, "cost", undefined, this._now);
     }
     this._identityKey = id;
@@ -570,6 +572,11 @@ export class LastSessionController {
       } else {
         this._historyKey = key;
         this._historyAnswered = true;
+        if (answer.status === "value") {
+          const { sessions, runningSince } = answer.value;
+          for (const one of sessions) this._starts.add(one.onTime);
+          if (runningSince !== undefined) this._starts.add(runningSince);
+        }
         // Only a session that can be the integration's last one is used; the
         // displayed length and energy are the integration's, so the times must
         // belong to the same session.
@@ -582,12 +589,6 @@ export class LastSessionController {
         const match =
           answer.status === "value" && !waitingForLength
             ? pickSession(mergeSessions(answer.value.sessions), duration)
-            : undefined;
-        // The session after the match: a completed one, or the running one.
-        const nextOn =
-          match && answer.status === "value"
-            ? (answer.value.sessions.find((s) => s.onTime >= match.offTime)
-                ?.onTime ?? answer.value.runningSince)
             : undefined;
         const energyId = this._state?.entities.energy;
         const wantEnergy = this._state?.lastSessionEnergy;
@@ -602,14 +603,13 @@ export class LastSessionController {
               energyId,
               unit: entityUnit(hass, energyId),
               session: match,
-              nextOn,
               retryAt: 0,
               tries: 0,
               inflight: false,
             };
           }
         } else if (match) {
-          this._exact = windowOf(match, nextOn);
+          this._exact = windowOf(match);
           this._exactFor = duration;
         }
         this._settleHistory(match);
@@ -719,7 +719,7 @@ export class LastSessionController {
       const got = result.status === "value" ? result.value : undefined;
       const slack = Math.max(1, want * 0.2);
       if (got !== undefined && Math.abs(got - want) <= slack) {
-        this._exact = windowOf(cand.session, cand.nextOn);
+        this._exact = windowOf(cand.session);
         this._exactFor = this._state?.lastSessionDuration;
         this._candidate = undefined;
       } else {

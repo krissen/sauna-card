@@ -368,17 +368,67 @@ describe("LastSessionController", () => {
       c.dispose();
     });
 
-    it("adds no settling to an approximate window while running", async () => {
+    // Only the counter's hour is known. A start in that hour may be a later
+    // session, so it stops the settling; one before the hour does not.
+    for (const [startMin, endMin] of [
+      [-20, 125],
+      [10, 60],
+      [50, 60],
+      [70, 70],
+      [130, 125],
+    ]) {
+      for (const now of ["on", "off"]) {
+        if (startMin < 0 && now === "on") continue;
+        it(`approximate: a start at minute ${startMin}, now ${now}`, async () => {
+          const hour = Math.floor(Date.now() / HOUR) * HOUR - 5 * HOUR;
+          const start = hour + min(startMin);
+          const ws = lastWS({ history: [], increaseHour: hour, change: 12 });
+          const c = new LastSessionController(() => {});
+          for (const [state, changed] of [
+            ["on", start],
+            [now, now === "on" ? start : start + 5000],
+          ] as const) {
+            const hass = makeHass(ws.callWS, hour);
+            Object.assign(hass.states[HEAT], {
+              state,
+              last_changed: new Date(changed).toISOString(),
+            });
+            for (let i = 0; i < 5; i++) {
+              c.sync(
+                hass,
+                stateWith({
+                  entities: {
+                    heating: HEAT,
+                    lastSessionDuration: DURATION,
+                    records: COUNT,
+                  },
+                }),
+                new Set(["cost"] as const),
+                { lang: "en", cost: { entities: { total: COST } } },
+              );
+              await flush();
+            }
+          }
+          const last = ws.calls
+            .filter((m) => m.type === "recorder/statistic_during_period")
+            .pop()!.fixed_period as { end_time: string };
+          expect(Date.parse(last.end_time)).toBe(hour + min(endMin));
+          c.dispose();
+        });
+      }
+    }
+
+    it("approximate: a later start only the history has ends it", async () => {
       const hour = Math.floor(Date.now() / HOUR) * HOUR - 5 * HOUR;
-      const ws = lastWS({ history: [], increaseHour: hour, change: 12 });
-      const hass = makeHass(ws.callWS, hour);
-      // Started within the hour the last session ended in.
-      Object.assign(hass.states[HEAT], {
-        state: "on",
-        last_changed: new Date(hour + min(50)).toISOString(),
+      const next = hour + min(70);
+      const ws = lastWS({
+        // Three minutes: not the session, whose length is thirty.
+        history: [row("on", next), row("off", next + min(3))],
+        increaseHour: hour,
+        change: 12,
       });
       const c = controller(
-        hass,
+        makeHass(ws.callWS, hour),
         stateWith({
           entities: {
             heating: HEAT,
@@ -389,10 +439,10 @@ describe("LastSessionController", () => {
         ["cost"],
       );
       for (let i = 0; i < 5; i++) await flush();
-      const asked = ws.calls.find(
-        (m) => m.type === "recorder/statistic_during_period",
-      )!.fixed_period as { end_time: string };
-      expect(Date.parse(asked.end_time)).toBe(hour + HOUR);
+      const last = ws.calls
+        .filter((m) => m.type === "recorder/statistic_during_period")
+        .pop()!.fixed_period as { end_time: string };
+      expect(Date.parse(last.end_time)).toBe(next);
       c.dispose();
     });
 
