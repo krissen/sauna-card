@@ -306,6 +306,8 @@ export class LastSessionController {
   private _seq = 0;
   private _now = 0;
   private _costReady = false;
+  /** When the running entity last turned on, as the card saw it. */
+  private _seenOnAt?: number;
   /** Set on dispose, so a late answer is dropped. */
   private _disposed = false;
   /** A history candidate waiting for its energy check. */
@@ -350,6 +352,8 @@ export class LastSessionController {
     this._opts = opts;
     this._now = now;
     this._trackIdentity(state);
+    const running = this._runningId();
+    if (running) this._seenOnAt = lastChangedAt(hass, running) ?? now;
     if (!visible.size) {
       this._tracker.sync(hass, "cost", undefined, now);
       this._snapshot = {};
@@ -378,15 +382,23 @@ export class LastSessionController {
     this._recompute();
   }
 
+  /** The power (or heating) entity, while it is on. */
+  private _runningId(): string | undefined {
+    const id = this._state?.entities.power ?? this._state?.entities.heating;
+    return id && this._hass?.states[id]?.state === "on" ? id : undefined;
+  }
+
   /**
-   * The recorder writes with a delay, so the history asked right when a new
-   * session starts can miss it. The live state does not.
+   * The recorder writes with a delay, so the history asked right when a session
+   * starts or ends can miss it. The start seen live still ends the window, also
+   * after that session was turned off.
    */
   private _costEnd(w: SessionWindow): number {
-    const id = this._state?.entities.power ?? this._state?.entities.heating;
-    if (!id || this._hass?.states[id]?.state !== "on") return w.costEnd;
     const ended = w.costReadyAt - COST_MARGIN_MS;
-    const since = lastChangedAt(this._hass, id) ?? ended;
+    const on = this._runningId() !== undefined;
+    const since = this._seenOnAt;
+    // Off, and the last start seen is the shown session's own.
+    if (since === undefined || (!on && since <= ended)) return w.costEnd;
     return Math.min(w.costEnd, Math.max(since, ended));
   }
 
@@ -441,6 +453,7 @@ export class LastSessionController {
       this._fetchingIncrease = false;
       this._countSeen = undefined;
       this._increaseAt = undefined;
+      this._seenOnAt = undefined;
       this._tracker.sync(this._hass, "cost", undefined, this._now);
     }
     this._identityKey = id;

@@ -279,6 +279,86 @@ describe("LastSessionController", () => {
       expect(got.end).toBe(next);
     });
 
+    // The recorder has neither the start nor the end of the short cycle.
+    for (const [when, agoMin] of [
+      ["while the cost is shown", 40],
+      ["before the cost is shown", 3],
+    ] as const) {
+      it(`remembers a start the history never got, ${when}`, async () => {
+        let clock = Date.now();
+        vi.spyOn(Date, "now").mockImplementation(() => clock);
+        const off = clock - min(agoMin);
+        const on = off - min(30);
+        const next = off + min(2);
+        const ws = lastWS({
+          history: [row("on", on), row("off", off)],
+          change: 12,
+        });
+        const c = new LastSessionController(() => {});
+        const step = (state: string, changed: number): void => {
+          const hass = makeHass(ws.callWS, off);
+          Object.assign(hass.states[HEAT], {
+            state,
+            last_changed: new Date(changed).toISOString(),
+          });
+          // One sync per state: the answer has not come when it changes.
+          c.sync(hass, stateWith(), new Set(["cost"] as const), {
+            lang: "en",
+            cost: { entities: { total: COST } },
+          });
+        };
+        step("off", off);
+        await flush();
+        step("on", next);
+        step("off", next + 5000);
+        await flush();
+        clock += min(10);
+        step("off", next + 5000);
+        await flush();
+        const last = ws.calls
+          .filter((m) => m.type === "recorder/statistic_during_period")
+          .pop()!.fixed_period as { end_time: string };
+        expect(Date.parse(last.end_time)).toBe(next);
+        c.dispose();
+        vi.restoreAllMocks();
+      });
+    }
+
+    it("is not cut by the start of the session itself", async () => {
+      let clock = Date.now();
+      vi.spyOn(Date, "now").mockImplementation(() => clock);
+      const on = clock - min(30);
+      const off = clock;
+      const ws = lastWS({
+        history: [row("on", on), row("off", off)],
+        change: 12,
+      });
+      const c = new LastSessionController(() => {});
+      for (const [state, changed, wait] of [
+        ["on", on, 0],
+        ["off", off, 10],
+        ["off", off, 0],
+      ] as const) {
+        const hass = makeHass(ws.callWS, off);
+        Object.assign(hass.states[HEAT], {
+          state,
+          last_changed: new Date(changed).toISOString(),
+        });
+        c.sync(hass, stateWith(), new Set(["cost"] as const), {
+          lang: "en",
+          cost: { entities: { total: COST } },
+        });
+        await flush();
+        clock += min(wait);
+      }
+      const last = ws.calls
+        .filter((m) => m.type === "recorder/statistic_during_period")
+        .pop()!.fixed_period as { end_time: string };
+      expect(Date.parse(last.end_time)).toBe(off + min(65));
+      c.dispose();
+      vi.restoreAllMocks();
+    });
+
     it("starts at the full hour once the five minutes are purged", async () => {
       // A tab left open: the session was read while its history was there.
       let clock = Date.now();
