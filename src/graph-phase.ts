@@ -195,6 +195,53 @@ export function cooldownAnchorOnStop(
   return null;
 }
 
+/** Cooldown baseline (°C, ≈ room temperature) used when neither an explicit
+ * cooldown_target_temp nor a captured ambient (session-start) temperature is
+ * available, notably after a page reload. */
+export const DEFAULT_COOLDOWN_TARGET = 25;
+
+/** When the pass ended: the later of what the power signals date
+ * (SaunaState.powerChangedAt) and what the element saw itself, which also
+ * covers a pass that only shows in the power meter. Undefined when neither. */
+export function passEndedAt(
+  powerChangedAt: number | undefined,
+  seenOffAt: number | undefined,
+): number | undefined {
+  return powerChangedAt === undefined || seenOffAt === undefined
+    ? (powerChangedAt ?? seenOffAt)
+    : Math.max(powerChangedAt, seenOffAt);
+}
+
+/**
+ * Whether an off sauna is still cooling down: off, above the limit the cooldown
+ * graph uses, and within the window's 24h cap. The open window's baseline and
+ * start win; without one (the badge, a reloaded card, no graph) the configured
+ * target or the default stands in, as in the card's reconstruction, and the cap
+ * counts from `offSince`, when the pass ended (see passEndedAt: the
+ * latest of the heating, ready and switch signals that went off, so a pass
+ * started from the app counts too). A restart of Home Assistant resets the
+ * signals' change time to the restart, which at worst keeps "cooling down" for
+ * up to a day after it: acceptable. An unknown start or temperature is not
+ * cooling, so a room warmer than the limit cannot show it forever.
+ */
+export function isCooling(
+  status: SaunaStatus,
+  currentTemp: number | undefined,
+  targetC: number | undefined,
+  anchor: CooldownAnchor | undefined,
+  offSince: number | undefined,
+  now: number,
+): boolean {
+  const since = anchor?.startedAt ?? offSince;
+  if (status !== "off" || currentTemp === undefined || since === undefined) {
+    return false;
+  }
+  if (now - since > COOLDOWN_MAX_MS) return false;
+  return (
+    currentTemp > (anchor?.baselineTemp ?? targetC ?? DEFAULT_COOLDOWN_TARGET)
+  );
+}
+
 /** True once a cooldown window should close: back to baseline, or aged out. */
 export function isCooldownExpired(
   anchor: CooldownAnchor,

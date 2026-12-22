@@ -420,6 +420,9 @@ export type BadgeLabelPosition = "right" | "below";
 
 export interface SaunaBadgeConfig {
   type: string;
+  /** Temperature, in Home Assistant's unit, below which an off sauna shows
+   * Off instead of Cooling down (default 25 °C), as on the card. */
+  cooldown_target_temp?: number;
   /** Override label/aria text; defaults to the device name. */
   name?: string;
   /** Integration id; auto-detected when omitted. */
@@ -492,6 +495,9 @@ export interface SaunaState {
   model?: string;
   available: boolean;
   status: SaunaStatus;
+  /** The sauna is off but still above the cooldown limit. Set by the card and
+   * badge; `status` stays "off" so every control and rule keeps its meaning. */
+  cooling?: boolean;
   /** Authoritative on/off for the session, derived from every reliable signal
    * (power switch ∨ climate mode ∨ heat_on ∨ real power draw). The single source
    * of truth all UI reads — a Harvia-app-started session leaves switch.power off

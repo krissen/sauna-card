@@ -36,11 +36,15 @@ import {
   graphPhase,
   cooldownAnchorOnStop,
   isCooldownExpired,
+  isCooling,
+  passEndedAt,
+  DEFAULT_COOLDOWN_TARGET,
   COOLDOWN_SAMPLE_INTERVAL_MS,
   COOLDOWN_MAX_MS,
   type TempSample,
   type CooldownAnchor,
 } from "./graph-phase";
+import { CoolingLatch } from "./cooling-latch";
 import { fetchHistory, fetchLastSession } from "./utils/history";
 import { PassHistory } from "./utils/pass-history";
 import { FetchGate } from "./utils/fetch-gate";
@@ -102,6 +106,7 @@ import { pickIntegration } from "./adapter-registry";
 import {
   STATUS_ICON,
   STATUS_KEY,
+  displayStatus,
   BADGE_ITEMS,
   isBadgeItemKey,
   type BadgeItemKey,
@@ -172,6 +177,10 @@ const UNAVAILABLE_STATES = new Set(["unavailable", "unknown", "none", ""]);
 // card warns that it was not confirmed.
 const PREHEAT_WAIT_MS = 30_000;
 
+// A pass end this much later than an open cooldown window's start belongs to a
+// later pass: the signals that date one shutdown land within minutes.
+const STALE_ANCHOR_MS = 15 * 60_000;
+
 /** What an empty row shows: another item, a dash, or nothing. */
 type EmptyOutcome =
   | { kind: "alternative"; key: BadgeItemKey }
@@ -227,11 +236,6 @@ export const DEFAULT_DASHBOARD_TILES: BadgeItemKey[] = [
   "sessions_week",
   "cost_month",
 ];
-
-// Cooldown baseline (°C, ≈ room temperature) used when neither an explicit
-// cooldown_target_temp nor a captured ambient (session-start) temperature is
-// available — notably after a page reload, where the runtime ambient is lost.
-export const DEFAULT_COOLDOWN_TARGET = 25;
 
 // Read-only control chips shown in I5. Interactivity (callService) lands in I6.
 export const CONTROLS: Array<{ key: string; icon: string; labelKey: string }> =
@@ -298,6 +302,9 @@ export class SaunaCard extends LitElement {
   private _prevGraphPhase?: "heatup" | "cooldown" | null;
   // Open cooldown window, if any (set on shutdown after a session).
   private _cooldownAnchor?: CooldownAnchor;
+  // Once a pass has shown Off it stays Off (a warming room must not bring
+  // Cooling down back), and the recorder does not rebuild its window.
+  private _coolingLatch = new CoolingLatch();
   // Temperature the current/last session started from (≈ room temp), captured at
   // the off/idle → heating transition and reused as the cooldown baseline.
   private _sessionStartTemp?: number;
@@ -791,6 +798,9 @@ export class SaunaCard extends LitElement {
     );
     return {
       ...base,
+      cooling: this._coolingLatch.closed(s, this._passEnd(s))
+        ? false
+        : this._rawCooling(s, Date.now()),
       averages: this._averages.snapshot,
       lastSession: this._last.snapshot,
       timeDisplay: this._timeDisplay,
@@ -806,6 +816,24 @@ export class SaunaCard extends LitElement {
 
   private _tempUnit(): TempUnit {
     return hassTempUnit(this.hass);
+  }
+
+  /** When the current pass ended: what the power signals date, or what this
+   * card saw end, whichever is later. */
+  private _passEnd(s: SaunaState): number | undefined {
+    return passEndedAt(s.powerChangedAt, this._sessionStart.seenOffAt);
+  }
+
+  /** The cooling rule before the latch. */
+  private _rawCooling(s: SaunaState, now: number): boolean {
+    return isCooling(
+      s.status,
+      s.currentTemp,
+      this._cooldownTargetC(),
+      this._cooldownAnchor,
+      this._passEnd(s),
+      now,
+    );
   }
 
   /** cooldown_target_temp is configured in Home Assistant's unit; the cooldown
@@ -1223,6 +1251,7 @@ export class SaunaCard extends LitElement {
     this._heatup.reset();
     this._cooldown.reset();
     this._cooldownAnchor = undefined;
+    this._coolingLatch.reset();
     this._cooldownReconstructFor = undefined;
     this._reconstructGate.reset();
     this._startLookup = undefined;
@@ -1663,9 +1692,28 @@ export class SaunaCard extends LitElement {
     // session owns the view again) or it has run its course (back to baseline /
     // 24h cap). A momentary unavailability (!s) only skips sampling — it must
     // not discard an in-progress cooldown.
+    const poweredOn =
+      s?.status === "heating" || s?.status === "ready" || s?.status === "idle";
+    // An open window that belongs to an earlier pass (a tab that slept through
+    // a whole new session) or has aged out says nothing about the pass that
+    // ended last: drop it first, so the latch below judges that pass on its own
+    // terms. A window that closes because the sauna cooled is still seen open
+    // here, so the latch closes its own pass.
+    if (this._cooldownAnchor && s && !poweredOn) {
+      const end = this._passEnd(s);
+      const earlier =
+        end !== undefined &&
+        end > this._cooldownAnchor.startedAt + STALE_ANCHOR_MS;
+      if (earlier || now - this._cooldownAnchor.startedAt > COOLDOWN_MAX_MS) {
+        this._cooldownAnchor = undefined;
+        this._startLookup = undefined;
+      }
+    }
+    // Before the window closes below: the rule still sees the open window.
+    if (s) {
+      this._coolingLatch.observe(s, this._rawCooling(s, now), this._passEnd(s));
+    }
     if (this._cooldownAnchor && s) {
-      const poweredOn =
-        s.status === "heating" || s.status === "ready" || s.status === "idle";
       if (
         poweredOn ||
         isCooldownExpired(this._cooldownAnchor, s.currentTemp, now)
@@ -1754,7 +1802,15 @@ export class SaunaCard extends LitElement {
    * back to DEFAULT_COOLDOWN_TARGET when not explicitly configured.
    */
   private _maybeReconstructCooldown(s: SaunaState, now: number): void {
-    if (this._cooldownAnchor) return;
+    // A cooldown this card saw close (cooled, or aged out) is over: the
+    // recorder would find the same pass and open it again. A later pass end
+    // is a new pass, which the latch lets through.
+    if (
+      this._cooldownAnchor ||
+      this._coolingLatch.closed(s, this._passEnd(s))
+    ) {
+      return;
+    }
     // The conditions above already stop a retry by themselves (an anchor or a
     // powered-on sauna), so the gate only paces a failed lookup.
     if (!this._reconstructGate.mayAsk(now)) return;
@@ -1795,6 +1851,7 @@ export class SaunaCard extends LitElement {
           cur.deviceId !== s.deviceId ||
           cur.entities.power !== switchId ||
           this._cooldownAnchor ||
+          this._coolingLatch.closed(cur, this._passEnd(cur)) ||
           cur.status !== "off" ||
           cur.currentTemp === undefined ||
           cur.currentTemp <= target
@@ -2252,13 +2309,14 @@ export class SaunaCard extends LitElement {
         : "";
     // Remote-off cue: the status pill keeps its text (the sauna is off, so "off")
     // but its icon becomes a lock — a visual signal that reads without hover.
-    const icon = this._remoteBlocked(s) ? LOCK_ICON : STATUS_ICON[s.status];
+    const shown = displayStatus(s);
+    const icon = this._remoteBlocked(s) ? LOCK_ICON : STATUS_ICON[shown];
     const inner = html`<ha-icon icon=${icon}></ha-icon> ${this._t(
-        STATUS_KEY[s.status],
+        STATUS_KEY[shown],
       )}${eta}`;
     return this._readout(
       MI_TAG.span,
-      `badge status-${s.status}`,
+      `badge status-${shown}`,
       this._miId(s, "thermostat"),
       this._t("label.status"),
       inner,
@@ -3323,7 +3381,7 @@ export class SaunaCard extends LitElement {
     unit?: string,
   ): TemplateResult {
     const def = BADGE_ITEMS[key];
-    const cls = def.statusTinted ? `status-${s.status}` : "";
+    const cls = def.statusTinted ? `status-${displayStatus(s)}` : "";
     // Remote-off cue in compact: the status slot's icon becomes a lock.
     const icon =
       key === "status" && this._remoteBlocked(s) ? LOCK_ICON : def.icon(s);
@@ -3474,6 +3532,9 @@ export class SaunaCard extends LitElement {
     }
     .status-ready {
       color: var(--success-color, #43a047);
+    }
+    .status-cooling {
+      color: var(--info-color, #039be5);
     }
     .body {
       display: flex;
@@ -3985,8 +4046,12 @@ export class SaunaCard extends LitElement {
     .citem.status-ready {
       color: var(--success-color, #43a047);
     }
+    .citem.status-cooling {
+      color: var(--info-color, #039be5);
+    }
     .citem.status-heating .cval,
-    .citem.status-ready .cval {
+    .citem.status-ready .cval,
+    .citem.status-cooling .cval {
       color: inherit;
     }
     .cunit {

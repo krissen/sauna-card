@@ -366,6 +366,7 @@ describe("editor layout, locked", () => {
     "  show_label",
     "  label_position",
     "  scale",
+    "  cooldown_target_temp",
     "panel: Costs",
     "  cost_currency",
     "  show_cost_currency",

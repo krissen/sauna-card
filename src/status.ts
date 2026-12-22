@@ -17,16 +17,25 @@ import { timeEntityKey } from "./utils/time";
 import { formatClock } from "./utils/datetime";
 import { formatNumber } from "./utils/number-format";
 
-export const STATUS_ICON: Record<SaunaStatus, string> = {
+/** What the status shows: the sauna status, or "cooling" for an off sauna that
+ * is still above the cooldown limit. */
+export type DisplayStatus = SaunaStatus | "cooling";
+
+export const displayStatus = (s: SaunaState): DisplayStatus =>
+  s.cooling ? "cooling" : s.status;
+
+export const STATUS_ICON: Record<DisplayStatus, string> = {
   off: "mdi:power",
+  cooling: "mdi:snowflake",
   heating: "mdi:fire",
   ready: "mdi:check-circle",
   idle: "mdi:timer-sand-empty",
   unknown: "mdi:help-circle",
 };
 
-export const STATUS_KEY: Record<SaunaStatus, string> = {
+export const STATUS_KEY: Record<DisplayStatus, string> = {
   off: "state.off",
+  cooling: "state.cooling",
   heating: "state.heating",
   ready: "state.ready",
   idle: "state.idle",
@@ -463,9 +472,9 @@ function sessionsTotalValue(s: SaunaState): ItemValue | null {
 
 export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   status: {
-    icon: (s) => STATUS_ICON[s.status],
+    icon: (s) => STATUS_ICON[displayStatus(s)],
     labelKey: "label.status",
-    value: (s, tr) => ({ text: tr(STATUS_KEY[s.status]) }),
+    value: (s, tr) => ({ text: tr(STATUS_KEY[displayStatus(s)]) }),
     progress: heatProgress,
     statusTinted: true,
     entityKey: "thermostat",

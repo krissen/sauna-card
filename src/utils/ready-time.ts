@@ -73,6 +73,9 @@ export class SessionStartTracker {
   /** When the next lookup may start, counted from the last answer. */
   private _gate = new FetchGate(START_RETRY_MS);
   private _offSince?: number;
+  // The element saw a running session turn off, and when (dated like _offSince).
+  // Unlike _offSince it is not set by a first sighting that is already off.
+  private _seenOffAt?: number;
   // An off row has been seen for this entity, so an on edge can be a start.
   private _offSinceSeen = false;
   // The element has seen the current session running. A later on edge is then
@@ -110,8 +113,15 @@ export class SessionStartTracker {
     return this._offSince;
   }
 
+  /** When the element itself saw a running sauna turn off, for the pass that
+   * just ended; undefined while it runs, or when it only ever saw it off. */
+  get seenOffAt(): number | undefined {
+    return this._seenOffAt;
+  }
+
   /** Forget the start and the lookup (the element was re-pointed or removed). */
   reset(): void {
+    this._seenOffAt = undefined;
     this._passEnded = false;
     this._key = undefined;
     this._entityId = undefined;
@@ -145,6 +155,7 @@ export class SessionStartTracker {
       this._key = key;
       this._entityId = entityId;
       this._offSince = undefined;
+      this._seenOffAt = undefined;
       this._offSinceSeen = false;
       this._sessionSeen = false;
       this._lastOnSeenAt = undefined;
@@ -174,6 +185,7 @@ export class SessionStartTracker {
       }
       this._passEnded = false;
       this._offSince = undefined;
+      this._seenOffAt = undefined;
       // A start is only observed when the element watched this session begin:
       // it was off first. A first sighting may be mid-session, and a resume
       // after a short pause must not restart the forecast.
@@ -181,6 +193,9 @@ export class SessionStartTracker {
       this._sessionSeen = true;
       this._lastOnSeenAt = now;
     } else {
+      if (this._offSince === undefined && this._sessionSeen) {
+        this._seenOffAt = at;
+      }
       this._offSince ??= at;
       this._offSinceSeen = true;
       this._lastOffSeenAt = now;
