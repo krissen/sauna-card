@@ -297,9 +297,12 @@ export class SaunaCard extends LitElement {
   private _prevGraphPhase?: "heatup" | "cooldown" | null;
   // Open cooldown window, if any (set on shutdown after a session).
   private _cooldownAnchor?: CooldownAnchor;
-  // The window closed because the sauna cooled (or aged out): without it the
-  // fallback limit would call a sauna that cooled to a warm room "cooling" again.
-  private _cooldownDone = false;
+  // The window closed because the sauna cooled (or aged out), for the pass that
+  // ended at `endedAt`: without it the fallback limit would call a sauna that
+  // cooled to a warm room "cooling" again, and the recorder would find the pass
+  // and rebuild it. It holds for that pass only (see _cooldownClosed); a
+  // missing end holds until the sauna is next seen powered on.
+  private _closedPass?: { endedAt?: number };
   // Temperature the current/last session started from (≈ room temp), captured at
   // the off/idle → heating transition and reused as the cooldown baseline.
   private _sessionStartTemp?: number;
@@ -794,13 +797,13 @@ export class SaunaCard extends LitElement {
     return {
       ...base,
       cooling:
-        !this._cooldownDone &&
+        !this._cooldownClosed(s) &&
         isCooling(
           s.status,
           s.currentTemp,
           this._cooldownTargetC(),
           this._cooldownAnchor,
-          passEndedAt(s.powerChangedAt, this._sessionStart.seenOffAt),
+          this._passEnd(s),
           Date.now(),
         ),
       averages: this._averages.snapshot,
@@ -818,6 +821,24 @@ export class SaunaCard extends LitElement {
 
   private _tempUnit(): TempUnit {
     return hassTempUnit(this.hass);
+  }
+
+  /** When the current pass ended: what the power signals date, or what this
+   * card saw end, whichever is later. */
+  private _passEnd(s: SaunaState): number | undefined {
+    return passEndedAt(s.powerChangedAt, this._sessionStart.seenOffAt);
+  }
+
+  /** The cooldown of the current pass was seen to close. A later end is a new
+   * pass (a tab that slept through it never saw the power-on), which is not
+   * closed. */
+  private _cooldownClosed(s: SaunaState): boolean {
+    const closed = this._closedPass;
+    if (!closed) return false;
+    const end = this._passEnd(s);
+    return (
+      closed.endedAt === undefined || end === undefined || end <= closed.endedAt
+    );
   }
 
   /** cooldown_target_temp is configured in Home Assistant's unit; the cooldown
@@ -1235,7 +1256,7 @@ export class SaunaCard extends LitElement {
     this._heatup.reset();
     this._cooldown.reset();
     this._cooldownAnchor = undefined;
-    this._cooldownDone = false;
+    this._closedPass = undefined;
     this._cooldownReconstructFor = undefined;
     this._reconstructGate.reset();
     this._startLookup = undefined;
@@ -1678,14 +1699,16 @@ export class SaunaCard extends LitElement {
     // not discard an in-progress cooldown.
     const poweredOn =
       s?.status === "heating" || s?.status === "ready" || s?.status === "idle";
-    if (poweredOn) this._cooldownDone = false;
+    if (poweredOn) this._closedPass = undefined;
     if (this._cooldownAnchor && s) {
       if (
         poweredOn ||
         isCooldownExpired(this._cooldownAnchor, s.currentTemp, now)
       ) {
         this._cooldownAnchor = undefined;
-        this._cooldownDone = !poweredOn;
+        this._closedPass = poweredOn
+          ? undefined
+          : { endedAt: this._passEnd(s) };
         this._startLookup = undefined;
       }
     }
@@ -1772,7 +1795,7 @@ export class SaunaCard extends LitElement {
     // A cooldown this card saw close (cooled, or aged out) is over: the
     // recorder would find the same pass and open it again. Cleared when the
     // sauna is next powered on, and so for a pass the card did not watch.
-    if (this._cooldownAnchor || this._cooldownDone) return;
+    if (this._cooldownAnchor || this._cooldownClosed(s)) return;
     // The conditions above already stop a retry by themselves (an anchor or a
     // powered-on sauna), so the gate only paces a failed lookup.
     if (!this._reconstructGate.mayAsk(now)) return;
@@ -1813,7 +1836,7 @@ export class SaunaCard extends LitElement {
           cur.deviceId !== s.deviceId ||
           cur.entities.power !== switchId ||
           this._cooldownAnchor ||
-          this._cooldownDone ||
+          this._cooldownClosed(cur) ||
           cur.status !== "off" ||
           cur.currentTemp === undefined ||
           cur.currentTemp <= target

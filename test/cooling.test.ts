@@ -31,6 +31,7 @@ function makeHass(
   power: "on" | "off",
   temp: number,
   age: number | null = MIN,
+  changedAt?: number,
 ): Hass {
   const entities: Record<string, HassRegistryEntry> = {};
   for (const [id, [platform, translation_key]] of Object.entries(REG)) {
@@ -52,7 +53,11 @@ function makeHass(
         ...st("switch.power", power),
         ...(age === null
           ? {}
-          : { last_changed: new Date(Date.now() - age).toISOString() }),
+          : {
+              last_changed: new Date(
+                changedAt ?? Date.now() - age,
+              ).toISOString(),
+            }),
       },
       "sensor.temp": st("sensor.temp", String(temp)),
       "number.session_length": st("number.session_length", "40"),
@@ -61,6 +66,20 @@ function makeHass(
     devices: { [DEVICE]: { id: DEVICE, name: "Bastu" } },
     locale: { language: "en" },
   } as unknown as Hass;
+}
+
+// The switch's change time as the recorder keeps it: fixed within a pass, new
+// when the power flips (or `fresh`: a flip the card never saw).
+function changeClock(): (power: "on" | "off", fresh?: boolean) => number {
+  let last: string | undefined;
+  let at = 0;
+  return (power, fresh = false) => {
+    if (power !== last || fresh) {
+      last = power;
+      at = Date.now() - MIN;
+    }
+    return at;
+  };
 }
 
 const norm = (s: string | null | undefined): string =>
@@ -377,16 +396,19 @@ describe("cooling down status", () => {
   describe("the course of one cooldown", () => {
     const stateOf = (card: SaunaCard): { cooling?: boolean } =>
       (card as unknown as { _state(): { cooling?: boolean } })._state();
+    let clock = changeClock();
     const step = async (
       card: SaunaCard,
       power: "on" | "off",
       temp: number,
+      fresh = false,
     ): Promise<boolean | undefined> => {
-      card.hass = makeHass(power, temp);
+      card.hass = makeHass(power, temp, MIN, clock(power, fresh));
       await card.updateComplete;
       return stateOf(card).cooling;
     };
     const newCard = (): SaunaCard => {
+      clock = changeClock();
       const card = new SaunaCard();
       card.setConfig({ type: "custom:sauna-card" } as SaunaCardConfig);
       document.body.appendChild(card);
@@ -443,14 +465,16 @@ describe("cooling down status", () => {
       for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
       await card.updateComplete;
     };
+    let clock = changeClock();
     const step = async (
       card: SaunaCard,
       ws: Hass["callWS"] | undefined,
       power: "on" | "off",
       temp: number,
+      fresh = false,
     ): Promise<boolean | undefined> => {
       vi.setSystemTime(Date.now() + 10 * MIN);
-      const h = makeHass(power, temp);
+      const h = makeHass(power, temp, MIN, clock(power, fresh));
       if (ws) h.callWS = ws;
       card.hass = h;
       await card.updateComplete;
@@ -459,6 +483,7 @@ describe("cooling down status", () => {
         .cooling;
     };
     const newCard = (): SaunaCard => {
+      clock = changeClock();
       const card = new SaunaCard();
       card.setConfig({ type: "custom:sauna-card" } as SaunaCardConfig);
       document.body.appendChild(card);
@@ -483,6 +508,24 @@ describe("cooling down status", () => {
         await step(card, ws, "on", 30);
         expect(await step(card, ws, "off", 60)).toBe(true);
         expect(anchorOf(card)?.baselineTemp).toBe(30);
+      });
+    }
+
+    for (const withWs of [true, false]) {
+      it(`a tab that slept through the next pass shows it again (recorder ${withWs ? "answers" : "absent"})`, async () => {
+        const card = newCard();
+        const ws = withWs ? stub() : undefined;
+        await step(card, ws, "off", 28);
+        await step(card, ws, "on", 30);
+        await step(card, ws, "off", 60);
+        expect(await step(card, ws, "off", 27)).toBe(false);
+        // The power-on of the next pass is never seen; the sauna is off and
+        // hot again, with a later end.
+        expect(await step(card, ws, "off", 60, true)).toBe(true);
+        if (withWs) expect(anchorOf(card)?.baselineTemp).toBe(25);
+        // That pass closes in its turn, and stays closed.
+        expect(await step(card, ws, "off", 24)).toBe(false);
+        expect(await step(card, ws, "off", 24)).toBe(false);
       });
     }
 
