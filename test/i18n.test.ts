@@ -1,9 +1,37 @@
 import { describe, it, expect } from "vitest";
+import { IntlMessageFormat } from "intl-messageformat";
 import { t, detectLang, SUPPORTED_LOCALES, DEFAULT_LANG } from "../src/i18n";
 import en from "../src/locales/en.json";
-import sv from "../src/locales/sv.json";
-import fi from "../src/locales/fi.json";
-import de from "../src/locales/de.json";
+
+// Every shipped locale file, so a new language is checked without editing
+// this test.
+const ALL = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<{ default: Record<string, string> }>(
+      "../src/locales/*.json",
+      { eager: true },
+    ),
+  ).map(([path, mod]) => [path.match(/([\w-]+)\.json$/)![1], mod.default]),
+);
+
+/** The names of a message's {arguments}, plural and select included. */
+function argNames(msg: string, code: string): string[] {
+  const out = new Set<string>();
+  const walk = (nodes: unknown[]): void => {
+    for (const n of nodes as Array<Record<string, unknown>>) {
+      if (typeof n.value === "string" && n.type !== 0 && n.type !== 7) {
+        out.add(n.value);
+      }
+      for (const opt of Object.values(
+        (n.options ?? {}) as Record<string, { value: unknown[] }>,
+      )) {
+        walk(opt.value);
+      }
+    }
+  };
+  walk(new IntlMessageFormat(msg, code).getAst());
+  return [...out].sort();
+}
 
 describe("i18n / detectLang", () => {
   it("defaults to English", () => {
@@ -22,7 +50,8 @@ describe("i18n / detectLang", () => {
 
   it("falls back to the 2-letter prefix, then English", () => {
     expect(detectLang({ language: "de-DE" })).toBe("de");
-    expect(detectLang({ language: "pt-BR" })).toBe("en");
+    expect(detectLang({ language: "pt-BR" })).toBe("pt-BR");
+    expect(detectLang({ language: "vi-VN" })).toBe("en");
   });
 });
 
@@ -68,9 +97,20 @@ describe("i18n / t", () => {
 });
 
 describe("i18n / locale coverage", () => {
-  it("registers the four initial locales", () => {
-    expect(SUPPORTED_LOCALES).toEqual(["de", "en", "fi", "sv"]);
+  it("registers every locale file", () => {
+    expect(SUPPORTED_LOCALES).toEqual(Object.keys(ALL).sort());
+    expect(SUPPORTED_LOCALES).toContain("en");
     expect(DEFAULT_LANG).toBe("en");
+  });
+
+  it("every message parses in its locale and uses the English arguments", () => {
+    for (const [code, data] of Object.entries(ALL)) {
+      for (const [key, value] of Object.entries(data)) {
+        expect(argNames(value, code), `${code}.${key}`).toEqual(
+          argNames((en as Record<string, string>)[key] ?? value, "en"),
+        );
+      }
+    }
   });
 
   it("locales contain only known keys (missing keys fall back to English)", () => {
@@ -80,7 +120,7 @@ describe("i18n / locale coverage", () => {
     // signal drift from the English source.
     const enKeys = Object.keys(en);
     const enSet = new Set(enKeys);
-    for (const [code, data] of Object.entries({ sv, fi, de })) {
+    for (const [code, data] of Object.entries(ALL)) {
       const dataKeys = new Set(Object.keys(data));
       const unknown = [...dataKeys].filter((k) => !enSet.has(k));
       expect(unknown, `${code} has unknown/misspelled keys`).toEqual([]);
@@ -94,7 +134,7 @@ describe("i18n / locale coverage", () => {
   });
 
   it("no locale has an empty string value", () => {
-    for (const [code, data] of Object.entries({ en, sv, fi, de })) {
+    for (const [code, data] of Object.entries(ALL)) {
       for (const [key, value] of Object.entries(data)) {
         expect(value, `${code}.${key}`).not.toBe("");
       }
@@ -104,7 +144,7 @@ describe("i18n / locale coverage", () => {
   it("no locale text uses an em or en dash", () => {
     // Text uses a colon, comma or period. The dash that stands for a missing
     // value is rendered by the card itself and is not stored here.
-    for (const [code, data] of Object.entries({ en, sv, fi, de })) {
+    for (const [code, data] of Object.entries(ALL)) {
       for (const [key, value] of Object.entries(data)) {
         expect(value, `${code}.${key}`).not.toMatch(/[—–]/);
       }
