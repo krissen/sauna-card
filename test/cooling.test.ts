@@ -309,6 +309,76 @@ describe("cooling down status", () => {
     }
   }
 
+  // Once a pass has shown Off it stays Off, whatever the room does after: the
+  // rule is a function of the temperature, so only a memory can hold it. A later
+  // pass end is a new pass.
+  for (const surface of ["header", "badge"] as Surface[]) {
+    const drive = (): ((
+      power: "on" | "off",
+      temp: number,
+      fresh?: boolean,
+    ) => Promise<string>) => {
+      const el = mountHost(surface);
+      const clock = changeClock();
+      return async (power, temp, fresh = false) => {
+        el.hass = makeHass(power, temp, MIN, clock(power, fresh));
+        await el.updateComplete;
+        const text = statusText(surface, el);
+        return text.includes(COOLING) ? "cooling" : "off";
+      };
+    };
+
+    it(`cooled below the limit, then the room warms past it, ${surface}`, async () => {
+      const step = drive();
+      expect(await step("off", 60)).toBe("cooling");
+      expect(await step("off", 24)).toBe("off");
+      expect(await step("off", 26)).toBe("off");
+      expect(await step("off", 40)).toBe("off");
+    });
+
+    it(`a sensor wobbling around the limit goes Off once, ${surface}`, async () => {
+      const step = drive();
+      const seen: string[] = [];
+      for (const t of [60, 30, 25.5, 24.8, 25.3, 24.9, 25.2]) {
+        seen.push(await step("off", t));
+      }
+      expect(seen).toEqual([
+        "cooling",
+        "cooling",
+        "cooling",
+        "off",
+        "off",
+        "off",
+        "off",
+      ]);
+    });
+
+    it(`first seen below the limit, then warming past it, ${surface}`, async () => {
+      const step = drive();
+      expect(await step("off", 24.8)).toBe("off");
+      expect(await step("off", 25.3)).toBe("off");
+    });
+
+    it(`a later pass end is a new pass, ${surface}`, async () => {
+      const step = drive();
+      expect(await step("off", 60)).toBe("cooling");
+      expect(await step("off", 24)).toBe("off");
+      expect(await step("off", 26)).toBe("off");
+      // The power-on of the next pass was slept through: off and hot again.
+      expect(await step("off", 60, true)).toBe("cooling");
+      expect(await step("off", 24)).toBe("off");
+      expect(await step("off", 26)).toBe("off");
+    });
+
+    it(`powering on opens the next pass, ${surface}`, async () => {
+      const step = drive();
+      await step("off", 60);
+      expect(await step("off", 24)).toBe("off");
+      await step("on", 30);
+      expect(await step("off", 60)).toBe("cooling");
+    });
+  }
+
   it("does not depend on the graph being shown", async () => {
     const card = new SaunaCard();
     card.setConfig({

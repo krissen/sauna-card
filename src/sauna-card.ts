@@ -44,6 +44,7 @@ import {
   type TempSample,
   type CooldownAnchor,
 } from "./graph-phase";
+import { CoolingLatch } from "./cooling-latch";
 import { fetchHistory, fetchLastSession } from "./utils/history";
 import { PassHistory } from "./utils/pass-history";
 import { FetchGate } from "./utils/fetch-gate";
@@ -297,12 +298,9 @@ export class SaunaCard extends LitElement {
   private _prevGraphPhase?: "heatup" | "cooldown" | null;
   // Open cooldown window, if any (set on shutdown after a session).
   private _cooldownAnchor?: CooldownAnchor;
-  // The window closed because the sauna cooled (or aged out), for the pass that
-  // ended at `endedAt`: without it the fallback limit would call a sauna that
-  // cooled to a warm room "cooling" again, and the recorder would find the pass
-  // and rebuild it. It holds for that pass only (see _cooldownClosed); a
-  // missing end holds until the sauna is next seen powered on.
-  private _closedPass?: { endedAt?: number };
+  // Once a pass has shown Off it stays Off (a warming room must not bring
+  // Cooling down back), and the recorder does not rebuild its window.
+  private _coolingLatch = new CoolingLatch();
   // Temperature the current/last session started from (≈ room temp), captured at
   // the off/idle → heating transition and reused as the cooldown baseline.
   private _sessionStartTemp?: number;
@@ -796,16 +794,9 @@ export class SaunaCard extends LitElement {
     );
     return {
       ...base,
-      cooling:
-        !this._cooldownClosed(s) &&
-        isCooling(
-          s.status,
-          s.currentTemp,
-          this._cooldownTargetC(),
-          this._cooldownAnchor,
-          this._passEnd(s),
-          Date.now(),
-        ),
+      cooling: this._coolingLatch.closed(this._passEnd(s))
+        ? false
+        : this._rawCooling(s, Date.now()),
       averages: this._averages.snapshot,
       lastSession: this._last.snapshot,
       timeDisplay: this._timeDisplay,
@@ -829,15 +820,15 @@ export class SaunaCard extends LitElement {
     return passEndedAt(s.powerChangedAt, this._sessionStart.seenOffAt);
   }
 
-  /** The cooldown of the current pass was seen to close. A later end is a new
-   * pass (a tab that slept through it never saw the power-on), which is not
-   * closed. */
-  private _cooldownClosed(s: SaunaState): boolean {
-    const closed = this._closedPass;
-    if (!closed) return false;
-    const end = this._passEnd(s);
-    return (
-      closed.endedAt === undefined || end === undefined || end <= closed.endedAt
+  /** The cooling rule before the latch. */
+  private _rawCooling(s: SaunaState, now: number): boolean {
+    return isCooling(
+      s.status,
+      s.currentTemp,
+      this._cooldownTargetC(),
+      this._cooldownAnchor,
+      this._passEnd(s),
+      now,
     );
   }
 
@@ -1256,7 +1247,7 @@ export class SaunaCard extends LitElement {
     this._heatup.reset();
     this._cooldown.reset();
     this._cooldownAnchor = undefined;
-    this._closedPass = undefined;
+    this._coolingLatch.reset();
     this._cooldownReconstructFor = undefined;
     this._reconstructGate.reset();
     this._startLookup = undefined;
@@ -1699,14 +1690,21 @@ export class SaunaCard extends LitElement {
     // not discard an in-progress cooldown.
     const poweredOn =
       s?.status === "heating" || s?.status === "ready" || s?.status === "idle";
-    if (poweredOn) this._closedPass = undefined;
+    // Before the window closes below: the rule still sees the open window.
+    if (s) {
+      this._coolingLatch.observe(
+        s.status,
+        s.currentTemp,
+        this._rawCooling(s, now),
+        this._passEnd(s),
+      );
+    }
     if (this._cooldownAnchor && s) {
       if (
         poweredOn ||
         isCooldownExpired(this._cooldownAnchor, s.currentTemp, now)
       ) {
         this._cooldownAnchor = undefined;
-        if (!poweredOn) this._closedPass = { endedAt: this._passEnd(s) };
         this._startLookup = undefined;
       }
     }
@@ -1793,7 +1791,9 @@ export class SaunaCard extends LitElement {
     // A cooldown this card saw close (cooled, or aged out) is over: the
     // recorder would find the same pass and open it again. Cleared when the
     // sauna is next powered on, and so for a pass the card did not watch.
-    if (this._cooldownAnchor || this._cooldownClosed(s)) return;
+    if (this._cooldownAnchor || this._coolingLatch.closed(this._passEnd(s))) {
+      return;
+    }
     // The conditions above already stop a retry by themselves (an anchor or a
     // powered-on sauna), so the gate only paces a failed lookup.
     if (!this._reconstructGate.mayAsk(now)) return;
@@ -1834,7 +1834,7 @@ export class SaunaCard extends LitElement {
           cur.deviceId !== s.deviceId ||
           cur.entities.power !== switchId ||
           this._cooldownAnchor ||
-          this._cooldownClosed(cur) ||
+          this._coolingLatch.closed(this._passEnd(cur)) ||
           cur.status !== "off" ||
           cur.currentTemp === undefined ||
           cur.currentTemp <= target

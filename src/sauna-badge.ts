@@ -23,6 +23,7 @@ import type {
 } from "./types";
 import { pickIntegration } from "./adapter-registry";
 import { isCooling, passEndedAt } from "./graph-phase";
+import { CoolingLatch } from "./cooling-latch";
 import { hassTempUnit, toCelsius } from "./utils/temperature";
 import {
   STATUS_ICON,
@@ -165,6 +166,8 @@ export class SaunaBadge extends LitElement {
   // Session start for the shared ready-time estimate: looked up from history
   // only while an item that needs it is shown, once per session.
   private _sessionStart = new SessionStartTracker(() => this.requestUpdate());
+  // Once a pass has shown Off it stays Off, as on the card.
+  private _coolingLatch = new CoolingLatch();
 
   // Cost readouts: the chosen sensors plus, for periods without one, the
   // total's recorder statistics. Disposed on disconnect, made anew on reconnect
@@ -417,6 +420,7 @@ export class SaunaBadge extends LitElement {
    * here. */
   private _resetDeviceState(): void {
     this._sessionStart.reset();
+    this._coolingLatch.reset();
   }
 
   /** The one place that restarts it: advance the latch from the raw state and
@@ -462,6 +466,12 @@ export class SaunaBadge extends LitElement {
       s.powerOn,
       now,
       s.powerChangedAt,
+    );
+    this._coolingLatch.observe(
+      s.status,
+      s.currentTemp,
+      this._rawCooling(s, now),
+      this._passEnd(s),
     );
     // Only an item that shows time-to-ready needs the start, and only while
     // the sauna heats: one history call per session, never per update.
@@ -693,6 +703,23 @@ export class SaunaBadge extends LitElement {
     return state;
   }
 
+  /** When the current pass ended (see passEndedAt). */
+  private _passEnd(s: SaunaState): number | undefined {
+    return passEndedAt(s.powerChangedAt, this._sessionStart.seenOffAt);
+  }
+
+  /** The cooling rule before the latch; the badge has no cooldown window. */
+  private _rawCooling(s: SaunaState, now: number): boolean {
+    return isCooling(
+      s.status,
+      s.currentTemp,
+      this._cooldownTargetC(),
+      undefined,
+      this._passEnd(s),
+      now,
+    );
+  }
+
   /** cooldown_target_temp is in Home Assistant's unit; the limit is °C. */
   private _cooldownTargetC(): number | undefined {
     const v = this._config.cooldown_target_temp;
@@ -718,14 +745,9 @@ export class SaunaBadge extends LitElement {
     );
     return {
       ...base,
-      cooling: isCooling(
-        s.status,
-        s.currentTemp,
-        this._cooldownTargetC(),
-        undefined,
-        passEndedAt(s.powerChangedAt, this._sessionStart.seenOffAt),
-        Date.now(),
-      ),
+      cooling: this._coolingLatch.closed(this._passEnd(s))
+        ? false
+        : this._rawCooling(s, Date.now()),
       averages: this._averages.snapshot,
       lastSession: this._last.snapshot,
       timeDisplay: timeDisplay(this.hass, this._lang),
