@@ -10,7 +10,6 @@ import type {
   Hass,
   HassEntityState,
   HassRegistryEntry,
-  SaunaBadgeConfig,
   SaunaCardConfig,
 } from "../src/types";
 
@@ -101,6 +100,42 @@ const COOLING = "Cooling down";
 // card), and an open window whose baseline is the session's own 30.
 const LIMIT: Record<Limit, number> = { config: 40, default: 25, anchor: 30 };
 
+type Host = SaunaCard | SaunaBadge;
+
+// A card or a badge showing the status, mounted and waiting for its hass. The
+// "tile" surface is a card whose only tile is the status.
+function mountHost(surface: Surface, cfg: Record<string, unknown> = {}): Host {
+  const el: Host = surface === "badge" ? new SaunaBadge() : new SaunaCard();
+  el.setConfig(
+    (surface === "badge"
+      ? {
+          type: "custom:sauna-badge",
+          content: "single",
+          single_item: "status",
+          ...cfg,
+        }
+      : {
+          type: "custom:sauna-card",
+          ...(surface === "tile" ? { dashboard_tiles: ["status"] } : {}),
+          ...cfg,
+        }) as never,
+  );
+  document.body.appendChild(el);
+  mounted.push(el);
+  return el;
+}
+
+// What the surface says about the status.
+function statusText(surface: Surface, el: Host): string {
+  const root = el.shadowRoot!;
+  return norm(
+    (surface === "badge"
+      ? root
+      : root.querySelector(surface === "tile" ? ".tiles" : ".badge")
+    )?.textContent,
+  );
+}
+
 async function read(
   surface: Surface,
   limit: Limit,
@@ -108,45 +143,19 @@ async function read(
   temp: number,
   age: number | null = MIN,
 ): Promise<string> {
-  const h = makeHass(power, temp, age);
-  const cfg = limit === "config" ? { cooldown_target_temp: 40 } : {};
-  if (surface === "badge") {
-    const el = new SaunaBadge();
-    el.setConfig({
-      type: "custom:sauna-badge",
-      content: "single",
-      single_item: "status",
-      ...cfg,
-    } as SaunaBadgeConfig);
-    document.body.appendChild(el);
-    mounted.push(el);
-    el.hass = h;
-    await el.updateComplete;
-    return norm(el.shadowRoot!.textContent);
-  }
-  const card = new SaunaCard();
-  card.setConfig({
-    type: "custom:sauna-card",
-    ...(surface === "tile" ? { dashboard_tiles: ["status"] } : {}),
-    ...cfg,
-  } as SaunaCardConfig);
+  const el = mountHost(
+    surface,
+    limit === "config" ? { cooldown_target_temp: 40 } : {},
+  );
   if (limit === "anchor") {
-    (card as unknown as { _cooldownAnchor: unknown })._cooldownAnchor = {
+    (el as unknown as { _cooldownAnchor: unknown })._cooldownAnchor = {
       startedAt: Date.now(),
       baselineTemp: LIMIT.anchor,
     };
   }
-  document.body.appendChild(card);
-  mounted.push(card);
-  card.hass = h;
-  await card.updateComplete;
-  const root = card.shadowRoot!;
-  return norm(
-    (surface === "tile"
-      ? root.querySelector(".tiles")
-      : root.querySelector(".badge")
-    )?.textContent,
-  );
+  el.hass = makeHass(power, temp, age);
+  await el.updateComplete;
+  return statusText(surface, el);
 }
 
 describe("cooling down status", () => {
@@ -228,29 +237,10 @@ describe("cooling down status", () => {
         } else {
           delete h.states["switch.power"].last_changed;
         }
-        const el =
-          surface === "badge"
-            ? new SaunaBadge()
-            : (new SaunaCard() as unknown as SaunaBadge);
-        el.setConfig(
-          surface === "badge"
-            ? ({
-                type: "custom:sauna-badge",
-                content: "single",
-                single_item: "status",
-              } as SaunaBadgeConfig)
-            : ({ type: "custom:sauna-card" } as never),
-        );
-        document.body.appendChild(el);
-        mounted.push(el);
+        const el = mountHost(surface);
         el.hass = h;
         await el.updateComplete;
-        const text = norm(
-          surface === "badge"
-            ? el.shadowRoot!.textContent
-            : el.shadowRoot!.querySelector(".badge")?.textContent,
-        );
-        expect(text.includes(COOLING)).toBe(cooling);
+        expect(statusText(surface, el).includes(COOLING)).toBe(cooling);
       });
     }
   }
@@ -274,45 +264,20 @@ describe("cooling down status", () => {
       };
       return h;
     };
-    const mountOn = async (): Promise<SaunaBadge> => {
-      const el =
-        surface === "badge"
-          ? new SaunaBadge()
-          : (new SaunaCard() as unknown as SaunaBadge);
-      el.setConfig(
-        surface === "badge"
-          ? ({
-              type: "custom:sauna-badge",
-              content: "single",
-              single_item: "status",
-            } as SaunaBadgeConfig)
-          : ({ type: "custom:sauna-card" } as never),
-      );
-      document.body.appendChild(el);
-      mounted.push(el);
-      return el;
-    };
-    const textOf = (el: SaunaBadge): string =>
-      norm(
-        surface === "badge"
-          ? el.shadowRoot!.textContent
-          : el.shadowRoot!.querySelector(".badge")?.textContent,
-      );
-
     it(`power meter only, the draw stopped while watched, ${surface}`, async () => {
-      const el = await mountOn();
+      const el = mountHost(surface);
       el.hass = meter(6000);
       await el.updateComplete;
       el.hass = meter(0);
       await el.updateComplete;
-      expect(textOf(el)).toContain(COOLING);
+      expect(statusText(surface, el)).toContain(COOLING);
     });
 
     it(`power meter only, first seen with no draw, ${surface}`, async () => {
-      const el = await mountOn();
+      const el = mountHost(surface);
       el.hass = meter(0);
       await el.updateComplete;
-      const text = textOf(el);
+      const text = statusText(surface, el);
       expect(text).not.toContain(COOLING);
       expect(text).toContain("Off");
     });
@@ -334,29 +299,10 @@ describe("cooling down status", () => {
           };
           h.states["sensor.temp"].attributes = { unit_of_measurement: "°F" };
           const cfg = limit === "config" ? { cooldown_target_temp: 77 } : {};
-          const el =
-            surface === "badge"
-              ? new SaunaBadge()
-              : (new SaunaCard() as unknown as SaunaBadge);
-          el.setConfig(
-            surface === "badge"
-              ? ({
-                  type: "custom:sauna-badge",
-                  content: "single",
-                  single_item: "status",
-                  ...cfg,
-                } as SaunaBadgeConfig)
-              : ({ type: "custom:sauna-card", ...cfg } as never),
-          );
-          document.body.appendChild(el);
-          mounted.push(el);
+          const el = mountHost(surface, cfg);
           el.hass = h;
           await el.updateComplete;
-          const text = norm(
-            surface === "badge"
-              ? el.shadowRoot!.textContent
-              : el.shadowRoot!.querySelector(".badge")?.textContent,
-          );
+          const text = statusText(surface, el);
           expect(text.includes(COOLING)).toBe(cooling);
         });
       }
