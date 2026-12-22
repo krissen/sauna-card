@@ -279,50 +279,122 @@ describe("LastSessionController", () => {
       expect(got.end).toBe(next);
     });
 
-    // The recorder has neither the start nor the end of the short cycle.
-    for (const [when, agoMin] of [
-      ["while the cost is shown", 40],
-      ["before the cost is shown", 3],
-    ] as const) {
-      it(`remembers a start the history never got, ${when}`, async () => {
-        let clock = Date.now();
-        vi.spyOn(Date, "now").mockImplementation(() => clock);
-        const off = clock - min(agoMin);
-        const on = off - min(30);
-        const next = off + min(2);
-        const ws = lastWS({
-          history: [row("on", on), row("off", off)],
-          change: 12,
-        });
-        const c = new LastSessionController(() => {});
-        const step = (state: string, changed: number): void => {
-          const hass = makeHass(ws.callWS, off);
-          Object.assign(hass.states[HEAT], {
-            state,
-            last_changed: new Date(changed).toISOString(),
+    // The window ends at the first start after the session, whatever follows,
+    // whenever it happens, and however much of it the recorder has written.
+    for (const cycles of [1, 2, 3]) {
+      for (const [when, agoMin] of [
+        ["while the cost is shown", 40],
+        ["before the cost is shown", 7],
+      ] as const) {
+        for (let written = 0; written <= cycles; written++) {
+          it(`${cycles} short cycles, ${written} in the history, ${when}`, async () => {
+            let clock = Date.now() - min(agoMin);
+            vi.spyOn(Date, "now").mockImplementation(() => clock);
+            const off = clock;
+            const on = off - min(30);
+            // A gap of up to five minutes is the same session.
+            const first = off + min(agoMin === 7 ? 5.5 : 10);
+            const history = [row("on", on), row("off", off)];
+            const ws = lastWS({ history, change: 12 });
+            const c = new LastSessionController(() => {});
+            const step = async (state: string, at: number, wait = true) => {
+              clock = Math.max(clock, at);
+              const hass = makeHass(ws.callWS, off);
+              Object.assign(hass.states[HEAT], {
+                state,
+                last_changed: new Date(at).toISOString(),
+              });
+              c.sync(hass, stateWith(), new Set(["cost"] as const), {
+                lang: "en",
+                cost: { entities: { total: COST } },
+              });
+              if (wait) await flush();
+            };
+            await step("off", off);
+            if (agoMin === 40) {
+              clock += min(8);
+              await step("off", off);
+            }
+            let lastOff = off;
+            for (let i = 0; i < cycles; i++) {
+              const start = first + i * min(1);
+              lastOff = start + 5000;
+              if (i < written) {
+                history.push(row("on", start), row("off", lastOff));
+              }
+              await step("on", start, i % 2 === 0);
+              await step("off", lastOff);
+            }
+            clock += min(10);
+            await step("off", lastOff);
+            await step("off", lastOff);
+            const last = ws.calls
+              .filter((m) => m.type === "recorder/statistic_during_period")
+              .pop()!.fixed_period as { end_time: string };
+            expect(Date.parse(last.end_time)).toBe(first);
+            c.dispose();
+            vi.restoreAllMocks();
           });
-          // One sync per state: the answer has not come when it changes.
-          c.sync(hass, stateWith(), new Set(["cost"] as const), {
-            lang: "en",
-            cost: { entities: { total: COST } },
-          });
-        };
-        step("off", off);
-        await flush();
-        step("on", next);
-        step("off", next + 5000);
-        await flush();
-        clock += min(10);
-        step("off", next + 5000);
-        await flush();
-        const last = ws.calls
-          .filter((m) => m.type === "recorder/statistic_during_period")
-          .pop()!.fixed_period as { end_time: string };
-        expect(Date.parse(last.end_time)).toBe(next);
-        c.dispose();
-        vi.restoreAllMocks();
-      });
+        }
+      }
     }
+
+    it("forgets the starts of another sauna", async () => {
+      const off = Date.now() - min(40);
+      const ws = lastWS({
+        history: [row("on", off - min(30)), row("off", off)],
+        change: 12,
+      });
+      const c = new LastSessionController(() => {});
+      const step = async (deviceId: string, state: string): Promise<void> => {
+        const hass = makeHass(ws.callWS, off);
+        Object.assign(hass.states[HEAT], {
+          state,
+          last_changed: new Date(off + min(10)).toISOString(),
+        });
+        c.sync(hass, stateWith({ deviceId }), new Set(["cost"] as const), {
+          lang: "en",
+          cost: { entities: { total: COST } },
+        });
+        await flush();
+      };
+      await step("other", "on");
+      await step("shown", "off");
+      await step("shown", "off");
+      const last = ws.calls
+        .filter((m) => m.type === "recorder/statistic_during_period")
+        .pop()!.fixed_period as { end_time: string };
+      expect(Date.parse(last.end_time)).toBe(off + min(65));
+      c.dispose();
+    });
+
+    it("adds no settling to an approximate window while running", async () => {
+      const hour = Math.floor(Date.now() / HOUR) * HOUR - 5 * HOUR;
+      const ws = lastWS({ history: [], increaseHour: hour, change: 12 });
+      const hass = makeHass(ws.callWS, hour);
+      // Started within the hour the last session ended in.
+      Object.assign(hass.states[HEAT], {
+        state: "on",
+        last_changed: new Date(hour + min(50)).toISOString(),
+      });
+      const c = controller(
+        hass,
+        stateWith({
+          entities: {
+            heating: HEAT,
+            lastSessionDuration: DURATION,
+            records: COUNT,
+          },
+        }),
+        ["cost"],
+      );
+      for (let i = 0; i < 5; i++) await flush();
+      const asked = ws.calls.find(
+        (m) => m.type === "recorder/statistic_during_period",
+      )!.fixed_period as { end_time: string };
+      expect(Date.parse(asked.end_time)).toBe(hour + HOUR);
+      c.dispose();
+    });
 
     it("is not cut by the start of the session itself", async () => {
       let clock = Date.now();
