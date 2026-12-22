@@ -188,16 +188,155 @@ describe("LastSessionController", () => {
     expect(c.snapshot.end).toBe(off);
     expect(c.snapshot.approximate).toBe(false);
     expect(c.snapshot.cost).toEqual({ text: "12" });
-    // The cost statistic is asked over exactly the session window.
+    // The cost is read a little past the end, for a sensor that lags.
     const change = ws.calls.find(
       (m) => m.type === "recorder/statistic_during_period",
     )!;
     expect(change.fixed_period).toEqual({
       // Aligned to the recorder's five minutes, see statisticRequest.
       start_time: new Date(Math.floor(on / 300_000) * 300_000).toISOString(),
-      end_time: new Date(off).toISOString(),
+      end_time: new Date(off + min(65)).toISOString(),
     });
     c.dispose();
+  });
+
+  describe("the window the cost is read over", () => {
+    const FIVE = min(5);
+    const HOUR = min(60);
+    // Off at 18:08:38 after a start at 16:00:01, `ago` before now.
+    const pass = (ago: number) => {
+      const hour = Math.floor((Date.now() - ago) / HOUR) * HOUR;
+      return { on: hour + 1000, off: hour + min(128) + 38_000 };
+    };
+    const row = (s: string, t: number) => ({ s, lu: t / 1000 });
+    const asked = async (
+      history: { s: string; lu: number }[],
+      hassPatch?: { state: string; last_changed: string },
+    ): Promise<{ start: number; end: number; cost: unknown }> => {
+      const ws = lastWS({ history, change: 12 });
+      const hass = makeHass(ws.callWS, history[1].lu * 1000);
+      if (hassPatch) Object.assign(hass.states[HEAT], hassPatch);
+      const c = controller(
+        hass,
+        stateWith({
+          lastSessionDuration: (history[1].lu - history[0].lu) / 60,
+        }),
+        ["start", "end", "cost"],
+      );
+      await flush();
+      const fp = ws.calls.find(
+        (m) => m.type === "recorder/statistic_during_period",
+      )!.fixed_period as { start_time: string; end_time: string };
+      const cost = c.snapshot.cost;
+      c.dispose();
+      return {
+        start: Date.parse(fp.start_time),
+        end: Date.parse(fp.end_time),
+        cost,
+      };
+    };
+
+    it("leaves a lagging sensor 65 minutes, and shows the cost at once", async () => {
+      // Off ten minutes ago: shown already, although the window runs on.
+      const off = Date.now() - min(10);
+      const on = off - min(30);
+      const got = await asked([row("on", on), row("off", off)]);
+      expect(got.end).toBe(off + min(65));
+      expect(got.cost).toEqual({ text: "12" });
+    });
+
+    it("stops where the next completed session starts", async () => {
+      const { on, off } = pass(6 * HOUR);
+      const next = off + min(20);
+      const got = await asked([
+        row("on", on),
+        row("off", off),
+        // Too short to be the integration's session, but it uses energy.
+        row("on", next),
+        row("off", next + min(3)),
+      ]);
+      expect(got.end).toBe(next);
+    });
+
+    it("stops where the running session started", async () => {
+      const { on, off } = pass(6 * HOUR);
+      const next = off + min(20);
+      const got = await asked([
+        row("on", on),
+        row("off", off),
+        row("on", next),
+      ]);
+      expect(got.end).toBe(next);
+    });
+
+    it("stops at a running session the history does not have yet", async () => {
+      const { on, off } = pass(6 * HOUR);
+      const next = off + min(20);
+      const got = await asked([row("on", on), row("off", off)], {
+        state: "on",
+        last_changed: new Date(next).toISOString(),
+      });
+      expect(got.end).toBe(next);
+    });
+
+    it("starts at the full hour once the five minutes are purged", async () => {
+      // A tab left open: the session was read while its history was there.
+      let clock = Date.now();
+      vi.spyOn(Date, "now").mockImplementation(() => clock);
+      const on = pass(48 * HOUR).on + min(47);
+      const off = on + min(30);
+      const ws = lastWS({
+        history: [row("on", on), row("off", off)],
+        change: 12,
+      });
+      const hass = makeHass(ws.callWS, off);
+      const c = new LastSessionController(() => {});
+      const starts = async (): Promise<number> => {
+        for (let i = 0; i < 3; i++) {
+          c.sync(hass, stateWith(), new Set(["cost"] as const), {
+            lang: "en",
+            cost: { entities: { total: COST } },
+          });
+          await flush();
+        }
+        const last = ws.calls
+          .filter((m) => m.type === "recorder/statistic_during_period")
+          .pop()!.fixed_period as { start_time: string };
+        return Date.parse(last.start_time);
+      };
+      expect(await starts()).toBe(Math.floor(on / FIVE) * FIVE);
+      clock += 9 * 24 * HOUR;
+      expect(await starts()).toBe(Math.floor(on / HOUR) * HOUR);
+      expect(c.snapshot.cost).toEqual({ text: "12" });
+      c.dispose();
+      vi.restoreAllMocks();
+    });
+
+    it("covers full hours when only the counter's hour is known", async () => {
+      const hour = Math.floor(Date.now() / HOUR) * HOUR - 5 * HOUR;
+      const ws = lastWS({ history: [], increaseHour: hour, change: 12 });
+      const c = controller(
+        makeHass(ws.callWS, hour),
+        stateWith({
+          entities: {
+            heating: HEAT,
+            lastSessionDuration: DURATION,
+            records: COUNT,
+          },
+        }),
+        ["cost"],
+      );
+      for (let i = 0; i < 5; i++) await flush();
+      expect(
+        ws.calls.find((m) => m.type === "recorder/statistic_during_period")!
+          .fixed_period,
+      ).toEqual({
+        // Thirty minutes before the hour, from the full hour before it.
+        start_time: new Date(hour - HOUR).toISOString(),
+        end_time: new Date(hour + HOUR + min(65)).toISOString(),
+      });
+      c.dispose();
+    });
   });
 
   it("falls back to the hour of the counter's last increase", async () => {
@@ -1048,6 +1187,7 @@ describe("resolveLastSession", () => {
     end,
     costStart: end - len * 60_000,
     costEnd: end,
+    costReadyAt: end,
     approximate: false,
   });
   const facts = (over: Partial<LastSessionFacts>): LastSessionFacts => ({
@@ -1369,6 +1509,7 @@ describe("resolveLastSession: every combination", () => {
     end,
     costStart: end - len * 60_000,
     costEnd: end,
+    costReadyAt: end,
     approximate: false,
   });
 

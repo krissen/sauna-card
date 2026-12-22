@@ -158,6 +158,8 @@ export async function fetchLastSessionAnswer(
 export interface SwitchSessions {
   sessions: SwitchSession[];
   running: boolean;
+  /** When the still-open on-period began, while running. */
+  runningSince?: number;
 }
 
 /** A history answer: a value, nothing there, or a failed request. */
@@ -221,7 +223,14 @@ export async function fetchSessionsAnswer(
   }
   // A still-open on-period at the end of the window is not a completed session.
   return sessions.length
-    ? { status: "value", value: { sessions, running: prevOn } }
+    ? {
+        status: "value",
+        value: {
+          sessions,
+          running: prevOn,
+          ...(prevOn && onAt !== null ? { runningSince: onAt } : {}),
+        },
+      }
     : { status: "empty" };
 }
 
