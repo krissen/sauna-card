@@ -379,6 +379,22 @@ describe("cooling down status", () => {
     });
   }
 
+  for (const surface of ["header", "badge"] as Surface[]) {
+    it(`an undated pass stays Off until the sauna is powered on, ${surface}`, async () => {
+      const el = mountHost(surface);
+      const text = async (h: Hass): Promise<boolean> => {
+        el.hass = h;
+        await el.updateComplete;
+        return statusText(surface, el).includes(COOLING);
+      };
+      expect(await text(makeHass("off", 60, null))).toBe(false);
+      // A dated end alone does not open it: only a power-on does.
+      expect(await text(makeHass("off", 60, MIN))).toBe(false);
+      await text(makeHass("on", 30, MIN));
+      expect(await text(makeHass("off", 60, MIN))).toBe(true);
+    });
+  }
+
   it("does not depend on the graph being shown", async () => {
     const card = new SaunaCard();
     card.setConfig({
