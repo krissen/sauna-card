@@ -177,6 +177,10 @@ const UNAVAILABLE_STATES = new Set(["unavailable", "unknown", "none", ""]);
 // card warns that it was not confirmed.
 const PREHEAT_WAIT_MS = 30_000;
 
+// A pass end this much later than an open cooldown window's start belongs to a
+// later pass: the signals that date one shutdown land within minutes.
+const STALE_ANCHOR_MS = 15 * 60_000;
+
 /** What an empty row shows: another item, a dash, or nothing. */
 type EmptyOutcome =
   | { kind: "alternative"; key: BadgeItemKey }
@@ -1690,6 +1694,21 @@ export class SaunaCard extends LitElement {
     // not discard an in-progress cooldown.
     const poweredOn =
       s?.status === "heating" || s?.status === "ready" || s?.status === "idle";
+    // An open window that belongs to an earlier pass (a tab that slept through
+    // a whole new session) or has aged out says nothing about the pass that
+    // ended last: drop it first, so the latch below judges that pass on its own
+    // terms. A window that closes because the sauna cooled is still seen open
+    // here, so the latch closes its own pass.
+    if (this._cooldownAnchor && s && !poweredOn) {
+      const end = this._passEnd(s);
+      const earlier =
+        end !== undefined &&
+        end > this._cooldownAnchor.startedAt + STALE_ANCHOR_MS;
+      if (earlier || now - this._cooldownAnchor.startedAt > COOLDOWN_MAX_MS) {
+        this._cooldownAnchor = undefined;
+        this._startLookup = undefined;
+      }
+    }
     // Before the window closes below: the rule still sees the open window.
     if (s) {
       this._coolingLatch.observe(s, this._rawCooling(s, now), this._passEnd(s));

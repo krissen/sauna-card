@@ -590,6 +590,20 @@ describe("cooling down status", () => {
       });
     }
 
+    for (const gap of [2 * 60 * MIN, 25 * 60 * MIN]) {
+      it(`a tab that slept with a window open through the next pass shows it (${gap / 60 / MIN} h)`, async () => {
+        const card = newCard();
+        await step(card, undefined, "off", 28);
+        await step(card, undefined, "on", 30);
+        // The window opens, and the tab goes to sleep with it open.
+        expect(await step(card, undefined, "off", 60)).toBe(true);
+        // A whole new pass is missed; the sauna is off and hot, with a later end.
+        vi.setSystemTime(Date.now() + gap);
+        expect(await step(card, undefined, "off", 60, true)).toBe(true);
+        expect(await step(card, undefined, "off", 24)).toBe(false);
+      });
+    }
+
     it("asks the recorder nothing once the window has closed", async () => {
       const card = newCard();
       let asked = 0;
