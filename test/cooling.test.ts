@@ -318,6 +318,51 @@ describe("cooling down status", () => {
     });
   }
 
+  // Home Assistant in °F: the limit (77 °F = 25 °C) is converted, and so is the
+  // sensor, which reports in °F. 76 °F is 24.4 °C, 78 °F is 25.6 °C.
+  for (const surface of ["header", "badge"] as Surface[]) {
+    for (const [name, temp, cooling] of [
+      ["above", 78, true],
+      ["at", 77, false],
+      ["below", 76, false],
+    ] as const) {
+      for (const limit of ["config", "default"] as const) {
+        it(`in °F, ${name} the ${limit} limit, ${surface}`, async () => {
+          const h = makeHass("off", temp);
+          (h as unknown as { config: unknown }).config = {
+            unit_system: { temperature: "°F" },
+          };
+          h.states["sensor.temp"].attributes = { unit_of_measurement: "°F" };
+          const cfg = limit === "config" ? { cooldown_target_temp: 77 } : {};
+          const el =
+            surface === "badge"
+              ? new SaunaBadge()
+              : (new SaunaCard() as unknown as SaunaBadge);
+          el.setConfig(
+            surface === "badge"
+              ? ({
+                  type: "custom:sauna-badge",
+                  content: "single",
+                  single_item: "status",
+                  ...cfg,
+                } as SaunaBadgeConfig)
+              : ({ type: "custom:sauna-card", ...cfg } as never),
+          );
+          document.body.appendChild(el);
+          mounted.push(el);
+          el.hass = h;
+          await el.updateComplete;
+          const text = norm(
+            surface === "badge"
+              ? el.shadowRoot!.textContent
+              : el.shadowRoot!.querySelector(".badge")?.textContent,
+          );
+          expect(text.includes(COOLING)).toBe(cooling);
+        });
+      }
+    }
+  }
+
   it("does not depend on the graph being shown", async () => {
     const card = new SaunaCard();
     card.setConfig({
