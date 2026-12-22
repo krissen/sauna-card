@@ -640,7 +640,8 @@ export interface SaunaState {
   nextSessionIso?: string;
   /** Whether the next-session entity answered: false when it is missing,
    * unavailable or hass is disconnected. `nextSessionIso` absent with this
-   * true means there is no schedule (an unset datetime reads "unknown"). */
+   * true means there is no schedule (an unset datetime reads "unknown", and a
+   * time that is only entered, not planned, is left out). */
   nextSessionKnown?: boolean;
   plannedStartIso?: string;
   preheatCalibrated?: boolean;
