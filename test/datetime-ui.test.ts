@@ -282,3 +282,71 @@ describe("the rendered times follow the user's settings", () => {
     });
   }
 });
+
+describe("a planned preheat says which day it is", () => {
+  const HOUR = 3600_000;
+  /** The naive form Home Assistant's own time zone (SERVER) gives. */
+  const naive = (t: number): string =>
+    new Intl.DateTimeFormat("sv", {
+      timeZone: SERVER,
+      dateStyle: "short",
+      timeStyle: "medium",
+    }).format(t);
+
+  for (const l of LOCALES) {
+    const withDate = (t: number): string =>
+      norm(`${date(l, t)} ${clock(l, t)}`);
+    const today = (t: number): string => norm(clock(l, t));
+    for (const [name, start, ready, startText, readyText] of [
+      ["today", T + HOUR, T + 3 * HOUR, today, today],
+      ["over midnight", T + HOUR, T + 26 * HOUR, today, withDate],
+      ["tomorrow", T + 24 * HOUR, T + 26 * HOUR, withDate, withDate],
+    ] as const) {
+      it(`${l.name}: ${name}`, async () => {
+        vi.useFakeTimers({ now: T, toFake: ["Date"] });
+        const hass = makeHass(l, statsWS());
+        for (const [id, key, state] of [
+          ["datetime.next", "next_session", naive(ready)],
+          ["sensor.start", "planned_start", new Date(start).toISOString()],
+        ]) {
+          hass.states[id] = { entity_id: id, state, attributes: {} };
+          hass.entities![id] = {
+            entity_id: id,
+            platform: "harvia_sauna",
+            translation_key: key,
+            device_id: "d1",
+          };
+        }
+        const card = new SaunaCard();
+        card.setConfig({
+          type: "custom:sauna-card",
+          show_preheat: true,
+          dashboard_tiles: ["planned_start"],
+        } as Partial<SaunaCardConfig>);
+        const badge = new SaunaBadge();
+        badge.setConfig({
+          type: "custom:sauna-badge",
+          content: "single",
+          single_item: "planned_start",
+        } as Partial<SaunaBadgeConfig>);
+        for (const el of [card, badge]) {
+          document.body.appendChild(el);
+          mounted.push(el);
+          el.hass = hass;
+          await settle(el);
+        }
+        const [readyBy, starts] = [
+          ...card.shadowRoot!.querySelectorAll(".preheat-info > span"),
+        ].map((el) => norm(el.textContent).replace(/^[^:]*: /, ""));
+        expect(readyBy).toBe(readyText(ready));
+        expect(starts).toBe(startText(start));
+        expect(
+          norm(card.shadowRoot!.querySelector(".tile .v")?.textContent),
+        ).toBe(startText(start));
+        expect(norm(badge.shadowRoot!.querySelector(".val")?.textContent)).toBe(
+          startText(start),
+        );
+      });
+    }
+  }
+});

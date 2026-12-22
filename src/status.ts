@@ -14,7 +14,7 @@ import { costEntityKey } from "./utils/costs";
 import { sessionEntityKey } from "./utils/sessions";
 import { energyEntityKey } from "./utils/energy";
 import { timeEntityKey } from "./utils/time";
-import { formatClock } from "./utils/datetime";
+import { formatClock, formatSessionTime } from "./utils/datetime";
 import { formatNumber } from "./utils/number-format";
 
 /** What the status shows: the sauna status, or "cooling" for an off sauna that
@@ -447,16 +447,19 @@ function timeItem(
   };
 }
 
-/** A short clock time from an ISO timestamp; null when absent or unparseable.
- * Formatted with the display settings folded into the state (the user's 12/24
- * hour choice and time zone). */
-function isoTimeVal(get: Get<string>): (s: SaunaState) => ItemValue | null {
+/** A time from an ISO timestamp; null when absent or unparseable. A clock time
+ * by default, or as `format` says, with the display settings folded into the
+ * state (the user's 12/24 hour choice and time zone). */
+function isoTimeVal(
+  get: Get<string>,
+  format = formatClock,
+): (s: SaunaState) => ItemValue | null {
   return (s) => {
     const iso = get(s);
     if (!iso) return null;
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return null;
-    return { text: formatClock(d.getTime(), s.timeDisplay ?? {}) };
+    return { text: format(d.getTime(), s.timeDisplay ?? {}) };
   };
 }
 
@@ -860,7 +863,8 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   planned_start: {
     icon: () => "mdi:clock-start",
     labelKey: "label.planned_start",
-    value: isoTimeVal((s) => s.plannedStartIso),
+    // With the date unless it is today: a preheat can be days ahead.
+    value: isoTimeVal((s) => s.plannedStartIso, formatSessionTime),
     entityKey: "plannedStart",
   },
   heater_power_actual: {

@@ -99,6 +99,7 @@ import {
   formatClock,
   formatLocale,
   formatSessionDate,
+  formatSessionTime,
   timeDisplay,
 } from "./utils/datetime";
 import { formatNumber, numberDisplay } from "./utils/number-format";
@@ -2420,12 +2421,10 @@ export class SaunaCard extends LitElement {
     const scheduledIso = scheduled ? s.nextSessionIso : undefined;
     const known = s.nextSessionKnown === true;
     const blocked = locked || pending !== undefined || !known;
+    // With the date unless it is today: a preheat can be days ahead.
     const fmt = (iso?: string): string => {
-      if (!iso) return "";
-      const d = new Date(iso);
-      return Number.isNaN(d.getTime())
-        ? ""
-        : formatClock(d.getTime(), this._timeDisplay);
+      const at = this._instantOf(iso);
+      return at === undefined ? "" : formatSessionTime(at, this._timeDisplay);
     };
     return html`<div class="preheat">
       <div class="preheat-head">
