@@ -22,7 +22,7 @@ import type {
   CustomTile,
 } from "./types";
 import { pickIntegration } from "./adapter-registry";
-import { isCooling } from "./graph-phase";
+import { isCooling, passEndedAt } from "./graph-phase";
 import { hassTempUnit, toCelsius } from "./utils/temperature";
 import {
   STATUS_ICON,
@@ -723,7 +723,7 @@ export class SaunaBadge extends LitElement {
         s.currentTemp,
         this._cooldownTargetC(),
         undefined,
-        s.powerChangedAt,
+        passEndedAt(s.powerChangedAt, this._sessionStart.seenOffAt),
         Date.now(),
       ),
       averages: this._averages.snapshot,

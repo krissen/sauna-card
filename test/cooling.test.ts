@@ -18,6 +18,7 @@ const DEVICE = "d1";
 const REG: Record<string, [string, string]> = {
   "switch.power": ["harvia_sauna", "power"],
   "sensor.temp": ["harvia_sauna", "current_temperature"],
+  "sensor.draw": ["harvia_sauna", "power"],
   "sensor.remaining": ["harvia_sauna", "remaining_time"],
   "number.session_length": ["harvia_sauna", "on_time"],
 };
@@ -233,6 +234,69 @@ describe("cooling down status", () => {
         expect(text.includes(COOLING)).toBe(cooling);
       });
     }
+  }
+
+  // A pass that only shows in the power meter: the switch has been off for
+  // days, and there is no heating or ready sensor, so no signal dates its end.
+  // Only an element that watched the draw stop can date it.
+  for (const surface of ["header", "badge"] as Surface[]) {
+    const meter = (draw: number): Hass => {
+      const h = makeHass("off", 80, 3 * MAX_AGE);
+      h.entities!["sensor.draw"] = {
+        entity_id: "sensor.draw",
+        platform: "harvia_sauna",
+        translation_key: "power",
+        device_id: DEVICE,
+      };
+      h.states["sensor.draw"] = {
+        entity_id: "sensor.draw",
+        state: String(draw),
+        attributes: { unit_of_measurement: "W" },
+      };
+      return h;
+    };
+    const mountOn = async (): Promise<SaunaBadge> => {
+      const el =
+        surface === "badge"
+          ? new SaunaBadge()
+          : (new SaunaCard() as unknown as SaunaBadge);
+      el.setConfig(
+        surface === "badge"
+          ? ({
+              type: "custom:sauna-badge",
+              content: "single",
+              single_item: "status",
+            } as SaunaBadgeConfig)
+          : ({ type: "custom:sauna-card" } as never),
+      );
+      document.body.appendChild(el);
+      mounted.push(el);
+      return el;
+    };
+    const textOf = (el: SaunaBadge): string =>
+      norm(
+        surface === "badge"
+          ? el.shadowRoot!.textContent
+          : el.shadowRoot!.querySelector(".badge")?.textContent,
+      );
+
+    it(`power meter only, the draw stopped while watched, ${surface}`, async () => {
+      const el = await mountOn();
+      el.hass = meter(6000);
+      await el.updateComplete;
+      el.hass = meter(0);
+      await el.updateComplete;
+      expect(textOf(el)).toContain(COOLING);
+    });
+
+    it(`power meter only, first seen with no draw, ${surface}`, async () => {
+      const el = await mountOn();
+      el.hass = meter(0);
+      await el.updateComplete;
+      const text = textOf(el);
+      expect(text).not.toContain(COOLING);
+      expect(text).toContain("Off");
+    });
   }
 
   it("does not depend on the graph being shown", async () => {

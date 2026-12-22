@@ -200,12 +200,24 @@ export function cooldownAnchorOnStop(
  * available, notably after a page reload. */
 export const DEFAULT_COOLDOWN_TARGET = 25;
 
+/** When the pass ended: the later of what the power signals date
+ * (SaunaState.powerChangedAt) and what the element saw itself, which also
+ * covers a pass that only shows in the power meter. Undefined when neither. */
+export function passEndedAt(
+  powerChangedAt: number | undefined,
+  seenOffAt: number | undefined,
+): number | undefined {
+  return powerChangedAt === undefined || seenOffAt === undefined
+    ? (powerChangedAt ?? seenOffAt)
+    : Math.max(powerChangedAt, seenOffAt);
+}
+
 /**
  * Whether an off sauna is still cooling down: off, above the limit the cooldown
  * graph uses, and within the window's 24h cap. The open window's baseline and
  * start win; without one (the badge, a reloaded card, no graph) the configured
  * target or the default stands in, as in the card's reconstruction, and the cap
- * counts from `offSince`, when the pass ended (SaunaState.powerChangedAt: the
+ * counts from `offSince`, when the pass ended (see passEndedAt: the
  * latest of the heating, ready and switch signals that went off, so a pass
  * started from the app counts too). A restart of Home Assistant resets the
  * signals' change time to the restart, which at worst keeps "cooling down" for
