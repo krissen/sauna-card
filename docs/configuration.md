@@ -27,11 +27,13 @@ The card and badge auto-detect the Harvia device, so most options are optional.
 | `controls` | `string` | `power+temp` | Interactive controls: `none`, `power`, or `power+temp`. See [Controls](#controls). |
 | `show_main` | `boolean` | `true` | Show the main area (temperature, target, progress bar or dial, graphs and every control). When `false` only the header and the selected tiles remain. No effect in `compact`. See [Statistics only](#statistics-only). |
 | `show_status` | `boolean` | `true` | Show the status badge in the header. No effect in `compact` (its status comes from `compact_slots`). Only the header badge: the `status` tile and the remote-off behaviour are unaffected. |
+| `show_title` | `boolean` | `true` | Show the title (the name) in the header. With `show_status: false` too, the whole header row is left out. No effect in `compact` (its name comes from `compact_slots`). |
 | `buttons` | `array` | *(all)* | Control chips to show: any of `power`, `light`, `fan`, `steamer`. Omit it to show every button the sauna has, including ones added later; an empty list shows none. The order in the list does not change the order on the card. The start button, temperature controls, presets and preheat are not affected. See [Controls](#controls). |
 | `show_presets` | `boolean` | `true` | Show preset chips when the thermostat exposes climate presets. No effect when the integration has no presets configured. See [Presets](#presets). |
 | `show_preheat` | `boolean` | `false` | Show the smart-preheat scheduling control. Requires the integration's preheat opt-in. See [Smart preheat](#smart-preheat). |
 | `remote_off_action` | `string` | `disable_start` | What the card does while the mapped "remote control allowed" entity is off (and the sauna is off, so a start is what's blocked). See [Remote-off action](#remote-off-action). |
-| `language` | `string` | *(HA locale)* | Locale override, one of the codes in [Localization](localization.md#provided-locales). |
+| `language` | `string` | *(HA locale)* | Language of the texts, one of the codes in [Localization](localization.md#provided-locales). |
+| `locale` | `string` | *(HA settings)* | How dates, times and numbers are written, as a locale tag such as `en-GB` or `sv-FI`. See [Date and number format](localization.md#date-and-number-format). |
 | `tap_more_info` | `boolean` | `true` | Tap a read-only value (tile, slot, the big temperature, the status badge) to open Home Assistant's more-info dialog for its entity. Interactive controls are unaffected. |
 | `show_heatup_graph` | `boolean` | `true` | Show the rising temperature curve in the main area while heating. |
 | `show_heatup_forecast` | `boolean` | `true` | Show the estimated ready time as a forecast on the heat-up graph. See [Temperature graph](#temperature-graph). |
@@ -250,7 +252,7 @@ The heater only accepts whole °C, so with Home Assistant in °F the target move
 
 ### Statistics only
 
-`show_main: false` keeps only the header (name and status badge) and the selected tiles. The big temperature, target, progress bar or dial, graphs, temperature stepper, presets, preheat control, chips, start button, door warning and start notices are all hidden, so `controls` does not also need to be `none`. It applies to `status-dashboard` and `thermostat-hero`; in `compact` it has no effect. A card without the main area keeps its layout when `remote_off_action` is `compact` or `compact_locked`, since it has no controls to lock. Set `show_status: false` as well to drop the status badge from the header, leaving only the name and the tiles.
+`show_main: false` keeps only the header (name and status badge) and the selected tiles. The big temperature, target, progress bar or dial, graphs, temperature stepper, presets, preheat control, chips, start button, door warning and start notices are all hidden, so `controls` does not also need to be `none`. It applies to `status-dashboard` and `thermostat-hero`; in `compact` it has no effect. A card without the main area keeps its layout when `remote_off_action` is `compact` or `compact_locked`, since it has no controls to lock. Set `show_status: false` as well to drop the status badge from the header, leaving only the name and the tiles, and `show_title: false` to drop the name too.
 
 ## Presets
 
@@ -306,7 +308,7 @@ defaults). A tidier alternative to hiding the whole card with a conditional card
 |------|------|---------|-------------|
 | `type` | `string` | **Required** | `custom:sauna-badge`. |
 | `name` | `string` | *(device name)* | Override label / aria text. |
-| `integration` · `device_id` · `language` | `string` | *(auto)* | As for the card. |
+| `integration` · `device_id` · `language` · `locale` | `string` | *(auto)* | As for the card. |
 | `content` | `string` | `primary` | `primary` (status + temperature), `row` (several values), or `single` (one value). |
 | `visual` | `string` | `chip` | `chip`, `icon`, `ring`, `ring_icon`, `ring_value`, or `value`. |
 | `single_item` | entry | `current_temp` | The value shown when `content: single` (an item key or a custom sensor). |

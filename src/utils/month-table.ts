@@ -9,6 +9,7 @@
 
 import type {
   CostEntities,
+  FormatLang,
   Hass,
   MonthTableColumn,
   MonthTablePeriod,
@@ -509,7 +510,7 @@ export class MonthTableController {
 export function monthCostOptions(
   hass: Hass | undefined,
   config: SaunaCardConfig,
-  lang: string,
+  lang: FormatLang,
   current = false,
   period: MonthTablePeriod = "month",
 ): CostFormatOptions {

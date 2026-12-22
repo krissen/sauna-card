@@ -7,6 +7,7 @@ import type {
   AverageKey,
   AveragePeriod,
   AverageSnapshot,
+  FormatLang,
   Hass,
 } from "../types";
 import {
@@ -88,7 +89,7 @@ export interface AverageSources {
 export interface AverageOptions {
   /** The card's period choice and language. */
   choice?: AveragePeriod;
-  lang: string;
+  lang: FormatLang;
   /** Cost display options, so the average cost reads like the cost items. */
   cost?: CostOptions;
 }

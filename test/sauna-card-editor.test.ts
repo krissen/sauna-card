@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { SaunaCardEditor } from "../src/sauna-card-editor";
+import { SaunaBadgeEditor } from "../src/sauna-badge-editor";
 import { SaunaCard } from "../src/sauna-card";
 import { t } from "../src/i18n";
 import { COST_KEYS } from "../src/utils/costs";
@@ -875,4 +876,103 @@ describe("sauna-card-editor month table options", () => {
       "energy",
     ]);
   });
+});
+
+describe("the header", () => {
+  for (const layout of ["status-dashboard", "thermostat-hero"] as const) {
+    for (const show_title of [undefined, true, false]) {
+      for (const show_status of [undefined, true, false]) {
+        it(`${layout}: title ${show_title}, status ${show_status}`, async () => {
+          const card = new SaunaCard();
+          card.setConfig({
+            type: "custom:sauna-card",
+            name: "Bastun",
+            layout,
+            show_title,
+            show_status,
+          });
+          card.hass = {
+            states: {
+              "climate.t": {
+                entity_id: "climate.t",
+                state: "off",
+                attributes: {},
+              },
+            },
+            entities: {
+              "climate.t": {
+                entity_id: "climate.t",
+                platform: "harvia_sauna",
+                translation_key: "thermostat",
+                device_id: "d1",
+              },
+            },
+            locale: { language: "en" },
+          } as unknown as Hass;
+          document.body.appendChild(card);
+          await card.updateComplete;
+          const $ = (q: string): Element | null =>
+            card.shadowRoot!.querySelector(q);
+          expect($("ha-card")).not.toBeNull();
+          expect($(".head .title")?.textContent).toBe(
+            show_title === false ? undefined : "Bastun",
+          );
+          expect($(".head .badge") !== null).toBe(show_status !== false);
+          expect($(".head") !== null).toBe(
+            show_title !== false || show_status !== false,
+          );
+          card.remove();
+        });
+      }
+    }
+  }
+
+  it("rejects a show_title that is not a boolean", () => {
+    expect(() =>
+      new SaunaCard().setConfig({
+        type: "custom:sauna-card",
+        show_title: "no",
+      }),
+    ).toThrow("show_title");
+  });
+});
+
+describe("language and region fields", () => {
+  for (const [name, Editor] of [
+    ["card", SaunaCardEditor],
+    ["badge", SaunaBadgeEditor],
+  ] as const) {
+    it(`${name}: stores a chosen locale and drops automatic and empty`, () => {
+      const editor = new Editor();
+      editor.setConfig({ type: `custom:sauna-${name}`, locale: "sv-AX" });
+      const inner = editor as unknown as {
+        _schema(): { name: string; selector: { select: never } }[];
+        _valueChanged(e: CustomEvent): void;
+      };
+      const select = inner._schema().find((f) => f.name === "locale")!.selector
+        .select as { custom_value: boolean; options: { value: string }[] };
+      expect(select.custom_value).toBe(true);
+      expect(select.options[0].value).toBe("auto");
+      // A tag from YAML that is not in the list is still offered.
+      expect(select.options.map((o) => o.value)).toContain("sv-AX");
+      const received: Record<string, unknown>[] = [];
+      editor.addEventListener("config-changed", (e) =>
+        received.push((e as CustomEvent).detail.config),
+      );
+      for (const [value, stored] of [
+        ["en-GB", "en-GB"],
+        ["auto", undefined],
+        ["fi-FI", "fi-FI"],
+        ["", undefined],
+      ]) {
+        inner._valueChanged(
+          new CustomEvent("value-changed", {
+            detail: { value: { locale: value } },
+          }),
+        );
+        expect(received.at(-1)!.locale).toBe(stored);
+        expect("locale" in received.at(-1)!).toBe(stored !== undefined);
+      }
+    });
+  }
 });

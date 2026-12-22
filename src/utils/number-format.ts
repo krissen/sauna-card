@@ -6,7 +6,7 @@
 // Only displayed numbers go through here. SVG coordinates and CSS values keep
 // the plain dot decimal, since they are not read by a person.
 
-import type { Hass, NumberDisplay } from "../types";
+import type { FormatLang, Hass, NumberDisplay } from "../types";
 import { formatLocale } from "./datetime";
 
 /** The Intl locale for a number format, by HA's rule. */
@@ -33,13 +33,15 @@ export function numberFormatLocale(locale: {
 /** Resolve the number display from hass and the card's language. */
 export function numberDisplay(
   hass: Hass | undefined,
-  lang: string,
+  lang: FormatLang,
 ): NumberDisplay {
   // "language" (and a missing format) means the card's language, with Home
   // Assistant's region when it is the same language. The other formats are
-  // explicit choices and apply whatever the language.
+  // explicit choices and apply whatever the language, except when a locale is
+  // chosen on the card: that is the more specific choice.
   const language = formatLocale(hass, lang);
-  const format = hass?.locale?.number_format;
+  const format =
+    typeof lang === "string" ? hass?.locale?.number_format : "language";
   const locale = numberFormatLocale({ language, number_format: format });
   return {
     // "system" resolves to the runtime's own locale name, so every formatter

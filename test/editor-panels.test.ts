@@ -210,13 +210,14 @@ describe("card editor panels by layout", () => {
       "Statistics",
       "Costs",
       "Own sensors",
+      "Language and region",
       "Advanced",
     ]);
     expect(
       panels(editor).map(
         (p) => (p as unknown as { expanded: boolean }).expanded,
       ),
-    ).toEqual([true, false, false, false, false, false, false]);
+    ).toEqual([true, ...Array(7).fill(false)]);
   });
 
   it("leaves out the graphs panel while the main area is hidden", async () => {
@@ -275,6 +276,7 @@ const CARD_LAYOUT = [
   "panel: Content",
   "  section: Dashboard tiles",
   "  show_tile_icons",
+  "  show_title",
   "  show_status",
   "  show_main",
   "  reset all",
@@ -307,8 +309,10 @@ const CARD_LAYOUT = [
   "  panel: Session counters",
   "  panel: Energy sensors",
   "  panel: Sauna time sensors",
-  "panel: Advanced",
+  "panel: Language and region",
   "  language",
+  "  locale",
+  "panel: Advanced",
   "  tap_more_info",
   "  show_version",
   "  debug",
@@ -328,6 +332,7 @@ describe("editor layout, locked", () => {
     const { editor } = await mount(SaunaCardEditor as never, CARD_CONFIGS[1]);
     const expected = without(CARD_LAYOUT, [
       "show_tile_icons",
+      "show_title",
       "show_status",
       "show_main",
       "table",
@@ -376,8 +381,10 @@ describe("editor layout, locked", () => {
     "  panel: Session counters",
     "  panel: Energy sensors",
     "  panel: Sauna time sensors",
-    "panel: Advanced",
+    "panel: Language and region",
     "  language",
+    "  locale",
+    "panel: Advanced",
     "  show_version",
     "  debug",
     "  version",

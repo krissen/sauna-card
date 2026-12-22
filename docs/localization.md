@@ -18,6 +18,18 @@ type: custom:sauna-card
 language: fi
 ```
 
+## Date and number format
+
+Dates, times and numbers follow your Home Assistant profile: its language, number format and time format. Set `locale` to write them another way on one card or badge, without changing its texts:
+
+```yaml
+type: custom:sauna-card
+language: en
+locale: en-GB
+```
+
+The locale then decides the date order, the month names, 12 or 24 hours, the decimal mark and the currency notation, also when your profile has a number or time format of its own. The time zone is still Home Assistant's, and a custom sensor tile is still formatted by Home Assistant. A tag the browser does not know is ignored. In the editor, both choices are under *Language and region*.
+
 ## Provided locales
 
 `cs`, `da`, `de`, `en`, `es`, `et`, `fi`, `fr`, `hu`, `it`, `ja`, `ko`, `nb`, `nl`, `pl`, `pt-BR`, `ru`, `sv`, `zh-Hans`. The languages other than Swedish, Finnish, English and German were translated with the Harvia integration's own wording as the base and have not been read by native speakers yet; corrections are very welcome. Missing keys in any locale fall back to English, so a partial translation is fine, and it just back-fills from `en.json`.
