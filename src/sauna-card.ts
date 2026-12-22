@@ -1706,9 +1706,7 @@ export class SaunaCard extends LitElement {
         isCooldownExpired(this._cooldownAnchor, s.currentTemp, now)
       ) {
         this._cooldownAnchor = undefined;
-        this._closedPass = poweredOn
-          ? undefined
-          : { endedAt: this._passEnd(s) };
+        if (!poweredOn) this._closedPass = { endedAt: this._passEnd(s) };
         this._startLookup = undefined;
       }
     }
