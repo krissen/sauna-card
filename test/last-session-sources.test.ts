@@ -208,7 +208,7 @@ describe("last session sources", () => {
       expect(costCall.fixed_period).toEqual({
         // Aligned to the recorder's five minutes, see statisticRequest.
         start_time: new Date(Math.floor(on / 300_000) * 300_000).toISOString(),
-        end_time: new Date(off).toISOString(),
+        end_time: new Date(off + 65 * 60_000).toISOString(),
       });
     });
   }

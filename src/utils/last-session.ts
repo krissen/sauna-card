@@ -79,6 +79,14 @@ const COST_MARGIN_MS = 6 * 60_000;
 
 const HOUR_MS = 3600_000;
 
+/**
+ * How long after the session a cost sensor may still book its last part: one
+ * recalculated every hour is up to an hour late, plus one statistics period.
+ * The heater is off by then, so nothing else is added unless a new session
+ * starts, and the window stops there.
+ */
+const COST_SETTLE_MS = HOUR_MS + 5 * 60_000;
+
 /** Slack for the coordinator's polling: the integration can end a few minutes
  * after the switch turns off. Also the shortest session the integration keeps
  * (SESSION_MIN_DURATION_SEC). */
@@ -145,7 +153,8 @@ const windowOf = (s: SwitchSession): SessionWindow => ({
   start: s.onTime,
   end: s.offTime,
   costStart: s.onTime,
-  costEnd: s.offTime,
+  costEnd: s.offTime + COST_SETTLE_MS,
+  costReadyAt: s.offTime + COST_MARGIN_MS,
   approximate: false,
 });
 
@@ -156,6 +165,9 @@ export interface SessionWindow {
   /** The window the cost is read over: it always covers the whole session. */
   costStart: number;
   costEnd: number;
+  /** When the cost can first be shown; it may still settle until costEnd,
+   * or until the next start (see _costEnd). */
+  costReadyAt: number;
   /** True when the times are derived from the counter, not the history. */
   approximate: boolean;
 }
@@ -230,7 +242,8 @@ export function resolveLastSession(f: LastSessionFacts): LastSessionPlan {
         start: end - length * 60_000,
         end,
         costStart: hour - length * 60_000,
-        costEnd: hour + HOUR_MS,
+        costEnd: hour + HOUR_MS + COST_SETTLE_MS,
+        costReadyAt: hour + HOUR_MS + COST_MARGIN_MS,
         approximate: true,
       },
       historyUsable: false,
@@ -292,6 +305,8 @@ export class LastSessionController {
   private _seq = 0;
   private _now = 0;
   private _costReady = false;
+  /** Every start of the shown sauna, from the history and as seen live. */
+  private _starts = new Set<number>();
   /** Set on dispose, so a late answer is dropped. */
   private _disposed = false;
   /** A history candidate waiting for its energy check. */
@@ -336,6 +351,8 @@ export class LastSessionController {
     this._opts = opts;
     this._now = now;
     this._trackIdentity(state);
+    const running = this._runningId();
+    if (running) this._starts.add(lastChangedAt(hass, running) ?? now);
     if (!visible.size) {
       this._tracker.sync(hass, "cost", undefined, now);
       this._snapshot = {};
@@ -346,7 +363,7 @@ export class LastSessionController {
     this._maybeFetchFallback();
     const w = this._window();
     // Only once the statistics can cover the session's end (see COST_MARGIN_MS).
-    this._costReady = w !== undefined && now >= w.costEnd + COST_MARGIN_MS;
+    this._costReady = w !== undefined && now >= w.costReadyAt;
     const costId = opts.cost?.entities?.total;
     this._tracker.sync(
       hass,
@@ -354,12 +371,48 @@ export class LastSessionController {
       w && this._costReady && visible.has("cost") && costId
         ? {
             statisticId: costId,
-            period: { fixed: { start: w.costStart, end: w.costEnd } },
+            period: {
+              fixed: { start: this._costStart(w), end: this._costEnd(w) },
+            },
           }
         : undefined,
       now,
     );
     this._recompute();
+  }
+
+  /** The power (or heating) entity, while it is on. */
+  private _runningId(): string | undefined {
+    const id = this._state?.entities.power ?? this._state?.entities.heating;
+    return id && this._hass?.states[id]?.state === "on" ? id : undefined;
+  }
+
+  /**
+   * The cost window ends at the first start after the session. The recorder
+   * writes with a delay, so the history asked right when a session starts or
+   * ends can miss it: a start seen live counts as well.
+   */
+  private _costEnd(w: SessionWindow): number {
+    const ended = w.costReadyAt - COST_MARGIN_MS;
+    // An approximate session ended somewhere in the hour before `ended`, so a
+    // start in that hour may be a later one: the hour is kept, not extended.
+    const from = w.approximate ? ended - HOUR_MS : ended;
+    const later = [...this._starts]
+      .filter((t) => t > from)
+      .map((t) => Math.max(t, ended));
+    return Math.min(w.costEnd, ...later);
+  }
+
+  /**
+   * Home Assistant purges the 5 minute statistics with the history. Only the
+   * hourly ones are left then, and a start inside an hour would drop the rest
+   * of that hour, so an old session is read from the full hour.
+   */
+  private _costStart(w: SessionWindow): number {
+    const purged = this._now - w.costStart > HISTORY_DAYS * 86_400_000;
+    return w.approximate || purged
+      ? Math.floor(w.costStart / HOUR_MS) * HOUR_MS
+      : w.costStart;
   }
 
   /** The shown sauna and the entities this controller reads. Values and
@@ -401,6 +454,7 @@ export class LastSessionController {
       this._fetchingIncrease = false;
       this._countSeen = undefined;
       this._increaseAt = undefined;
+      this._starts.clear();
       this._tracker.sync(this._hass, "cost", undefined, this._now);
     }
     this._identityKey = id;
@@ -518,6 +572,11 @@ export class LastSessionController {
       } else {
         this._historyKey = key;
         this._historyAnswered = true;
+        if (answer.status === "value") {
+          const { sessions, runningSince } = answer.value;
+          for (const one of sessions) this._starts.add(one.onTime);
+          if (runningSince !== undefined) this._starts.add(runningSince);
+        }
         // Only a session that can be the integration's last one is used; the
         // displayed length and energy are the integration's, so the times must
         // belong to the same session.
