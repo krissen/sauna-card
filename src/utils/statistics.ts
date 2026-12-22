@@ -39,6 +39,9 @@ export const STATISTIC_PERIODS = {
 
 export type StatisticPeriodKey = keyof typeof STATISTIC_PERIODS;
 
+/** The recorder's finest statistics resolution (StatisticsShortTerm.duration). */
+const SHORT_TERM_MS = 5 * 60_000;
+
 /**
  * The WebSocket message for one statistic's change over one period. Exported
  * so tests can pin the wire format.
@@ -60,7 +63,13 @@ export function statisticRequest(
         : "fixed" in period
           ? {
               fixed_period: {
-                start_time: new Date(period.fixed.start).toISOString(),
+                // Home Assistant rounds a start inside a period up to the next
+                // one: 16:00:01 drops the whole hour from 16:00, 16:07 the five
+                // minutes from 16:05. An aligned start keeps the first period.
+                start_time: new Date(
+                  Math.floor(period.fixed.start / SHORT_TERM_MS) *
+                    SHORT_TERM_MS,
+                ).toISOString(),
                 ...(period.fixed.end !== undefined
                   ? { end_time: new Date(period.fixed.end).toISOString() }
                   : {}),

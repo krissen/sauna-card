@@ -18,6 +18,27 @@ afterEach(() => {
 });
 
 describe("statisticRequest", () => {
+  for (const [start, sent] of [
+    ["16:00:00", "16:00:00"],
+    ["16:00:01", "16:00:00"],
+    ["16:04:59", "16:00:00"],
+    ["16:05:00", "16:05:00"],
+    ["16:07:30", "16:05:00"],
+    ["16:59:59", "16:55:00"],
+  ]) {
+    it(`sends a fixed start at ${start} as ${sent}`, () => {
+      const end = Date.parse("2026-12-21T18:08:38Z");
+      expect(
+        statisticRequest("sensor.cost_total", {
+          fixed: { start: Date.parse(`2026-12-21T${start}Z`), end },
+        }).fixed_period,
+      ).toEqual({
+        start_time: `2026-12-21T${sent}.000Z`,
+        end_time: "2026-12-21T18:08:38.000Z",
+      });
+    });
+  }
+
   it("asks for the change of one statistic over a calendar week", () => {
     expect(statisticRequest("sensor.cost_total", { calendar: "week" })).toEqual(
       {
