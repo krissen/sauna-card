@@ -1,8 +1,8 @@
 # Sauna visits and sauna time
 
-The card and the badge can show how many times the sauna was used and how long it ran, for a week, a month, a year, a rolling window or in total, when you give them sensors that count. The card reads them from your own sensors the same way it reads costs, and a total sensor is enough: the periods are read from its statistics.
+The card and the badge can show how many times the sauna was used and how long it ran, for a week, a month, a year, a rolling window or in total. For that they need sensors that count. A total sensor is enough: the card reads the periods from its statistics, the same way it does for costs.
 
-This page shows one way to build a set of sensors that counts visits and sauna time from an on/off entity you already have, such as a power switch or a heating binary sensor. The example values are placeholders, replace them with your own.
+This page shows one way to build a set of sensors that counts visits and sauna time from an on/off entity you already have, such as a power switch or a heating binary sensor. The example values are placeholders; replace them with your own.
 
 The sensors could well be built in other ways. If you have suggestions for improvements, I'd love to hear them: file an issue and show how you've set it up.
 
@@ -26,11 +26,13 @@ The helpers hold the state: the visit flag, the start and the last moment the sa
 
 A visit is open from the moment the sauna starts until it has been off for longer than the gap, timed by `timer.sauna_visit_gap`; the open flag is `input_boolean.sauna_visit_open` and the last sighting is stored in `input_datetime.sauna_last_on`.
 
-Every time the running copy becomes on or off, from any state, the automation reconciles: an on copy keeps a visit open, an off copy starts the gap timer for an open visit. Doing it twice changes nothing, so duplicate events are harmless.
+Every time the running copy becomes on or off, from any state, the automation checks the visit again. If the copy is on, the visit stays open; if it is off, the gap timer starts for an open visit. Doing it twice changes nothing.
 
 Every time the copy leaves on, and at shutdown while it is on, the moment is saved as the last time the sauna was seen on. That is always the end of a visit, so the counted time is the time the sauna is known to have run, never the downtime. A visit that ended during a downtime is counted up to the last sighting instead of being dropped.
 
-After a restart the state is reconciled only once the copy is on or off again, which a cloud integration may take a while to report. A visit survives an interruption shorter than the outage limit, such as a source that blinks or a slow restart, and an interruption longer than it becomes a new visit. After a crash there is no shutdown event, so the last sighting can be missing: an open visit may then be dropped or shortened, but it is never guessed longer than known, and a length that would come out negative is never counted.
+After a restart the check runs only once the copy is on or off again, which a cloud integration may take a while to report. An interruption shorter than the outage limit, such as a source that blinks or a slow restart, does not end the visit. After a longer one, a new visit begins.
+
+After a crash there is no shutdown event, so the last sighting can be missing. An open visit may then be dropped or shortened, but never made longer than what is known, and a negative length is never counted.
 
 ## 4. The sensors the card reads
 
@@ -353,8 +355,7 @@ The card does not guess a corrected number. In the statistics table the cell kee
 ## Good to know
 
 - **Statistics lag.** Home Assistant writes statistics every few minutes, so a period can trail the counters right after a visit. The card keeps asking in the background and catches up by itself.
-- **Restarts.** The helpers and an active gap timer are restored, so the counters survive a restart and a visit that spans one stays open. The state is reconciled once the running copy reports on or off again. A visit that ended while Home Assistant was down is counted up to the last sighting.
-- **Crashes.** Without a clean shutdown the last sighting is not saved. An open visit can then be dropped or shortened, never lengthened by a guess.
+- **Restarts and crashes.** The counters survive a restart, and a visit that spans one stays open. After a crash an open visit can be dropped or shortened. See [When a visit ends](#3-when-a-visit-ends).
 - **Missing is not zero.** An unavailable or unreadable sensor has no value, so the row follows your `empty` choice (see [When a tile has no value](configuration.md#when-a-tile-has-no-value)). A real zero, a week without a sauna, is shown as 0.
 - **The limits.** A visit shorter than the shortest visit is dropped, and an interruption shorter than the gap does not split a visit. Raise the gap if your heater pulses for longer, lower the shortest visit if you count quick warm-ups too.
 - **The energy figures** need no counter of their own: any energy sensor with statistics works.

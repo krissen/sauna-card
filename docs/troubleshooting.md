@@ -6,7 +6,7 @@ from [What to include when reporting a bug](#what-to-include-when-reporting-a-bu
 
 ## Before you report
 
-Most issues fall into a few categories, so work through these first:
+Try these first:
 
 1. **Check the running card version** and that it matches what the Marketplace (or HACS) shows (see
    [Checking the version and opening the browser console](#checking-the-version-and-opening-the-browser-console)).
@@ -68,7 +68,7 @@ the browser; an outdated cached bundle is the usual cause.
 
 ## Checking the version and opening the browser console
 
-The card prints its version to the **browser console** on load. The console is a built-in panel in every desktop browser that shows technical messages from the page, and you don't need to install anything.
+The card prints its version to the **browser console** on load. The console is built into every desktop browser and shows technical messages from the page.
 
 1. Open your dashboard with the card.
 2. Open the browser console:
@@ -88,7 +88,7 @@ the version; you can silence the banner with `show_version: false`.
 
 ### Enabling debug logging
 
-For a deeper trace, enable **debug logging**:
+For more detail, turn on **debug logging**:
 
 - **Visual editor:** edit the card, open the **Advanced** section, toggle
   **Debug logging** on.
@@ -102,7 +102,7 @@ mappings), and graph/session computation. See
 
 ## What to include when reporting a bug
 
-Including this up front lets us diagnose without rounds of back-and-forth:
+With this in the report, we don't have to come back and ask for it:
 
 1. **Card version (required)**: the running version from the console, not what the Marketplace (or HACS) shows. See [above](#checking-the-version-and-opening-the-browser-console).
 2. **Environment (required)**: Home Assistant Core version (Settings → About); the **source** you use (Harvia integration + its version, or *manual mapping*); and your browser / platform.
@@ -115,7 +115,7 @@ Including this up front lets us diagnose without rounds of back-and-forth:
 
 ## Is it a card issue or a setup issue?
 
-Many reports turn out to be the underlying entity/integration, not the card:
+Many problems turn out to be in the entity or the integration rather than in the card:
 
 | Symptom | Likely in |
 |---------|-----------|

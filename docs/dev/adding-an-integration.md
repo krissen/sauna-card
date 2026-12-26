@@ -26,7 +26,7 @@ interface SaunaAdapter {
 }
 ```
 
-`readState` returns a `SaunaState` (also in `src/types.ts`): a flat, normalized view: `status`, `currentTemp`, `targetTemp`, `humidity`, `remainingMinutes`, the `switches` map, an `entities` map, and so on. Only fill the fields your integration actually reports; the card renders whatever is present. Resolve entities by their **domain + translation key**, not by entity-id slug, because slugs are localized and unstable.
+`readState` returns a `SaunaState` (also in `src/types.ts`), a flat, normalized view with `status`, `currentTemp`, `targetTemp`, `humidity`, `remainingMinutes`, the `switches` map, an `entities` map, and so on. Only fill the fields your integration actually reports; the card renders whatever is present. Resolve entities by their **domain + translation key**, not by entity-id slug, because slugs are localized and unstable.
 
 **Reuse the shared state builder.** Once you have a `Record<string, string>` of
 logical key → entity_id, you usually don't need to assemble `SaunaState` by hand:
@@ -65,4 +65,4 @@ land in the right fields.
 
 ## Verify and submit
 
-Run `npm run test`, `npm run build`, `npm run typecheck` and `npm run lint`. Open a pull request labelled `adapter` / `new integration`, and say which sauna model and integration you tested against. If you can't fully test a model you don't own, say so: a reviewed best-effort adapter plus fixtures is still a great starting point.
+Run `npm run test`, `npm run build`, `npm run typecheck` and `npm run lint`. Open a pull request labelled `adapter` / `new integration`, and say which sauna model and integration you tested against. If you couldn't test on a real heater, say so. An adapter with fixtures is still a good start.

@@ -2,9 +2,7 @@
 
 > **Status: implemented** on `feature/heatup-cooldown-graph` (increments I-G1 to I-G6). Shipped as Option A (conditional region-swap) with both Stage A (live samples) and Stage B (recorder backfill). The two curves are independently toggleable (`show_heatup_graph` / `show_cooldown_graph`, both default on). This document is kept as the design record; the sections below describe the design as built.
 >
-> Known v1 limitation: the cooldown window is held in memory, so a page reload
-> mid-cooldown does not restore it (heatup does restore from the recorder). The
-> live cooldown curve and its recorder backfill within a session work fully.
+> When this was written, the cooldown window was lost on a page reload. It is now rebuilt from the recorder, like the heatup.
 
 ## 1. Goal & scope
 
@@ -109,7 +107,3 @@ New keys in all four `src/locales/{en,sv,fi,de}.json`, English as source/fallbac
 - Cooldown baseline: session-start temperature vs. room temperature.
 - Persist the "last cooldown" between sessions, or live-only?
 - Standalone views (option C) as a separate roadmap item if requested.
-
-## 8. Out of scope
-
-No product code now. This document is design / roadmap only.

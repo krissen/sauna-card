@@ -32,11 +32,8 @@ The locale then decides the date order, the month names, 12 or 24 hours, the dec
 
 ## Provided locales
 
-`cs`, `da`, `de`, `en`, `es`, `et`, `fi`, `fr`, `hu`, `it`, `ja`, `ko`, `nb`, `nl`, `pl`, `pt-BR`, `ru`, `sv`, `zh-Hans`. The languages other than Swedish, Finnish, English and German were translated with the Harvia integration's own wording as the base and have not been read by native speakers yet; corrections are very welcome. Missing keys in any locale fall back to English, so a partial translation is fine, and it just back-fills from `en.json`.
+`cs`, `da`, `de`, `en`, `es`, `et`, `fi`, `fr`, `hu`, `it`, `ja`, `ko`, `nb`, `nl`, `pl`, `pt-BR`, `ru`, `sv`, `zh-Hans`. The languages other than Swedish, Finnish, English and German were translated with the Harvia integration's own wording as the base and have not been read by native speakers yet; corrections are very welcome. Missing keys in any locale fall back to English, so a partial translation is fine.
 
 ## Adding a language
 
-Want to contribute a translation? You can translate only some keys (the rest
-back-fill from English), and it's one of the easiest ways to help. The full,
-step-by-step guide for contributors is in the developer docs:
-[Adding a language](dev/adding-a-language.md).
+Translations are very welcome, partial ones too. The step-by-step guide is in the developer docs: [Adding a language](dev/adding-a-language.md).

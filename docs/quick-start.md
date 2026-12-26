@@ -13,7 +13,7 @@
 1. Open a dashboard → **Edit** → **Add card** → search **Sauna**.
 2. The card auto-detects your heater. Pick a **layout** (status dashboard,
    thermostat dial, or compact).
-3. Tailor what it shows in the editor's content section: reorder tiles with drag or ▲▼, add values, or set the compact slots. Each layout keeps its own list, and **Reset** restores the defaults.
+3. Choose what it shows in the editor's content section: reorder tiles by drag or ▲▼, add values, or set the compact slots. Each layout keeps its own list, and **Reset** restores the defaults.
 
 ![card editor](screenshots/editor-card.png)
 
