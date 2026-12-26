@@ -49,7 +49,9 @@ curve, update the card; a hard refresh clears a stale cached bundle.
 
 ### The card says "Turning off…"
 
-The sauna has been turned off, but a signal from the heater still says it is running. The integration's `heat_on` sensor changes with the heater's next report, which can take a few minutes. The card shows **Off** once every signal agrees. Until then the sauna counts as on, and the button still turns it off. If the heater still reports heating after six minutes, the card shows it as on again: check the sauna, since it may not have turned off.
+The sauna has been turned off, but the heater hasn't confirmed it yet. That usually takes a few seconds: the card shows **Off** (or **Cooling down**) once the power switch is off and the heater draws no power. Until then the sauna counts as on, and the button still turns it off.
+
+With version 2.10.0 or older of the Harvia integration, or without a power reading, the card waits for the `heat_on` sensor instead. It changes with the heater's next report, which can take several minutes. If it still reports heating after six minutes, the card shows the sauna as on again: check the sauna, since it may not have turned off.
 
 ### "Ready in N min" / remaining time isn't shown
 

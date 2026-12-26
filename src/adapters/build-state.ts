@@ -91,6 +91,21 @@ function climateHeating(
   return action === "heating";
 }
 
+/** Changes closer together than this say nothing about their order: after a
+ * restart or a reconnect every entity gets a new last_changed at once. */
+const ORDER_MARGIN_MS = 5000;
+
+/** Whether entity `a` last changed clearly later than entity `b`. */
+function changedAfter(
+  hass: Hass,
+  a: string | undefined,
+  b: string | undefined,
+): boolean {
+  const at = (id: string | undefined) =>
+    id === undefined ? NaN : Date.parse(hass.states[id]?.last_changed ?? "");
+  return at(a) - at(b) > ORDER_MARGIN_MS;
+}
+
 export function deriveStatus(
   powerOn: boolean | undefined,
   heatingActive: boolean | undefined,
@@ -226,13 +241,29 @@ export function buildSaunaState(
     e.targetTemperature !== undefined
       ? temp("targetTemperature", e.targetTemperature)
       : tempAttr("targetTemperature", e.thermostat, "temperature");
-  const heatingActive =
+  const powerDraw = powerW("powerSensor", e.powerSensor);
+  const energyRaw = n("energy", e.energy);
+  const ready = b("ready", e.ready);
+  const switchPower =
+    e.power !== undefined ? b("power", e.power) : climateOn(hass, e.thermostat);
+  const heatingRaw =
     e.heating !== undefined
       ? b("heating", e.heating)
       : climateHeating(hass, e.thermostat);
-  const powerDraw = n("powerSensor", e.powerSensor);
-  const energyRaw = n("energy", e.energy);
-  const ready = b("ready", e.ready);
+  // The heating signal follows the heater's telemetry, which gets sparse once
+  // the sauna is off: "on" can be left over for many minutes after a stop.
+  // It is left over when the switch went off after it last changed and nothing
+  // is drawn. In an app-started session the heating came on after the switch
+  // last changed, so it is still believed.
+  const heatingActive =
+    heatingRaw === true &&
+    switchPower === false &&
+    ready !== true &&
+    powerDraw !== undefined &&
+    powerDraw <= POWER_DRAW_ON_W &&
+    changedAfter(hass, e.power ?? e.thermostat, e.heating)
+      ? false
+      : heatingRaw;
   // A session started from the Harvia app does not flip switch.power, yet the
   // heater still signals it is running, so reading the switch alone shows such a
   // session as off/cooling. Treat signs of actual operation as authoritative: the
@@ -244,8 +275,6 @@ export function buildSaunaState(
   // only a positive running signal forces true — a genuine off (switch off, not
   // heating, no draw, not ready) still yields false → "off", and no signals at
   // all stays undefined.
-  const switchPower =
-    e.power !== undefined ? b("power", e.power) : climateOn(hass, e.thermostat);
   const runningSignal =
     heatingActive === true ||
     ready === true ||
@@ -370,10 +399,7 @@ export function buildSaunaState(
     readyEtaMinutes,
     ready,
     readyAtIso: s("readyAt", e.readyAt),
-    power:
-      powerDraw === undefined
-        ? undefined
-        : toWatt(powerDraw, entityUnit(hass, e.powerSensor)),
+    power: powerDraw,
     energy:
       energyRaw === undefined
         ? undefined

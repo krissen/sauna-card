@@ -236,6 +236,59 @@ describe("harvia adapter readState", () => {
     expect(s!.powerOn).toBe(true);
   });
 
+  // After a stop heat_on can stay on until the heater's next report (recorded
+  // 2026-12-26: switch off 18:50:39, draw 0 a second later, heat_on still on
+  // minutes after). T is when heat_on came on; the switch time is relative.
+  describe("heat_on left over after a stop", () => {
+    const T = Date.parse("2026-12-26T17:50:25.960Z");
+    const read = (o: {
+      switchAt: number;
+      draw?: string;
+      unit?: string;
+      ready?: string;
+      power?: string;
+    }) => {
+      const hass = makeHass({
+        "switch.bastu_strom": o.power ?? "off",
+        "binary_sensor.bastu_uppvarmning_aktiv": "on",
+        "sensor.bastu_effekt": o.draw ?? "0",
+        "binary_sensor.bastu_klar": o.ready ?? "off",
+        "sensor.bastu_temperatur": "17",
+      });
+      const at = (ms: number) => new Date(T + ms).toISOString();
+      hass.states["binary_sensor.bastu_uppvarmning_aktiv"].last_changed = at(0);
+      hass.states["switch.bastu_strom"].last_changed = at(o.switchAt);
+      if (o.unit)
+        hass.states["sensor.bastu_effekt"].attributes = {
+          unit_of_measurement: o.unit,
+        };
+      return harviaAdapter.readState(hass, { type: "custom:sauna-card" })!;
+    };
+
+    it("reads off, dated when the switch went off", () => {
+      const s = read({ switchAt: 13_180 });
+      expect(s.status).toBe("off");
+      expect(s.powerOn).toBe(false);
+      expect(s.heatingActive).toBe(false);
+      expect(s.powerChangedAt).toBe(T + 13_180);
+    });
+
+    it.each([
+      ["the heater still draws power", { switchAt: 13_180, draw: "6800" }],
+      [
+        "a sensor in kW still draws power",
+        { switchAt: 13_180, draw: "6.8", unit: "kW" },
+      ],
+      ["the draw is unknown", { switchAt: 13_180, draw: "unavailable" }],
+      ["the session is still ready", { switchAt: 13_180, ready: "on" }],
+      ["the switch is on", { switchAt: 13_180, power: "on" }],
+      ["the heating came on after the switch (app)", { switchAt: -60_000 }],
+      ["both changed at once (a restart)", { switchAt: 1_000 }],
+    ])("still reads on when %s", (_name, o) => {
+      expect(read(o).powerOn).toBe(true);
+    });
+  });
+
   it("treats the per-session ready latch as on even without a switch signal", () => {
     // Holding at temperature: heat_on + draw have cycled off and the switch is
     // off, but the integration's ready latch is set — still a running session.
