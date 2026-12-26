@@ -4,12 +4,16 @@ Everything can be set in the **visual editor**; this page is the YAML reference.
 The card and badge auto-detect the Harvia device, so most options are optional.
 
 - [Card options](#card-options)
+- [Manual mapping](#manual-mapping)
+- [Temperature graph](#temperature-graph): heat-up, cool-down and the Cooling down status
 - [Layouts](#layouts)
 - [Choosing what to show](#choosing-what-to-show): tiles, slots, the value catalog
 - [Costs](#costs): what the sauna costs, from your own sensors
+- [Statistics table](#statistics-table)
 - [Controls](#controls)
 - [Presets](#presets)
 - [Smart preheat](#smart-preheat)
+- [Remote-off action](#remote-off-action)
 - [Badge options](#badge-options)
 - [Advanced](#advanced): version banner, debug logging
 - [Examples](#examples)
@@ -84,11 +88,9 @@ are in [Integrations and compatibility → Manual mapping](integrations.md#manua
 
 ## Temperature graph
 
-While the sauna runs, the card's main area shows a live temperature graph in place
-of the static current/target display. It has three phases, each controlled by the
-options above:
+While the sauna runs, the card's main area shows a live temperature graph instead of the current and target temperature. It has three phases, each with its own options:
 
-- **Heat-up** (`show_heatup_graph`): a rising curve toward the target while the heater is on. With `show_heatup_forecast` (default on) the axis runs from the session start to the estimated ready time, with a now marker, start/now/ready clock times and a dashed straight forecast line. Early in a session (the first quarter of the heater's `heat_up_time`) the heater's own warm-up time is used, afterwards the live ETA; without `heat_up_time` there is no forecast for the first 20 minutes. When the integration's learned `estimated_heat_up_time` sensor has a value while the sauna heats, it wins outright: the forecast is now plus its minutes, from the first minute. The card text and the graph use the same rule. `heat_up_time` is a static device value, not a countdown.
+- **Heat-up** (`show_heatup_graph`): a rising curve toward the target while the heater is on. With `show_heatup_forecast` (on by default) the axis runs from the session start to the estimated ready time, with clock times for start, now and ready, and a dashed forecast line. See [How the ready time is estimated](#how-the-ready-time-is-estimated).
 - **Cool-down** (`show_cooldown_graph`, `cooldown_target_temp`): a falling curve toward room temperature after the session ends.
 - **Whole session** (`cooldown_include_heatup`): one two-tone arc, with the orange heat-up rising to the peak, then the blue cool-down falling.
 
@@ -96,12 +98,23 @@ options above:
 |:---:|:---:|:---:|
 | ![Heat-up temperature graph](screenshots/graph-heatup-dashboard.png) | ![Cool-down temperature graph](screenshots/graph-cooldown-dashboard.png) | ![Two-tone whole-session graph](screenshots/graph-session-dashboard.png) |
 
-The cool-down is reconstructed from the recorder after a page reload out of the
-box (falling toward ~25 °C / 77 °F when the room temperature isn't known). Set
-`cooldown_target_temp` to your actual room temperature, in Home Assistant's
-unit, for an exact baseline.
+After a page reload the cool-down is rebuilt from the recorder, falling toward 25 °C (77 °F) when the room temperature isn't known. Set `cooldown_target_temp` to your actual room temperature, in Home Assistant's unit, for an exact baseline.
 
-The status follows the same limit. When the sauna has been turned off but is still above it, the status badge, the `status` tile and the badge show **Cooling down** in the cool-down graph's colour, then **Off** once it has cooled. The sauna counts as off meanwhile: controls, the start button and the remaining-time fallback behave as before. This works without the graph (`show_cooldown_graph: false`) and after a page reload. Without an open cool-down window (the badge, a reloaded card) the limit is `cooldown_target_temp`, else 25 °C (77 °F). Cooling down also ends 24 hours after the pass ended, the same cap as the cool-down graph, so a room warmer than the limit does not show it forever. The end is the latest of the heating, ready and power switch signals that went off, so a pass started from the Harvia app counts too. When the card or badge itself saw the pass end, for example one that only shows in the power meter, that moment counts as well. When neither is known, the status is Off. A Home Assistant restart resets those signals' change time to the restart, which at worst keeps Cooling down for up to a day longer.
+### How the ready time is estimated
+
+The card's text and the graph use the same estimate, taken from the first of these that applies:
+
+1. The integration's learned `estimated_heat_up_time`, when that sensor has a value while the sauna heats. The sauna is then expected to be ready that many minutes from now.
+2. During the first quarter of the heater's `heat_up_time`: the session start plus `heat_up_time`. This is a fixed value from the heater, not a countdown. Without it there is no forecast for the first 20 minutes.
+3. After that, the live ETA.
+
+### The Cooling down status
+
+When the sauna has been turned off but is still warm, the status badge, the `status` tile and the badge show **Cooling down** in the cool-down graph's colour, then **Off** once it has cooled. The limit is the same as for the cool-down graph. In the badge, or in a card that has been reloaded, it is `cooldown_target_temp`, or 25 °C (77 °F) when that isn't set.
+
+The sauna counts as off meanwhile, so the controls, the start button and the remaining time behave as they do when it is off. The status also works without the graph (`show_cooldown_graph: false`) and after a page reload.
+
+Cooling down ends 24 hours after the session at the latest, like the graph, so a room warmer than the limit does not show it forever. The session's end is when the last of the heating, ready and power switch signals went off, so a session started from the Harvia app counts too. If the card or badge itself saw the session end, for example one that only shows in the power meter, that moment counts as well. When no end is known, the status is Off. A Home Assistant restart resets the time those signals changed, which can keep Cooling down for up to a day longer.
 
 ## Layouts
 
@@ -136,7 +149,9 @@ dashboard_tiles:
   - power
 ```
 
-The value is formatted by Home Assistant itself (its unit, number format and localized state words). The name falls back to the entity's friendly name, the icon to the one Home Assistant shows for the entity. A missing, `unavailable` or `unknown` entity has no value: the row's `empty` choice decides what happens then (see below); text values and a real 0 are shown. The same entity can appear several times under different names, and entries can be mixed and reordered freely. With `show_tile_icons: true` every tile shows its icon, the ordinary items and the custom sensors alike; without it a custom sensor keeps only an icon you give it. This works in `dashboard_tiles`, `hero_items`, `compact_slots`, and the badge's `items` and `single_item`.
+The value is formatted by Home Assistant itself (its unit, number format and localized state words). The name falls back to the entity's friendly name, the icon to the one Home Assistant shows for the entity. When the entity is missing, `unavailable` or `unknown`, the row's `empty` choice decides what happens (see below). Text values and a real 0 are shown. The same entity can appear several times under different names.
+
+With `show_tile_icons: true` every tile shows its icon. Without it, a custom sensor shows an icon only if you give it one. Custom sensors work in `dashboard_tiles`, `hero_items`, `compact_slots`, and the badge's `items` and `single_item`.
 
 ### When a tile has no value
 
@@ -144,7 +159,7 @@ A tile can only show a value when its source has one: remaining time while the s
 
 - **Show another value that makes sense** (`alternative`): the remaining time tile shows the session length while the sauna is off. Where the item has no alternative, or the alternative has no value either, a dash is shown.
 - **Show a dash** (`dash`): the tile stays, with its usual name and a dash.
-- **Hide** (`hide`): the tile is left out, as before.
+- **Hide** (`hide`): the tile is left out.
 
 ```yaml
 dashboard_tiles:
@@ -157,7 +172,7 @@ dashboard_tiles:
     empty: dash               # custom sensors can dash or hide, not alternative
 ```
 
-The default depends on who wrote the list. In a list you wrote yourself (`dashboard_tiles`, `hero_items`, each slot you set in `compact_slots`), a row without a value shows its alternative if it has one, else a dash. The default list and the default compact slots show a row's alternative when it has one and hide it otherwise, so a card without a cost sensor still gets no empty cost tile. Set `empty: hide` on a row to get the old behaviour back in your own list.
+The default depends on who wrote the list. In a list you wrote yourself (`dashboard_tiles`, `hero_items`, each slot you set in `compact_slots`), a row without a value shows its alternative if it has one, else a dash. The default list and the default compact slots show a row's alternative when it has one and hide it otherwise, so a card without a cost sensor gets no empty cost tile. Set `empty: hide` on a row to hide it in your own list too.
 
 A dash keeps the row's usual name and opens the same more-info dialog, and a screen reader hears that the value is unavailable rather than just the character. A real `0` is a value, not an empty row. In the badge, `empty` is accepted and validated but ignored: the badge always shows the item it names.
 
@@ -165,7 +180,7 @@ A dash keeps the row's usual name and opens the same more-info dialog, and a scr
 
 | Key | Shows |
 |-----|-------|
-| `status` | Overall status (off / heating / ready / idle) |
+| `status` | Overall status (off / turning off / cooling down / heating / ready / idle) |
 | `current_temp` · `target_temp` | Current / target temperature |
 | `eta` | Estimated time until ready (the integration's live `time_to_ready`, falling back to a local trend estimate) |
 | `ready_at` | Clock time the sauna is expected to be ready |
@@ -200,9 +215,11 @@ A dash keeps the row's usual name and opens the same more-info dialog, and a scr
 
 ## Session counts
 
-Today and this week come from the integration's own counters. This month, this year, the rolling windows (7, 30 and 365 days) and the lifetime total are read from the records sensor's recorder statistics: they cover the visits since Home Assistant began storing statistics for that sensor (also before this version of the card) and survive the sensor starting over from zero. The total prefers the integration's lifetime counter (Fenix), then the statistics, then the records sensor's value. A figure that cannot be read is never shown as 0 (see [When a tile has no value](#when-a-tile-has-no-value)); a real zero (a month without a sauna) is shown as 0. `records` is the old name for `sessions_total` and keeps working in existing configurations. None of the statistics-backed counts are in a default tile list; pick them in the editor.
+Today and this week come from the integration's own counters. This month, this year, the rolling windows (7, 30 and 365 days) and the lifetime total are read from the recorder statistics of the records sensor. They cover the sessions since Home Assistant began storing statistics for that sensor, and survive the sensor starting over from zero.
 
-`session_entities` points any figure at your own sensor, like `cost_entities`: pick a sensor per period, or only a total and let the card read the periods from its statistics. An own sensor wins over the integration, and once an own total is chosen nothing from the integration is mixed in: a period whose statistics are missing has no value (see [When a tile has no value](#when-a-tile-has-no-value)). [Sauna visits and sauna time](own-counters.md) builds such a set of sensors.
+The total prefers the integration's lifetime counter (Fenix), then the statistics, then the records sensor's value. A figure that cannot be read is never shown as 0 (see [When a tile has no value](#when-a-tile-has-no-value)); a real zero (a month without a sauna) is shown as 0. `records` is the old name for `sessions_total` and keeps working in existing configurations. None of the statistics-backed counts are in a default tile list; pick them in the editor.
+
+With `session_entities` you can use your own sensors, like `cost_entities`: pick one per period, or only a total and let the card read the periods from its statistics. Your own sensor wins over the integration. Once you have chosen your own total, nothing from the integration is mixed in, and a period whose statistics are missing has no value (see [When a tile has no value](#when-a-tile-has-no-value)). [Sauna visits and sauna time](own-counters.md) builds such a set of sensors.
 
 ## Energy per period
 
@@ -210,11 +227,13 @@ The energy periods read the recorder statistics of the same energy sensor as `en
 
 ## Sauna time
 
-The sauna time items add up how long the sauna ran. The source is `total_bathing_hours` (Fenix) or your own sensor in `time_entities`, and the periods are read from its statistics in hours, so a sensor in minutes or seconds also reads correctly. A value under an hour shows as `45 min`, longer ones as `4 h 30 min`. A figure without a value is never shown as 0 (see [When a tile has no value](#when-a-tile-has-no-value)). `total_hours` is a different measure and keeps its behaviour.
+The sauna time items add up how long the sauna ran. The source is `total_bathing_hours` (Fenix) or your own sensor in `time_entities`, and the periods are read from its statistics in hours, so a sensor in minutes or seconds also reads correctly. A value under an hour shows as `45 min`, longer ones as `4 h 30 min`. A figure without a value is never shown as 0 (see [When a tile has no value](#when-a-tile-has-no-value)). `total_hours` is a different measure.
 
 ## Averages and the last session
 
-`average_length`, `average_energy` and `average_cost` show the average per session. One period is chosen per card with `average_period`: `total` (the default, the whole history), `week`, `month`, `year`, `7d`, `30d` or `365d`. The value is the sum over the period divided by the number of sessions in it, and both are read over exactly the same window. The window never starts before both the session count and the summed figure have statistics, so a counter added later cannot skew the average; when that common start is later than the period's own start, the date is given: visibly when a period is chosen, and for the whole history as a tooltip, always available to screen readers. A window without sessions, or one missing a part, has no value (see [When a tile has no value](#when-a-tile-has-no-value)).
+`average_length`, `average_energy` and `average_cost` show the average per session: the sum over a period divided by the number of sessions in it. `average_period` sets the period for the whole card: `total` (the default, the whole history), `week`, `month`, `year`, `7d`, `30d` or `365d`.
+
+The average never reaches back to before both the session count and the summed figure have statistics, so a counter added later cannot skew it. When that common start is later than the period's own start, the card gives the date: visibly when you have chosen a period, as a tooltip for the whole history, and always to screen readers. A period without sessions, or with one of the two figures missing, has no value (see [When a tile has no value](#when-a-tile-has-no-value)).
 
 `last_session_start`, `last_session_end` and `last_session_cost` describe the most recent session. The times come from the recorder history of the power switch while it is still kept, otherwise from the hour in which the session counter last increased, marked with `~`. The cost is the change of the cost total over the session window, shown only once the statistics can cover the session's end (the short-term statistics are written every 5 minutes).
 
@@ -224,14 +243,24 @@ A running session already adds to the energy and cost statistics but not to the 
 
 The card never computes a cost from energy and price: every amount comes from a sensor you choose. Map them with `cost_entities` and show them like any other value (`cost_start`, `cost_month`, …). The `start` cost also appears on the start button unless `show_start_cost` is false.
 
-- `total` is enough for the periods: `cost_week`, `cost_month`, `cost_year`, `cost_7d`, `cost_30d` and `cost_365d` are read from its recorder statistics unless you map an own sensor for that period (useful when costs are corrected afterwards).
+- `total` is enough for the periods: `cost_week`, `cost_month`, `cost_year`, `cost_7d`, `cost_30d` and `cost_365d` are read from its recorder statistics unless you map your own sensor for that period (useful when costs are corrected afterwards).
 - A figure with no readable value is never shown as 0 (see [When a tile has no value](#when-a-tile-has-no-value)), and a negative amount (an invoice correction) has no value either.
 - The amount is formatted in the card's language: an ISO currency code uses that locale's notation, free text is appended after the number.
 - Statistics lag a few minutes behind the sensor; the card refreshes them by itself.
 
 A ready-made example that builds the sensors in Home Assistant is in [Sauna costs](sauna-costs.md).
 
-The **statistics table** (`table: true`) compares months: one row per month with sessions, consumption and cost by default (cost per session and sauna time can be added), newest first, the current month marked as partial. It reads the same sources as the tiles for each figure, in one recorder call, and leaves out a column with no data. The current month can trail the tile by up to an hour, because the series is built from hourly statistics. It is off by default, and `table_length` and `table_columns` choose the window and the columns. Set `table_period: week` for the same table by week: four weeks including the current one by default (`table_length` changes it), newest first, the current week marked as partial, with week boundaries from Home Assistant's calendar (Monday, in its time zone, across DST and year ends). When a column's statistics begin inside a month or week, that cell keeps its value and says when they began (`since Nov 10`), because a counter that was given a starting value books all of it on that day and the period is not a whole one. A statistic that began before the period, or exactly at its start, is not marked, and neither is an own sensor for the current period. Cost per session is marked when either figure is. Finding where a statistic begins takes a few recorder calls per statistic, once per page load; if a lookup fails the table shows without marks and tries again with the next update. See [Sauna visits and sauna time](own-counters.md) and [Sauna costs](sauna-costs.md) for how to correct a starting value.
+## Statistics table
+
+The statistics table (`table: true`) compares months, with one row per month and the newest first. The columns are sessions, consumption and cost by default; cost per session and sauna time can be added. `table_length` and `table_columns` set the number of months and the columns. A column with no data is left out.
+
+Set `table_period: week` to compare weeks instead, four by default including the current one. The weeks follow Home Assistant's calendar: they start on Monday, in its time zone.
+
+The table reads the same sources as the tiles. The current month or week is marked as partial, and can trail the tile by up to an hour, because the table is built from hourly statistics.
+
+When a column's statistics begin inside a month or week, the cell keeps its value and says when they began (`since Nov 10`). The period is then not a whole one, and a counter that was given a starting value books all of it on that day. A statistic that began before the period, or exactly at its start, is not marked, and neither is your own sensor for the current period. Cost per session is marked when either of its figures is.
+
+Finding where a statistic begins takes a few recorder calls per statistic, once per page load. If a lookup fails, the table shows without marks and tries again with the next update. [Sauna visits and sauna time](own-counters.md) and [Sauna costs](sauna-costs.md) explain how to correct a starting value.
 
 ## Controls
 
@@ -256,12 +285,9 @@ The heater only accepts whole °C, so with Home Assistant in °F the target move
 
 ## Presets
 
-When the Harvia integration has **climate presets** configured (v2.8.0+), the card shows a chip per preset. Tapping one applies that preset's temperature and duration. It does **not** start the heater (matching the integration's explicit-control design). The active preset is highlighted.
+When the Harvia integration has **climate presets** configured (v2.8.0+), the card shows a chip per preset. Tapping one applies that preset's temperature and duration. It does **not** start the heater. The active preset is highlighted.
 
-Presets are on by default; set `show_presets: false` to hide the chips. They never
-appear when the integration has no presets configured, so the option is a no-op
-in that case. Presets follow the same `controls` and remote-off gating as the
-other interactive controls.
+The chips are on by default; set `show_presets: false` to hide them. Presets follow the same `controls` and remote-off rules as the other controls.
 
 ## Smart preheat
 
@@ -285,10 +311,9 @@ when either:
 
 - the mapped **"remote control allowed"** entity is **off** (Harvia's Fenix
   exposes one; for manual mapping, map your "remote start allowed" binary sensor), or
-- the **door is open** - the card blocks the start, and a heater may refuse it
-  too, depending on model and settings.
+- the **door is open**: the card blocks the start, and a heater may refuse it too, depending on model and settings.
 
-In every non-`none` mode the status pill swaps its icon for a **lock**, a visual cue that reads without hover (no tooltip or banner); the start button also shows the reason ("door open" / "remote start not allowed") on hover. With neither a `remoteAllowed` entity nor a `door` sensor present nothing changes, so the default is safe. Set `none` to opt out entirely.
+In every mode except `none`, the icon in the status badge becomes a **lock**, and the start button shows the reason ("door open" / "remote start not allowed") on hover. With neither a `remoteAllowed` entity nor a `door` sensor, nothing changes. Set `none` to turn this off.
 
 | Value | While a start is blocked |
 |-------|--------------------------|
@@ -299,8 +324,7 @@ In every non-`none` mode the status pill swaps its icon for a **lock**, a visual
 | `lock` | Disable all controls (stepper, chips and start). |
 | `none` | Ignore, normal card. |
 
-The `compact` modes use the card's `compact_slots` (falling back to the
-defaults). A tidier alternative to hiding the whole card with a conditional card.
+The `compact` modes use the card's `compact_slots`, or the defaults. They are a tidier alternative to hiding the whole card with a conditional card.
 
 ## Badge options
 
@@ -331,7 +355,7 @@ at their defaults.
 
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
-| `show_version` | `boolean` | `true` | On first load, print a styled version banner (`♨️ Sauna Card: version X.Y.Z`) to the browser console. Useful when reporting an issue. Set `false` to silence it. Omitting the option keeps it on, so existing cards keep logging. |
+| `show_version` | `boolean` | `true` | On first load, print a styled version banner (`♨️ Sauna Card: version X.Y.Z`) to the browser console. Useful when reporting an issue. Set `false` to silence it. |
 | `debug` | `boolean` | `false` | When on, the card/badge writes verbose `console.debug` lines (prefixed `[sauna-card]`) covering integration detection, service calls, and graph/session computation. Leave off for normal use. |
 
 ```yaml

@@ -1,6 +1,6 @@
 # Adding a language
 
-sauna-card is multilingual and English is the source and fallback. Adding a translation is one of the easiest ways to contribute, and a partial translation is fine: any key you leave out back-fills from English at runtime.
+sauna-card is multilingual and English is the source and fallback. A partial translation is fine: any key you leave out back-fills from English at runtime.
 
 If you just want to *select* a language, that's in the user docs:
 [Localization](../localization.md). This page is for contributing a new one.
@@ -16,9 +16,9 @@ If you just want to *select* a language, that's in the user docs:
 
 ## Steps
 
-1. **Copy the source file.** Copy `src/locales/en.json` to `src/locales/<code>.json`, where `<code>` is the locale code Home Assistant uses, usually a two-letter [ISO 639-1] code (`no`, `nl`, `pl`, `fr` …), or a regional tag (`pt-BR`) when a base language isn't enough.
+1. **Copy the source file.** Copy `src/locales/en.json` to `src/locales/<code>.json`, where `<code>` is the locale code Home Assistant uses, usually a two-letter [ISO 639-1] code (`nb`, `nl`, `pl`, `fr` …), or a regional tag (`pt-BR`) when a base language isn't enough.
 
-2. **Translate the values, keep the keys.** Translate the right-hand strings only; never rename or invent keys. Keys that don't exist in `en.json` are rejected by the test suite (they'd never be read and signal drift from the source). Translating only some keys is fine: the rest back-fill from English. Don't leave a key with an empty string; omit it instead.
+2. **Translate the values, keep the keys.** Translate the right-hand strings only; never rename or invent keys. Keys that don't exist in `en.json` are rejected by the test suite (they'd never be read and signal drift from the source). Don't leave a key with an empty string; omit it instead.
 
 3. **Leave the placeholders alone.** Some messages use [ICU MessageFormat]: interpolated values like `graph.aria_heatup` (`"…{cur}° heating toward {tgt}°"`) and plurals like `common.minutes`. Keep the `{...}` placeholders and the plural structure intact; translate the words around them. For plurals, use the categories your language needs.
 

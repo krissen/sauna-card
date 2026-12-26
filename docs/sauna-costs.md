@@ -15,7 +15,7 @@ In the examples, the helpers that hold settings keep an `initial` value, and Hom
 
 ## 1. The price per kWh
 
-A price is rarely one single number. The example defines the parts as helpers, a spot price, an energy tax and a VAT percentage, and one template sensor that adds them up: (0.85 + 0.40) × 1.25 = 1.5625 kr/kWh. If your contract has transfer fees or other parts, add another helper and include it in the same sum.
+The price per kWh usually has several parts. The example defines a spot price, an energy tax and a VAT percentage as helpers, and one template sensor that adds them up: (0.85 + 0.40) × 1.25 = 1.5625 kr/kWh. If your contract has transfer fees or other parts, add another helper and include it in the same sum.
 
 ## 2. What a session would cost if started now
 
@@ -28,9 +28,9 @@ The total is an accumulator. Every time the sauna's energy meter moves, the diff
 The accumulator has two guards against a misbehaving energy meter:
 
 - A decrease counts as zero. Nothing is ever subtracted.
-- An increase far larger than the sauna could physically have drawn between the two readings is dropped. The cap is twice the maximum power times the hours between them, plus one meter step read from the meter's decimals, with a floor of a few seconds. The margin exists so a rounded meter, a coarse resolution or a draw slightly above the rated power is not mistaken for a meter jump: the guard is there to catch a meter that was replaced, reset or jumped, not to measure the power precisely.
+- An increase far larger than the sauna could physically have drawn between the two readings is dropped. The cap is twice the maximum power times the hours between them, plus one meter step read from the meter's decimals, with a floor of a few seconds. The margin is there so that a rounded meter, a coarse resolution or a draw slightly above the rated power is not mistaken for a meter that was replaced, reset or jumped.
 
-The automation is triggered by the meter's own state change, which carries the old and the new reading with their timestamps, so no separate "last reading" helper is needed; it only runs when both readings are numbers. The consequence: consumption while Home Assistant is down, or while the meter is unavailable or unknown, is not counted. A queued mode makes sure an increase that arrives while the automation is still running is not lost.
+The automation is triggered by the meter's own state change, which carries the old and the new reading with their timestamps, so no separate "last reading" helper is needed. It only runs when both readings are numbers, so consumption while Home Assistant is down, or while the meter is unavailable or unknown, is not counted. A queued mode makes sure an increase that arrives while the automation is still running is not lost.
 
 The accumulator keeps four decimals and the visible sensor rounds to two, so small increments are not lost to rounding. The power fee from section 2 is added to the total once, together with the month's first priced consumption: `sensor.sauna_cost_month` is still zero at that moment and no longer zero afterwards, so a restart in the middle of the month cannot add it a second time (the utility meter restores its value). The month sensor is `unknown` until the utility meter has seen its first change: an unknown counts as a month without cost, while an unavailable one does not. Set the power fee to 0 to leave the surcharge out entirely.
 
@@ -88,7 +88,7 @@ A package gathers configuration for several integrations in one file, and Home A
 4. Restart Home Assistant.
 5. Choose the sensors in the card (section 5).
 
-It needs nothing else: every helper it uses is defined here.
+Every helper it uses is defined in the file, so nothing else is needed.
 
 ```yaml
 # packages/sauna_costs.yaml
@@ -235,7 +235,6 @@ The card does not guess a corrected number. In the statistics table the cell kee
 ## Good to know
 
 - **Entity ids.** The template sensors' entity ids come from their names (`Sauna cost total` becomes `sensor.sauna_cost_total`), which is what the card examples refer to.
-
 - **Statistics lag.** Home Assistant writes statistics every few minutes, so a period can trail the total right after a session. The card keeps asking in the background and catches up by itself.
 - **Corrections.** When an invoice correction lowers the total, the period where it lands can turn negative. A negative amount is never shown as a cost: the figure has no value (see [When a tile has no value](configuration.md#when-a-tile-has-no-value)). Your own sensor for the period (section 4) is the way to keep a corrected number visible.
 - **Restarts.** Cost sensors created by a script may be missing right after a restart. Their figures have no value until they exist again (see [When a tile has no value](configuration.md#when-a-tile-has-no-value)), and come back without reloading the card.
