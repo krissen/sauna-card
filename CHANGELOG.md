@@ -30,6 +30,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **Dashes instead of disappearing tiles.** A card with its own tile list (`dashboard_tiles`, `hero_items`, or a compact slot you set) now shows a dash for a tile that has no value, where the tile used to be left out; the default list and the default compact slots show a row's alternative when it has one and hide it otherwise. Set `empty: hide` on a row (or choose *Hide* in the editor) to get the old behaviour back.
 - **Renamed table options (beta1).** In YAML, `month_table` is now `table`, `month_table_months` is `table_length` and `month_table_columns` is `table_columns` (`table_period` chooses months or weeks). The old names are not read.
 - **A tidier editor.** The card editor keeps the name, source, device and layout at the top and groups the rest in panels like Home Assistant's own editors: Content (unfolded), Controls, Graphs, Statistics, Costs, Own sensors and Advanced. The sensor mapping sections are folded until you open them, and a panel stays open while you edit in it. The badge editor follows the same layout. No options were removed and saved configurations are unchanged. Refs #75.
+- **Language corrections.** The Finnish and German texts are more idiomatic: the idle state is Toimeton, the last session is Viimeisin saunominen, the ETA reads Lämpenee, and German says Kostenposten, Ein/Aus, Stunden gesamt and hyphenated relay labels. Three unused translation keys were removed. Refs #56.
+- **Label wording.** The session labels now use one word per language: pass in Swedish, Saunagang in German and saunominen in Finnish, the last session's peak label says what it measures, and the door text no longer promises that every heater refuses a start with the door open. Refs #56.
+- **Heads-up for Fahrenheit users:** `cooldown_target_temp` is now read in Home Assistant's unit. If you use °F and have set it in °C, convert it: 25 becomes 77. Nothing changes if you use °C.
 
 ### Fixed
 - **Cost of the last session.** The cost could leave out up to the first hour of a session that started just after the hour, for example at 16:00:01. It now covers the whole session, also when the cost sensor is only recalculated once an hour.
@@ -44,26 +47,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **Energy, power and time units.** Every energy, power and duration unit Home Assistant allows is now read correctly (an energy sensor shows in kWh, a power sensor in W, a duration in minutes or hours), everywhere the card reads them. A sensor with a unit Home Assistant does not know, such as `minutes` instead of `min`, is left out instead of being shown as if it had the right one. Refs #56.
 - **Section view sizing.** The card now reports an automatic grid height, so in Home Assistant's section view it is as tall as its content and no longer overlaps the card below. Refs #54.
 - **Heat-up graph axis.** After a reload, or for a session started from the app or the device panel, the graph's axis could start up to two hours before the session because the session start was unknown. The start is now read from the running entity's history, and the axis never starts before the last continuous warm-up. Refs #50.
-- **Smart preheat confirmation.** Choosing a date or time could start
-  the preheat directly; now the Schedule button is required. Refs #42,
-  thanks to @g33km4n for the report and the fix.
-- **Smart preheat feedback.** Scheduling or cancelling a preheat now
-  shows that the request is being processed (the button reads
-  *Scheduling…* / *Cancelling…*) instead of the requested time as if the
-  entity had confirmed it. The wait ends by itself, within 30 seconds: a
-  late confirmation of the same request clears the warning that it was
-  not confirmed, an unrelated state change leaves it, and a card that is
-  detached and re-attached no longer stays in the waiting state. After a
-  successful request the card asks Home Assistant to refresh the
-  schedule entity at once instead of waiting for the integration's next
-  poll. A missing or unavailable schedule entity is never taken for an
-  empty one, and a time that has already passed counts as no schedule.
-  Refs #74.
-
-### Changed
-- **Language corrections.** The Finnish and German texts are more idiomatic: the idle state is Toimeton, the last session is Viimeisin saunominen, the ETA reads Lämpenee, and German says Kostenposten, Ein/Aus, Stunden gesamt and hyphenated relay labels. Three unused translation keys were removed. Refs #56.
-- **Label wording.** The session labels now use one word per language: pass in Swedish, Saunagang in German and saunominen in Finnish, the last session's peak label says what it measures, and the door text no longer promises that every heater refuses a start with the door open. Refs #56.
-- **Heads-up for Fahrenheit users:** `cooldown_target_temp` is now read in Home Assistant's unit. If you use °F and have set it in °C, convert it: 25 becomes 77. Nothing changes if you use °C.
+- **Smart preheat confirmation.** Choosing a date or time could start the preheat directly; now the Schedule button is required. Refs #42, thanks to @g33km4n for the report and the fix.
+- **Smart preheat feedback.** Scheduling or cancelling a preheat now shows that the request is being processed (the button reads *Scheduling…* / *Cancelling…*) instead of the requested time as if the entity had confirmed it. The wait ends by itself, within 30 seconds: a late confirmation of the same request clears the warning that it was not confirmed, an unrelated state change leaves it, and a card that is detached and re-attached no longer stays in the waiting state. After a successful request the card asks Home Assistant to refresh the schedule entity at once instead of waiting for the integration's next poll. A missing or unavailable schedule entity is never taken for an empty one, and a time that has already passed counts as no schedule. Refs #74.
 
 ## [0.4.1] - 2026-11-05
 
