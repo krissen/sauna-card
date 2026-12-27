@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-27
 
 ### Added
 - **15 more languages.** The card and the badge now speak the same 19 languages as the Harvia integration: Czech, Danish, Dutch, Estonian, French, Hungarian, Italian, Japanese, Korean, Norwegian Bokmål, Polish, Portuguese (Brazil), Russian, Simplified Chinese and Spanish join English, Finnish, German and Swedish. The new translations use the integration's own wording as their base and have not been read by native speakers yet. Refs #66.
