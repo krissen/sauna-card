@@ -2441,6 +2441,51 @@ describe("smart preheat confirmation", () => {
   });
 });
 
+describe("target temperature of a planned preheat", () => {
+  /** The rows of the preheat box, with `target_temp` as the integration sends
+   * it (always °C) and a thermostat target that differs from it. */
+  async function rows(
+    attributes: Record<string, unknown>,
+    unit = "°C",
+  ): Promise<string[]> {
+    const hass = graphHass("off", "off", 25);
+    hass.locale = { language: "en" };
+    hass.config = { ...hass.config, unit_system: { temperature: unit } };
+    hass.entities = { ...hass.entities };
+    for (const [id, key, state, attrs] of [
+      ["datetime.next", "next_session", "2099-06-15 19:45:00", {}],
+      ["sensor.start", "planned_start", "2099-06-15T16:45:00Z", attributes],
+    ] as const) {
+      hass.states[id] = { entity_id: id, state, attributes: attrs };
+      hass.entities[id] = {
+        entity_id: id,
+        platform: "harvia_sauna",
+        translation_key: key,
+        device_id: "d1",
+      };
+    }
+    const card = new SaunaCard();
+    card.setConfig({ device_id: "d1", show_preheat: true });
+    card.hass = hass;
+    document.body.appendChild(card);
+    await card.updateComplete;
+    const text = [
+      ...card.shadowRoot!.querySelectorAll(".preheat-info > span"),
+    ].map((el) => el.textContent!.replace(/\s+/g, " ").trim());
+    card.remove();
+    return text.filter((t) => t.startsWith("Target temperature"));
+  }
+
+  it.each([
+    ["in °C", { target_temp: 72 }, "°C", ["Target temperature: 72°"]],
+    ["in °F", { target_temp: 72 }, "°F", ["Target temperature: 162°"]],
+    ["left out when null", { target_temp: null }, "°C", []],
+    ["left out by an older integration", {}, "°C", []],
+  ])("%s", async (_name, attributes, unit, expected) => {
+    expect(await rows(attributes, unit)).toEqual(expected);
+  });
+});
+
 // The matrix: each action a preheat request can take x each outcome it can
 // meet, checking the visible text, the buttons' disabled state and the error
 // row. A wait is only ever acknowledged with the result the action asked for.

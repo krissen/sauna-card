@@ -296,7 +296,7 @@ ready by a time you choose, using a learned heat-up model. Set
 `show_preheat: true` to add the scheduling control:
 
 - **Not scheduled**: a "ready by" time picker with a **Schedule** button. Editing the picker does not schedule the preheat; the chosen time is sent to the integration (`harvia_sauna.ready_at`) only when the Schedule button is used, and a past or incomplete selection is rejected.
-- **Scheduled**: the target time and the computed heater start (with the date when it is not today), a note while the heating model is still learning, and a **Cancel** button (`harvia_sauna.cancel_preheat`).
+- **Scheduled**: the ready time and the computed heater start (with the date when it is not today), the plan's target temperature, a note while the heating model is still learning, and a **Cancel** button (`harvia_sauna.cancel_preheat`). The target temperature is fixed when you schedule: if you change the target on the card afterwards, the preheat still heats to the old one. It is shown from the version of the integration that comes after v2.11.0b17.
 
 It is off by default because it depends on the integration's preheat opt-in. When
 the integration doesn't expose the schedule entity, the control stays hidden even

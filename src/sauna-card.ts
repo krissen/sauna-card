@@ -2463,6 +2463,12 @@ export class SaunaCard extends LitElement {
                         ${fmt(s.plannedStartIso)}</span
                       >`
                     : nothing}
+                  ${s.plannedTargetTemp !== undefined
+                    ? html`<span
+                        >${this._t("label.target_temperature")}:
+                        ${this._temp(s.plannedTargetTemp)}</span
+                      >`
+                    : nothing}
                   ${s.preheatCalibrated === false
                     ? html`<span class="preheat-cal"
                         >${this._t("label.preheat_calibrating")}</span
