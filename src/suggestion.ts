@@ -1,6 +1,5 @@
 import type { Hass } from "./types";
-import { HARVIA_PLATFORM } from "./adapters/harvia";
-import { findDevicesForPlatform } from "./utils/autodetect";
+import { findHarviaDevices, HARVIA_PLATFORM } from "./adapters/harvia";
 
 export interface EntitySuggestion {
   config: Record<string, unknown>;
@@ -80,7 +79,7 @@ export function suggestEntity(
   }
 
   if (isHarviaRepoUpdate(hass, entityId)) {
-    const device = findDevicesForPlatform(hass, HARVIA_PLATFORM)[0];
+    const device = findHarviaDevices(hass)[0];
     if (!device) return null;
     return {
       config: { type: "custom:sauna-card", device_id: device.deviceId },
