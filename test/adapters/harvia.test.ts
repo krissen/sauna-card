@@ -115,6 +115,45 @@ describe("autodetect", () => {
   });
 });
 
+describe("a sauna sensor next to the heater", () => {
+  // The sensor device of v2.11.0b18, listed before the heater.
+  function withSensor(): Hass {
+    const hass = makeHass();
+    const sensor = (entity_id: string, translation_key: string) => ({
+      [entity_id]: {
+        entity_id,
+        platform: HARVIA_PLATFORM,
+        translation_key,
+        device_id: "sensor_dev",
+      },
+    });
+    hass.entities = {
+      ...sensor("sensor.givare_temperatur", "current_temperature"),
+      ...sensor("sensor.givare_maltemperatur", "target_temperature"),
+      ...sensor("binary_sensor.givare_klar", "ready"),
+      ...hass.entities,
+    };
+    return hass;
+  }
+
+  it("defaults to the heater", () => {
+    const ids = harviaAdapter.resolveEntityIds(withSensor(), {} as never);
+    expect(ids.thermostat).toBe("climate.bastu_termostat");
+    expect(harviaAdapter.detect(withSensor()).map((d) => d.deviceId)).toEqual([
+      DEVICE,
+      "sensor_dev",
+    ]);
+  });
+
+  it("still uses the sensor when it is chosen", () => {
+    const ids = harviaAdapter.resolveEntityIds(withSensor(), {
+      device_id: "sensor_dev",
+    } as never);
+    expect(ids.currentTemperature).toBe("sensor.givare_temperatur");
+    expect(ids.thermostat).toBeUndefined();
+  });
+});
+
 describe("adapter registry", () => {
   it("is keyed by integration and resolves the harvia adapter", () => {
     expect(getAllAdapterIds()).toContain(HARVIA_PLATFORM);
