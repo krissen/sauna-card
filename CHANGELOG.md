@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.5.1] - 2026-12-27
 
 ### Fixed
 - **The heater is chosen before a sauna sensor.** From version 2.11.0b18 the Harvia integration adds a MyHarvia Smart Sauna Sensor as a device of its own. A card without a chosen device could then show the sensor instead of the heater. The sensor can still be chosen in the editor.
