@@ -1,9 +1,10 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { nothing } from "lit";
 // Importing the named export evaluates the module, which runs the guarded
 // customElements.define that registers the element.
-import { SaunaCard } from "../src/sauna-card";
-import type { Hass } from "../src/types";
+import { SaunaCard, DEFAULT_DASHBOARD_TILES } from "../src/sauna-card";
+import { SESSION_STOPPED_EVENT, sessionKey } from "../src/running-latch";
+import type { Hass, SaunaState } from "../src/types";
 
 // A Harvia device (power switch, heat_on binary sensor, current/target temp
 // sensors) resolved by (domain, translation_key), for driving the graph.
@@ -474,11 +475,14 @@ describe("sauna-card", () => {
     };
     // Recorder returns a multi-point heatup history, so the curve is drawable
     // from the very first update — before any second live sample exists.
+    // Timestamps inside the 2 h heat-up window: the axis now starts at the
+    // last continuous warm-up, so rows older than the window would be dropped.
+    const base = Math.round(Date.now() / 1000) - 600;
     const callWS = vi.fn().mockResolvedValue({
       "sensor.cur": [
-        { s: "30", lu: 1_699_999_000 },
-        { s: "45", lu: 1_699_999_500 },
-        { s: "58", lu: 1_699_999_900 },
+        { s: "30", lu: base },
+        { s: "45", lu: base + 300 },
+        { s: "58", lu: base + 540 },
       ],
     });
     const hass = {
@@ -504,17 +508,27 @@ describe("sauna-card", () => {
     const card = new SaunaCard();
     card.setConfig({ type: "custom:sauna-card" });
     document.body.appendChild(card);
+    // This test is about the temperature backfill: give the graph a known
+    // start so it fetches (the start lookup itself is covered elsewhere).
+    (
+      card as unknown as { _sessionStart: { _start?: number } }
+    )._sessionStart._start = Date.now() - 10 * 60000;
+
     card.hass = hass;
     await card.updateComplete;
     // Let the fire-and-forget history fetch resolve and merge.
     await new Promise((r) => setTimeout(r, 0));
     await card.updateComplete;
 
-    expect(callWS).toHaveBeenCalledTimes(1);
-    expect(callWS.mock.calls[0][0]).toMatchObject({
-      type: "history/history_during_period",
-      entity_ids: ["sensor.cur"],
-    });
+    // Two fetches: the session-start lookup (heat_on) and the temperature
+    // backfill. The curve still comes from the latter.
+    expect(callWS).toHaveBeenCalledTimes(2);
+    expect(callWS).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "history/history_during_period",
+        entity_ids: ["sensor.cur"],
+      }),
+    );
     expect(card.shadowRoot?.querySelector(".graph polyline")).toBeTruthy();
 
     document.body.removeChild(card);
@@ -684,8 +698,9 @@ describe("sauna-card", () => {
       card.hass = graphHass("off", "off", 20, ws);
       await card.updateComplete;
 
-      // Session 2, same target — must get its own backfill, not the cached one.
-      const t2 = new Date(1_700_000_400_000);
+      // Session 2, same target, separated by more than the session gap
+      // (a short pause is one session now) — must get its own backfill.
+      const t2 = new Date(1_700_003_000_000);
       vi.setSystemTime(t2);
       card.hass = graphHass("on", "on", 22, ws);
       await card.updateComplete;
@@ -933,7 +948,7 @@ describe("sauna-card", () => {
     document.body.removeChild(card);
   });
 
-  it("does not fetch recorder history for a disabled graph", async () => {
+  it("does not fetch the temperature history for a disabled graph", async () => {
     const callWS = vi.fn().mockResolvedValue({ "sensor.cur": [] });
     const card = new SaunaCard();
     card.setConfig({ type: "custom:sauna-card", show_heatup_graph: false });
@@ -941,7 +956,14 @@ describe("sauna-card", () => {
     card.hass = graphHass("on", "on", 60, { callWS });
     await card.updateComplete;
     await new Promise((r) => setTimeout(r, 0));
-    expect(callWS).not.toHaveBeenCalled();
+    // The header badge still shows the ready time, so its start lookup runs;
+    // no temperature rows are fetched for the hidden graph.
+    expect(
+      callWS.mock.calls.filter(
+        (c) =>
+          (c[0] as { entity_ids?: string[] }).entity_ids?.[0] === "sensor.cur",
+      ),
+    ).toHaveLength(0);
     document.body.removeChild(card);
   });
 
@@ -1566,7 +1588,7 @@ describe("door open blocks start (reuses the remote-off treatment)", () => {
   it("door open + off: start disabled with the lock pill (default action)", async () => {
     const c = await mount(base, doorHass("off", "on"));
     expect(cta(c)!.disabled).toBe(true);
-    expect(cta(c)!.title).toBe("Can't start — the door is open");
+    expect(cta(c)!.title).toBe("Can't start: the door is open");
     expect(badgeIcon(c)).toBe("mdi:lock");
     document.body.removeChild(c);
   });
@@ -1893,6 +1915,83 @@ describe("app-started hold phase (PID gaps must not blip the card to off)", () =
     }
   });
 
+  // The start cost is only looked up while the sauna is off, so a latch
+  // release without a hass update must re-sync the cost readouts too.
+  const withStartCost = (h: Hass): Hass => {
+    (h as unknown as { states: Record<string, unknown> }).states[
+      "sensor.start"
+    ] = {
+      entity_id: "sensor.start",
+      state: "25",
+      attributes: { unit_of_measurement: "SEK" },
+    };
+    return h;
+  };
+  const norm = (el: Element | null): string =>
+    (el?.textContent ?? "")
+      .replace(/\u00a0/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const ctaOf = (c: SaunaCard): Element | null =>
+    c.shadowRoot!.querySelector(".cta button");
+
+  async function mountHoldingWithCost(): Promise<SaunaCard> {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      cost_entities: { start: "sensor.start" },
+      dashboard_tiles: [],
+    });
+    document.body.appendChild(card);
+    card.hass = withStartCost(mk(true, TARGET));
+    await card.updateComplete;
+    return card;
+  }
+
+  it("shows the start cost at once when the latch expires on its own", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_700_000_000_000));
+    try {
+      const c = await mountHoldingWithCost();
+      expect(norm(ctaOf(c))).toContain("Turn off");
+      vi.advanceTimersByTime(60_000);
+      c.hass = withStartCost(mk(false, TARGET)); // quiet gap
+      await c.updateComplete;
+      expect(norm(ctaOf(c))).toContain("Turn off");
+      // The grace expires with no further hass update.
+      vi.advanceTimersByTime(10 * 60_000);
+      await c.updateComplete;
+      expect(norm(ctaOf(c))).toContain("Start session");
+      expect(norm(ctaOf(c))).toContain("(SEK 25)");
+      document.body.removeChild(c);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the start cost at once when the session is stopped explicitly", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_700_000_000_000));
+    try {
+      const c = await mountHoldingWithCost();
+      vi.advanceTimersByTime(60_000);
+      c.hass = withStartCost(mk(false, TARGET)); // quiet gap: latch still holds
+      await c.updateComplete;
+      expect(norm(ctaOf(c))).toContain("Turn off");
+      const key = sessionKey(
+        (c as unknown as { _rawState(): SaunaState })._rawState(),
+      );
+      window.dispatchEvent(
+        new CustomEvent(SESSION_STOPPED_EVENT, { detail: { key } }),
+      );
+      await c.updateComplete;
+      expect(norm(ctaOf(c))).toContain("(SEK 25)");
+      document.body.removeChild(c);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("clears the latch and re-renders at once when the user taps Turn off mid-gap", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(1_700_000_000_000));
@@ -2121,5 +2220,1710 @@ describe("app-started hold phase (PID gaps must not blip the card to off)", () =
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("smart preheat confirmation", () => {
+  async function setup() {
+    const callService = vi.fn().mockResolvedValue(undefined);
+    const hass = graphHass("off", "off", 25, { callService });
+    hass.entities = {
+      ...hass.entities,
+      "datetime.next_session": {
+        entity_id: "datetime.next_session",
+        platform: "harvia_sauna",
+        translation_key: "next_session",
+        device_id: "d1",
+      },
+    };
+    hass.states["datetime.next_session"] = {
+      entity_id: "datetime.next_session",
+      state: "unknown",
+      attributes: {},
+    };
+    const card = new SaunaCard();
+    card.setConfig({
+      device_id: "d1",
+      show_preheat: true,
+      show_version: false,
+    });
+    card.hass = hass;
+    document.body.appendChild(card);
+    await card.updateComplete;
+    const input = card.shadowRoot!.querySelector<HTMLInputElement>(
+      '.preheat input[type="datetime-local"]',
+    );
+    expect(input).not.toBeNull();
+    const form = input!.closest("form")!;
+    const button = form.querySelector<HTMLButtonElement>(
+      'button[type="submit"]',
+    )!;
+    return { card, input: input!, form, button, callService };
+  }
+
+  it("does not schedule on edits and submits the selected local time only after confirmation", async () => {
+    const { card, input, button, callService } = await setup();
+    try {
+      expect(callService).not.toHaveBeenCalled();
+      expect(button.disabled).toBe(true);
+      input.value = "2099-06-15T18:30";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await card.updateComplete;
+      expect(callService).not.toHaveBeenCalled();
+      expect(button.disabled).toBe(false);
+
+      input.value = "2099-06-15T19:45";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await card.updateComplete;
+      card.requestUpdate();
+      await card.updateComplete;
+      expect(input.value).toBe("2099-06-15T19:45");
+      expect(callService).not.toHaveBeenCalled();
+
+      button.click();
+      expect(callService).toHaveBeenCalledTimes(1);
+      expect(callService).toHaveBeenCalledWith("harvia_sauna", "ready_at", {
+        device_id: "d1",
+        ready_at: new Date("2099-06-15T19:45").toISOString(),
+      });
+      await card.updateComplete;
+      // Requested, not confirmed: the form stays, disabled, and says so.
+      const submit = (): HTMLButtonElement =>
+        card.shadowRoot!.querySelector('.preheat form button[type="submit"]')!;
+      expect(submit().disabled).toBe(true);
+      expect(submit().textContent).toContain("Scheduling…");
+      expect(
+        card.shadowRoot!.querySelector(".preheat button.cancel"),
+      ).toBeNull();
+      // The integration now reports the schedule.
+      card.hass!.states["datetime.next_session"].state = "2099-06-15 19:45:00";
+      card.hass = { ...card.hass! };
+      await card.updateComplete;
+      const cancel = (): HTMLButtonElement =>
+        card.shadowRoot!.querySelector(".preheat button.cancel")!;
+      await vi.waitFor(() => expect(cancel().disabled).toBe(false));
+    } finally {
+      card.remove();
+    }
+  });
+
+  it("does not acknowledge a schedule request with another time", async () => {
+    const { card, input, form } = await setup();
+    try {
+      input.value = "2099-06-15T18:30";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await card.updateComplete;
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      await card.updateComplete;
+      // The request waits in the form, not as a confirmed schedule.
+      expect(
+        card.shadowRoot!.querySelector('.preheat form button[type="submit"]')!
+          .textContent,
+      ).toContain("Scheduling…");
+      const cancel = (): HTMLButtonElement =>
+        card.shadowRoot!.querySelector(".preheat button.cancel")!;
+      // Another future schedule is not the requested one: the wait goes on.
+      card.hass!.states["datetime.next_session"].state = "2099-06-16 10:00:00";
+      card.hass = { ...card.hass! };
+      await card.updateComplete;
+      await new Promise((r) => setTimeout(r, 0));
+      expect(cancel().disabled).toBe(true);
+    } finally {
+      card.remove();
+    }
+  });
+
+  it("does not clobber the draft when a segment is cleared mid-edit", async () => {
+    const { card, input, button } = await setup();
+    try {
+      // A complete selection seeds the draft.
+      input.value = "2099-06-15T18:30";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await card.updateComplete;
+      expect(button.disabled).toBe(false);
+      // A cleared segment makes jsdom report an empty value; the input
+      // event must not clobber the draft with it.
+      input.value = "";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await card.updateComplete;
+      // The draft is preserved: the schedule button stays enabled.
+      expect(button.disabled).toBe(false);
+      // A re-render must not write the (unchanged) draft over the field.
+      card.requestUpdate();
+      await card.updateComplete;
+      expect(input.value).toBe("");
+    } finally {
+      card.remove();
+    }
+  });
+
+  it("rejects empty and past selections without dispatching a service", async () => {
+    const { card, input, form, callService } = await setup();
+    try {
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      expect(callService).not.toHaveBeenCalled();
+      input.value = "2000-01-01T12:00";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await card.updateComplete;
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      expect(callService).not.toHaveBeenCalled();
+      expect(input.validity.customError).toBe(true);
+      input.value = "2099-06-15T18:30";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(input.validity.customError).toBe(false);
+    } finally {
+      card.remove();
+    }
+  });
+
+  it("blocks duplicate submissions while the schedule request is pending", async () => {
+    const { card, input, form, callService } = await setup();
+    let resolve!: () => void;
+    callService.mockReturnValue(
+      new Promise<void>((done) => {
+        resolve = done;
+      }),
+    );
+    try {
+      input.value = "2099-06-15T18:30";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await card.updateComplete;
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+      expect(callService).toHaveBeenCalledTimes(1);
+      await card.updateComplete;
+      // While it waits the form is still there, disabled and labelled as
+      // pending, so a second click has nothing to submit.
+      expect(
+        card.shadowRoot!.querySelector('.preheat input[type="datetime-local"]'),
+      ).not.toBeNull();
+      expect(
+        card.shadowRoot!.querySelector<HTMLInputElement>(
+          '.preheat input[type="datetime-local"]',
+        )!.disabled,
+      ).toBe(true);
+      expect(
+        card.shadowRoot!.querySelector<HTMLButtonElement>(
+          '.preheat form button[type="submit"]',
+        )!.textContent,
+      ).toContain("Scheduling…");
+      resolve();
+      await card.updateComplete;
+      // The service answered; the schedule is not confirmed yet, and the form
+      // still says it is waiting.
+      expect(
+        card.shadowRoot!.querySelector<HTMLButtonElement>(
+          '.preheat form button[type="submit"]',
+        )!.textContent,
+      ).toContain("Scheduling…");
+      card.hass!.states["datetime.next_session"].state = "2099-06-15 18:30:00";
+      card.hass = { ...card.hass! };
+      await card.updateComplete;
+      const cancel = (): HTMLButtonElement =>
+        card.shadowRoot!.querySelector(".preheat button.cancel")!;
+      await vi.waitFor(() => expect(cancel().disabled).toBe(false));
+    } finally {
+      resolve();
+      card.remove();
+    }
+  });
+});
+
+describe("target temperature of a planned preheat", () => {
+  /** The rows of the preheat box, with `target_temp` as the integration sends
+   * it (always °C) and a thermostat target that differs from it. */
+  async function rows(
+    attributes: Record<string, unknown>,
+    unit = "°C",
+  ): Promise<string[]> {
+    const hass = graphHass("off", "off", 25);
+    hass.locale = { language: "en" };
+    hass.config = { ...hass.config, unit_system: { temperature: unit } };
+    hass.entities = { ...hass.entities };
+    for (const [id, key, state, attrs] of [
+      ["datetime.next", "next_session", "2099-06-15 19:45:00", {}],
+      ["sensor.start", "planned_start", "2099-06-15T16:45:00Z", attributes],
+    ] as const) {
+      hass.states[id] = { entity_id: id, state, attributes: attrs };
+      hass.entities[id] = {
+        entity_id: id,
+        platform: "harvia_sauna",
+        translation_key: key,
+        device_id: "d1",
+      };
+    }
+    const card = new SaunaCard();
+    card.setConfig({ device_id: "d1", show_preheat: true });
+    card.hass = hass;
+    document.body.appendChild(card);
+    await card.updateComplete;
+    const text = [
+      ...card.shadowRoot!.querySelectorAll(".preheat-info > span"),
+    ].map((el) => el.textContent!.replace(/\s+/g, " ").trim());
+    card.remove();
+    return text.filter((t) => t.startsWith("Target temperature"));
+  }
+
+  it.each([
+    ["in °C", { target_temp: 72 }, "°C", ["Target temperature: 72°"]],
+    ["in °F", { target_temp: 72 }, "°F", ["Target temperature: 162°"]],
+    ["left out when null", { target_temp: null }, "°C", []],
+    ["left out by an older integration", {}, "°C", []],
+  ])("%s", async (_name, attributes, unit, expected) => {
+    expect(await rows(attributes, unit)).toEqual(expected);
+  });
+});
+
+// The matrix: each action a preheat request can take x each outcome it can
+// meet, checking the visible text, the buttons' disabled state and the error
+// row. A wait is only ever acknowledged with the result the action asked for.
+describe("smart preheat request outcomes", () => {
+  const REQUESTED_STATE = "2099-06-15 19:45:00";
+  const OTHER_STATE = "2099-06-16 10:00:00";
+  const UNCONFIRMED = "No confirmation from the sauna yet";
+
+  let card: SaunaCard | undefined;
+  let callService: ReturnType<typeof vi.fn>;
+  let errors: { mockRestore: () => void };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // A rejected service call is logged; keep the test output clean.
+    errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    card?.remove();
+    card = undefined;
+    errors.mockRestore();
+    vi.useRealTimers();
+  });
+
+  async function setup(scheduled: boolean): Promise<void> {
+    callService = vi.fn().mockResolvedValue(undefined);
+    const hass = graphHass("off", "off", 25, { callService });
+    hass.locale = { language: "en" };
+    hass.entities = {
+      ...hass.entities,
+      "datetime.next_session": {
+        entity_id: "datetime.next_session",
+        platform: "harvia_sauna",
+        translation_key: "next_session",
+        device_id: "d1",
+      },
+    };
+    hass.states["datetime.next_session"] = {
+      entity_id: "datetime.next_session",
+      state: scheduled ? REQUESTED_STATE : "unknown",
+      attributes: {},
+    };
+    card = new SaunaCard();
+    card.setConfig({
+      device_id: "d1",
+      show_preheat: true,
+      show_version: false,
+    });
+    card.hass = hass;
+    document.body.appendChild(card);
+    await card.updateComplete;
+  }
+
+  const $ = <E extends Element>(selector: string): E | null =>
+    card!.shadowRoot!.querySelector<E>(selector);
+  const input = () =>
+    $<HTMLInputElement>('.preheat input[type="datetime-local"]');
+  const submit = () =>
+    $<HTMLButtonElement>('.preheat form button[type="submit"]');
+  const cancel = () => $<HTMLButtonElement>(".preheat button.cancel");
+  const warn = () =>
+    $<HTMLElement>(".preheat .warn")?.textContent?.trim() ?? null;
+  const readyBy = () =>
+    $<HTMLElement>(".preheat .preheat-info span")
+      ?.textContent?.replace(/\s+/g, " ")
+      .trim() ?? null;
+
+  /** Let the service answer and the renders it causes finish. */
+  async function flush(): Promise<void> {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    await card!.updateComplete;
+    await card!.updateComplete;
+  }
+
+  async function startSchedule(): Promise<void> {
+    const field = input()!;
+    field.value = "2099-06-15T19:45";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    await card!.updateComplete;
+    field
+      .closest("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await flush();
+  }
+
+  async function startCancel(): Promise<void> {
+    cancel()!.click();
+    await flush();
+  }
+
+  async function report(state: string): Promise<void> {
+    card!.hass!.states["datetime.next_session"].state = state;
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    await card!.updateComplete;
+  }
+
+  async function refresh(): Promise<void> {
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    await card!.updateComplete;
+  }
+
+  interface Case {
+    scheduled: boolean;
+    start: () => Promise<void>;
+    /** The wait is visible, and nothing is shown as already confirmed. */
+    pending: () => void;
+    /** The bounded wait ran out: its warning, and the controls usable again. */
+    timedOut: () => void;
+    /** An unrelated state change leaves the warning alone. */
+    unrelated: () => Promise<void>;
+    /** The entity confirms the same request. */
+    confirm: () => Promise<void>;
+    /** The confirmation cleared the wait and its warning. */
+    confirmed: () => void | Promise<void>;
+    rejected: () => void;
+  }
+
+  const CASES: Record<"schedule" | "cancel", Case> = {
+    schedule: {
+      scheduled: false,
+      start: startSchedule,
+      pending: () => {
+        expect(input()!.disabled).toBe(true);
+        expect(submit()!.disabled).toBe(true);
+        expect(submit()!.textContent).toContain("Scheduling…");
+        expect(cancel()).toBeNull();
+        expect(readyBy()).toBeNull();
+        expect(warn()).toBeNull();
+      },
+      timedOut: () => {
+        expect(input()!.disabled).toBe(false);
+        expect(submit()!.disabled).toBe(false);
+        expect(submit()!.textContent).toContain("Schedule");
+        expect(warn()).toBe(UNCONFIRMED);
+      },
+      unrelated: async () => {
+        await refresh();
+        expect(warn()).toBe(UNCONFIRMED);
+        await report(OTHER_STATE);
+        expect(warn()).toBe(UNCONFIRMED);
+      },
+      confirm: () => report(REQUESTED_STATE),
+      confirmed: async () => {
+        expect(cancel()).not.toBeNull();
+        expect(cancel()!.disabled).toBe(false);
+        expect(readyBy()).toContain("Ready by");
+        expect(warn()).toBeNull();
+        // The late confirmation ends the draft like an in-time one: once the
+        // schedule is gone again, the form comes back empty.
+        await report("unknown");
+        expect(input()!.value).toBe("");
+      },
+      rejected: () => {
+        expect(input()!.disabled).toBe(false);
+        expect(submit()!.disabled).toBe(false);
+        expect(submit()!.textContent).toContain("Schedule");
+        expect(warn()).toBe("Could not schedule the preheat");
+      },
+    },
+    cancel: {
+      scheduled: true,
+      start: startCancel,
+      pending: () => {
+        expect(cancel()).not.toBeNull();
+        expect(cancel()!.disabled).toBe(true);
+        expect(cancel()!.textContent).toContain("Cancelling…");
+        expect(warn()).toBeNull();
+      },
+      timedOut: () => {
+        expect(cancel()!.disabled).toBe(false);
+        expect(cancel()!.textContent).toContain("Cancel");
+        expect(warn()).toBe(UNCONFIRMED);
+      },
+      unrelated: async () => {
+        await refresh();
+        expect(warn()).toBe(UNCONFIRMED);
+        await report(OTHER_STATE);
+        expect(warn()).toBe(UNCONFIRMED);
+      },
+      confirm: () => report("unknown"),
+      confirmed: () => {
+        expect(cancel()).toBeNull();
+        expect(input()).not.toBeNull();
+        expect(warn()).toBeNull();
+      },
+      rejected: () => {
+        expect(cancel()!.disabled).toBe(false);
+        expect(cancel()!.textContent).toContain("Cancel");
+        expect(readyBy()).not.toBeNull();
+        expect(warn()).toBe("Could not cancel the preheat");
+      },
+    },
+  };
+
+  for (const action of ["schedule", "cancel"] as const) {
+    describe(action, () => {
+      let c: Case;
+
+      beforeEach(async () => {
+        c = CASES[action];
+        await setup(c.scheduled);
+      });
+
+      it("rejected service call", async () => {
+        callService.mockRejectedValue(new Error("denied"));
+        await c.start();
+        c.rejected();
+      });
+
+      it("no confirmation by the timeout", async () => {
+        await c.start();
+        c.pending();
+        vi.advanceTimersByTime(30_000);
+        await card!.updateComplete;
+        await card!.updateComplete;
+        c.timedOut();
+      });
+
+      it("late confirmation after the timeout", async () => {
+        await c.start();
+        vi.advanceTimersByTime(30_000);
+        await card!.updateComplete;
+        await card!.updateComplete;
+        c.timedOut();
+        await c.unrelated();
+        await c.confirm();
+        await c.confirmed();
+      });
+
+      it("late answer after setConfig", async () => {
+        let resolveCall!: () => void;
+        callService.mockReturnValue(
+          new Promise<void>((resolve) => {
+            resolveCall = resolve;
+          }),
+        );
+        if (action === "schedule") {
+          const field = input()!;
+          field.value = "2099-06-15T19:45";
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+          await card!.updateComplete;
+          field
+            .closest("form")!
+            .dispatchEvent(
+              new Event("submit", { bubbles: true, cancelable: true }),
+            );
+        } else {
+          cancel()!.click();
+        }
+        await card!.updateComplete;
+        card!.setConfig({
+          device_id: "d1",
+          show_preheat: true,
+          show_version: false,
+        });
+        await card!.updateComplete;
+        resolveCall();
+        await flush();
+        // The late answer changed nothing: no pending label and no error.
+        expect(warn()).toBeNull();
+        expect(cancel()?.textContent ?? "").not.toContain("Cancelling…");
+        expect(submit()?.textContent ?? "").not.toContain("Scheduling…");
+        // Its timer is gone too: the warning never arrives later.
+        vi.advanceTimersByTime(30_000);
+        await card!.updateComplete;
+        expect(warn()).toBeNull();
+      });
+    });
+  }
+
+  // A detached card must end its wait: its timer would otherwise fire on a
+  // card nobody is watching, and a re-attached card would stay in "waiting"
+  // because no hass change arrives to settle it.
+  it("ends the wait when the card is detached, so a re-attached card is not stuck", async () => {
+    await setup(false);
+    await startSchedule();
+    expect(submit()!.textContent).toContain("Scheduling…");
+    card!.remove();
+    await card!.updateComplete;
+    document.body.appendChild(card!);
+    await card!.updateComplete;
+    // Not stuck: the form is back, usable, and no longer labelled pending.
+    expect(input()).not.toBeNull();
+    expect(input()!.disabled).toBe(false);
+    expect(submit()!.textContent).toContain("Schedule");
+    expect(submit()!.textContent).not.toContain("Scheduling…");
+    // The old wait's timer is gone: no warning arrives later.
+    vi.advanceTimersByTime(30_000);
+    await card!.updateComplete;
+    expect(warn()).toBeNull();
+  });
+
+  it("warns only after the 30 s wait, not before", async () => {
+    await setup(false);
+    await startSchedule();
+    vi.advanceTimersByTime(29_000);
+    await card!.updateComplete;
+    expect(warn()).toBeNull();
+    expect(submit()!.textContent).toContain("Scheduling…");
+    vi.advanceTimersByTime(1000);
+    await card!.updateComplete;
+    expect(warn()).toBe(UNCONFIRMED);
+  });
+
+  it("refreshes the next-session entity after a successful schedule, in order", async () => {
+    await setup(false);
+    await startSchedule();
+    expect(callService.mock.calls).toEqual([
+      [
+        "harvia_sauna",
+        "ready_at",
+        {
+          device_id: "d1",
+          ready_at: new Date("2099-06-15T19:45").toISOString(),
+        },
+      ],
+      [
+        "homeassistant",
+        "update_entity",
+        { entity_id: "datetime.next_session" },
+      ],
+    ]);
+  });
+
+  it("refreshes the next-session entity after a successful cancel, in order", async () => {
+    await setup(true);
+    await startCancel();
+    expect(callService.mock.calls).toEqual([
+      ["harvia_sauna", "cancel_preheat", { device_id: "d1" }],
+      [
+        "homeassistant",
+        "update_entity",
+        { entity_id: "datetime.next_session" },
+      ],
+    ]);
+  });
+
+  it("keeps waiting without an error when the refresh fails", async () => {
+    await setup(false);
+    callService
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("refresh denied"));
+    await startSchedule();
+    expect(callService).toHaveBeenCalledTimes(2);
+    expect(warn()).toBeNull();
+    expect(submit()!.textContent).toContain("Scheduling…");
+    // The wait is still bounded: the timeout still warns.
+    vi.advanceTimersByTime(30_000);
+    await card!.updateComplete;
+    expect(warn()).toBe(UNCONFIRMED);
+  });
+
+  it("does not refresh after a rejected service call", async () => {
+    await setup(false);
+    callService.mockRejectedValue(new Error("denied"));
+    await startSchedule();
+    expect(callService).toHaveBeenCalledTimes(1);
+    expect(warn()).toBe("Could not schedule the preheat");
+  });
+
+  it("does not refresh when another request or config took over", async () => {
+    await setup(false);
+    let resolveCall!: () => void;
+    callService.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveCall = resolve;
+      }),
+    );
+    await startSchedule();
+    card!.setConfig({
+      device_id: "d1",
+      show_preheat: true,
+      show_version: false,
+    });
+    await card!.updateComplete;
+    resolveCall();
+    await flush();
+    expect(callService).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The matrix: action (Schedule, Cancel) x mode (waiting, after the timeout) x
+// what the next-session entity reports (a schedule, unknown, unavailable,
+// missing). Only the result the action asked for, and only from a readable
+// entity, is ever acknowledged: "no schedule" and "cannot tell" differ.
+describe("smart preheat x entity reading", () => {
+  const SCHEDULED = "2099-06-15 19:45:00";
+  // The same instant as the input writes it.
+  const REQUESTED = "2099-06-15T19:45";
+  // A readable time that has already passed: nothing is planned then.
+  const PAST = "2000-01-01 12:00:00";
+  const UNCONFIRMED = "No confirmation from the sauna yet";
+  const READINGS = [
+    "schedule",
+    "unknown",
+    "unavailable",
+    "missing",
+    "past",
+  ] as const;
+  type Reading = (typeof READINGS)[number];
+  type Action = "schedule" | "cancel";
+
+  // What each action accepts as its confirmation.
+  const ACKED: Record<Action, Record<Reading, boolean>> = {
+    schedule: {
+      schedule: true,
+      unknown: false,
+      unavailable: false,
+      missing: false,
+      past: false,
+    },
+    cancel: {
+      schedule: false,
+      unknown: true,
+      unavailable: false,
+      missing: false,
+      past: true,
+    },
+  };
+
+  let card: SaunaCard | undefined;
+  let callService: ReturnType<typeof vi.fn>;
+  let errors: { mockRestore: () => void };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    card?.remove();
+    card = undefined;
+    errors.mockRestore();
+    vi.useRealTimers();
+  });
+
+  async function setup(scheduled: boolean): Promise<void> {
+    callService = vi.fn().mockResolvedValue(undefined);
+    const hass = graphHass("off", "off", 25, { callService });
+    hass.locale = { language: "en" };
+    hass.entities = {
+      ...hass.entities,
+      "datetime.next_session": {
+        entity_id: "datetime.next_session",
+        platform: "harvia_sauna",
+        translation_key: "next_session",
+        device_id: "d1",
+      },
+    };
+    hass.states["datetime.next_session"] = {
+      entity_id: "datetime.next_session",
+      state: scheduled ? SCHEDULED : "unknown",
+      attributes: {},
+    };
+    card = new SaunaCard();
+    card.setConfig({
+      device_id: "d1",
+      show_preheat: true,
+      show_version: false,
+    });
+    card.hass = hass;
+    document.body.appendChild(card);
+    await card.updateComplete;
+  }
+
+  const $ = <E extends Element>(selector: string): E | null =>
+    card!.shadowRoot!.querySelector<E>(selector);
+  const input = () =>
+    $<HTMLInputElement>('.preheat input[type="datetime-local"]');
+  const submit = () =>
+    $<HTMLButtonElement>('.preheat form button[type="submit"]');
+  const cancel = () => $<HTMLButtonElement>(".preheat button.cancel");
+  const head = () =>
+    $<HTMLElement>(".preheat-head")?.textContent?.replace(/\s+/g, " ").trim() ??
+    "";
+  const warn = () =>
+    $<HTMLElement>(".preheat .warn")?.textContent?.trim() ?? null;
+
+  async function flush(): Promise<void> {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    await card!.updateComplete;
+    await card!.updateComplete;
+  }
+
+  async function start(action: Action): Promise<void> {
+    if (action === "schedule") {
+      const field = input()!;
+      field.value = REQUESTED;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await card!.updateComplete;
+      field
+        .closest("form")!
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+    } else {
+      cancel()!.click();
+    }
+    await flush();
+  }
+
+  /** Make the next-session entity report one of the readings. */
+  async function read(reading: Reading): Promise<void> {
+    const states = card!.hass!.states;
+    if (reading === "missing") {
+      delete states["datetime.next_session"];
+    } else {
+      const entity = states["datetime.next_session"] ?? {
+        entity_id: "datetime.next_session",
+        attributes: {},
+      };
+      entity.state =
+        reading === "schedule"
+          ? SCHEDULED
+          : reading === "past"
+            ? PAST
+            : reading;
+      states["datetime.next_session"] = entity;
+    }
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    await card!.updateComplete;
+  }
+
+  function expectPending(action: Action): void {
+    if (action === "schedule") {
+      expect(submit()).not.toBeNull();
+      expect(submit()!.textContent).toContain("Scheduling…");
+      expect(submit()!.disabled).toBe(true);
+      expect(input()!.disabled).toBe(true);
+    } else {
+      expect(cancel()).not.toBeNull();
+      expect(cancel()!.textContent).toContain("Cancelling…");
+      expect(cancel()!.disabled).toBe(true);
+    }
+    expect(warn()).toBeNull();
+  }
+
+  function expectAcknowledged(action: Action): void {
+    expect(warn()).toBeNull();
+    if (action === "schedule") {
+      // The entity reported the requested time: the schedule is shown.
+      expect(submit()).toBeNull();
+      expect(cancel()).not.toBeNull();
+      expect(cancel()!.disabled).toBe(false);
+    } else {
+      // The entity is readable with no schedule: the form is back.
+      expect(cancel()).toBeNull();
+      expect(input()).not.toBeNull();
+    }
+  }
+
+  for (const action of ["schedule", "cancel"] as const) {
+    for (const mode of ["waiting", "after the timeout"] as const) {
+      for (const reading of READINGS) {
+        it(`${action} x ${mode} x ${reading}`, async () => {
+          await setup(action === "cancel");
+          await start(action);
+          expectPending(action);
+          if (mode === "after the timeout") {
+            vi.advanceTimersByTime(30_000);
+            await card!.updateComplete;
+            await card!.updateComplete;
+            expect(warn()).toBe(UNCONFIRMED);
+          }
+          await read(reading);
+          if (ACKED[action][reading]) {
+            expectAcknowledged(action);
+          } else if (mode === "waiting") {
+            expectPending(action);
+          } else {
+            expect(warn()).toBe(UNCONFIRMED);
+          }
+        });
+      }
+    }
+  }
+
+  it("acknowledges a cancel when the entity comes back without a schedule", async () => {
+    await setup(true);
+    await start("cancel");
+    expectPending("cancel");
+    // Contact is lost: that says nothing about the cancel.
+    await read("unavailable");
+    expectPending("cancel");
+    vi.advanceTimersByTime(30_000);
+    await card!.updateComplete;
+    await card!.updateComplete;
+    expect(warn()).toBe(UNCONFIRMED);
+    // Still gone: the warning stays.
+    await read("missing");
+    expect(warn()).toBe(UNCONFIRMED);
+    // The entity returns with no schedule: now the cancel is confirmed.
+    await read("unknown");
+    expect(warn()).toBeNull();
+    expect(cancel()).toBeNull();
+    expect(input()).not.toBeNull();
+  });
+
+  it("does not offer Schedule while the next-session entity cannot be read", async () => {
+    await setup(false);
+    // Readable but empty: the form is usable.
+    expect(input()!.disabled).toBe(false);
+    expect(head()).not.toContain("Unavailable");
+    // Type a time first, so the submit would be enabled if it were offered.
+    const field = input()!;
+    field.value = REQUESTED;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await card!.updateComplete;
+    expect(submit()!.disabled).toBe(false);
+    // Unavailable: the form is disabled and says so, and a submit dispatched
+    // anyway does not reach the service.
+    card!.hass!.states["datetime.next_session"].state = "unavailable";
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    expect(input()!.disabled).toBe(true);
+    expect(submit()!.disabled).toBe(true);
+    expect(head()).toContain("Unavailable");
+    input()!
+      .closest("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await flush();
+    expect(callService).not.toHaveBeenCalled();
+    // Missing entity: the same.
+    delete card!.hass!.states["datetime.next_session"];
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    expect(submit()!.disabled).toBe(true);
+    // Readable again with no schedule: the form comes back.
+    card!.hass!.states["datetime.next_session"] = {
+      entity_id: "datetime.next_session",
+      state: "unknown",
+      attributes: {},
+    };
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    expect(input()!.disabled).toBe(false);
+    expect(submit()!.disabled).toBe(false);
+    // A readable time that has passed is no schedule either: still offered.
+    card!.hass!.states["datetime.next_session"].state = PAST;
+    card!.hass = { ...card!.hass! };
+    await card!.updateComplete;
+    expect(input()!.disabled).toBe(false);
+    expect(submit()!.disabled).toBe(false);
+  });
+});
+
+describe("show_main", () => {
+  // Every part the main area owns; none may render when it is hidden.
+  const MAIN_SELECTORS = [
+    ".hero",
+    ".dial",
+    ".graph",
+    ".progress",
+    ".stepper",
+    ".chips",
+    ".presets",
+    ".preheat",
+    ".cta",
+    ".warn",
+  ] as const;
+
+  // A fully mapped sauna so every control-bearing part can render: thermostat
+  // (with presets and temperatures), power and aux switches, remote-allowed and
+  // door sensors, and a smart-preheat schedule entity.
+  function fullHass(
+    opts: {
+      climate?: string;
+      cur?: number;
+      remote?: string;
+      door?: string;
+    } = {},
+  ): Hass {
+    const climate = opts.climate ?? "off";
+    const cur = opts.cur ?? 25;
+    return {
+      states: {
+        "climate.diy": {
+          entity_id: "climate.diy",
+          state: climate,
+          attributes: {
+            current_temperature: cur,
+            temperature: 90,
+            preset_modes: ["eco"],
+            hvac_action: climate === "heat" ? "heating" : "idle",
+          },
+        },
+        "switch.power": {
+          entity_id: "switch.power",
+          state: climate === "off" ? "off" : "on",
+          attributes: {},
+        },
+        "switch.light": {
+          entity_id: "switch.light",
+          state: "off",
+          attributes: {},
+        },
+        "binary_sensor.remote": {
+          entity_id: "binary_sensor.remote",
+          state: opts.remote ?? "on",
+          attributes: {},
+        },
+        "binary_sensor.door": {
+          entity_id: "binary_sensor.door",
+          state: opts.door ?? "off",
+          attributes: {},
+        },
+        "datetime.next_session": {
+          entity_id: "datetime.next_session",
+          state: "2099-12-19T18:00:00+00:00",
+          attributes: {},
+        },
+      },
+      entities: {},
+      devices: {},
+    } as unknown as Hass;
+  }
+
+  const ENTITY_MAP = {
+    thermostat: "climate.diy",
+    power: "switch.power",
+    light: "switch.light",
+    remoteAllowed: "binary_sensor.remote",
+    door: "binary_sensor.door",
+    nextSession: "datetime.next_session",
+  };
+
+  async function mount(
+    layout: "status-dashboard" | "thermostat-hero" | "compact" | undefined,
+    showMain: boolean,
+    hass: Hass,
+    extra: Record<string, unknown> = {},
+  ): Promise<SaunaCard> {
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: ENTITY_MAP,
+      show_preheat: true,
+      layout,
+      show_main: showMain,
+      ...extra,
+    } as never);
+    document.body.appendChild(card);
+    card.hass = hass;
+    await card.updateComplete;
+    return card;
+  }
+
+  // Drive a mounted card through a whole session and into a cooldown window
+  // with two samples, so the falling curve is drawable.
+  async function driveCooling(card: SaunaCard): Promise<void> {
+    card.hass = fullHass({ climate: "off", cur: 25 });
+    await card.updateComplete;
+    card.hass = fullHass({ climate: "heat", cur: 25 });
+    await card.updateComplete;
+    card.hass = fullHass({ climate: "heat", cur: 40 });
+    await card.updateComplete;
+    card.hass = fullHass({ climate: "off", cur: 70 });
+    await card.updateComplete;
+    vi.advanceTimersByTime(5 * 60_000 + 1);
+    card.hass = fullHass({ climate: "off", cur: 65 });
+    await card.updateComplete;
+  }
+
+  const q = (c: SaunaCard, sel: string): Element | null =>
+    c.shadowRoot!.querySelector(sel);
+
+  // ---- the full matrix: layout × show_main × sauna state ----
+
+  const LAYOUTS = ["status-dashboard", "thermostat-hero", "compact"] as const;
+  const STATES = ["off", "heating", "cooling", "remote-blocked"] as const;
+
+  for (const layout of LAYOUTS) {
+    for (const state of STATES) {
+      for (const showMain of [false, true]) {
+        it(`matrix: ${layout} × ${state} × show_main ${showMain ? "on" : "off"}`, async () => {
+          vi.useFakeTimers();
+          vi.setSystemTime(new Date(1_700_000_000_000));
+          try {
+            const hass =
+              state === "heating"
+                ? fullHass({ climate: "heat", cur: 60 })
+                : state === "remote-blocked"
+                  ? fullHass({ climate: "off", cur: 25, remote: "off" })
+                  : fullHass({ climate: "off", cur: 25 });
+            const extra = {
+              remote_off_action: "compact",
+              dashboard_tiles: ["current_temp"],
+              hero_items: ["current_temp"],
+            };
+            const card = await mount(layout, showMain, hass, extra);
+            if (state === "cooling") await driveCooling(card);
+
+            if (layout === "compact") {
+              // show_main has no effect in compact: the rendering is identical.
+              const other = await mount(layout, !showMain, hass, extra);
+              if (state === "cooling") await driveCooling(other);
+              expect(card.shadowRoot!.innerHTML).toBe(
+                other.shadowRoot!.innerHTML,
+              );
+              other.remove();
+            } else if (!showMain) {
+              for (const sel of MAIN_SELECTORS) expect(q(card, sel)).toBeNull();
+              // Header and tiles remain.
+              expect(q(card, ".head .title")).toBeTruthy();
+              expect(q(card, ".badge")).toBeTruthy();
+              expect(q(card, ".tiles")).toBeTruthy();
+              // No layout switch either: there are no controls to lock.
+              expect(q(card, ".compact")).toBeNull();
+            } else if (state === "remote-blocked") {
+              // Existing behaviour: a compact action reshapes the card.
+              expect(q(card, ".compact")).toBeTruthy();
+            } else if (state === "cooling") {
+              expect(q(card, ".graph.cooldown")).toBeTruthy();
+            } else {
+              expect(
+                q(card, layout === "thermostat-hero" ? ".dial" : ".hero"),
+              ).toBeTruthy();
+              expect(q(card, ".cta")).toBeTruthy();
+            }
+            card.remove();
+          } finally {
+            vi.useRealTimers();
+          }
+        });
+      }
+    }
+  }
+
+  // ---- each hidden part, proven present when the main area is on ----
+
+  it("hides the dashboard hero and progress bar, and shows them when on", async () => {
+    const off = await mount("status-dashboard", false, fullHass());
+    expect(q(off, ".hero")).toBeNull();
+    expect(q(off, ".progress")).toBeNull();
+    off.remove();
+
+    const on = await mount("status-dashboard", true, fullHass());
+    expect(q(on, ".hero")).toBeTruthy();
+    expect(q(on, ".progress")).toBeTruthy();
+    on.remove();
+  });
+
+  it("hides the hero dial and its temperature stepper, and shows them when on", async () => {
+    const off = await mount("thermostat-hero", false, fullHass());
+    expect(q(off, ".dial")).toBeNull();
+    expect(q(off, ".stepper")).toBeNull();
+    off.remove();
+
+    const on = await mount("thermostat-hero", true, fullHass());
+    expect(q(on, ".dial")).toBeTruthy();
+    expect(q(on, ".stepper")).toBeTruthy();
+    on.remove();
+  });
+
+  it("hides the heatup graph, and shows it when on", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_700_000_000_000));
+    try {
+      const card = await mount(
+        "status-dashboard",
+        false,
+        fullHass({ climate: "heat", cur: 60 }),
+      );
+      vi.advanceTimersByTime(60_000);
+      card.hass = fullHass({ climate: "heat", cur: 66 });
+      await card.updateComplete;
+      expect(q(card, ".graph")).toBeNull();
+      card.remove();
+
+      const shown = await mount(
+        "status-dashboard",
+        true,
+        fullHass({ climate: "heat", cur: 60 }),
+      );
+      vi.advanceTimersByTime(60_000);
+      shown.hass = fullHass({ climate: "heat", cur: 66 });
+      await shown.updateComplete;
+      expect(q(shown, ".graph")).toBeTruthy();
+      shown.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hides the control chips, presets, preheat and CTA, and shows them when on", async () => {
+    const off = await mount("status-dashboard", false, fullHass());
+    for (const sel of [".chips", ".presets", ".preheat", ".cta"]) {
+      expect(q(off, sel)).toBeNull();
+    }
+    off.remove();
+
+    const on = await mount("status-dashboard", true, fullHass());
+    for (const sel of [".chips", ".presets", ".preheat", ".cta", ".stepper"]) {
+      expect(q(on, sel)).toBeTruthy();
+    }
+    on.remove();
+  });
+
+  it("hides the door warning, and shows it when on", async () => {
+    const off = await mount(
+      "status-dashboard",
+      false,
+      fullHass({ climate: "heat", door: "on" }),
+    );
+    expect(q(off, ".warn")).toBeNull();
+    off.remove();
+
+    const on = await mount(
+      "status-dashboard",
+      true,
+      fullHass({ climate: "heat", door: "on" }),
+    );
+    expect(q(on, ".warn")).toBeTruthy();
+    on.remove();
+  });
+
+  it("hides a start notice, and shows it when on", async () => {
+    // A start attempt with the door open raises the caution notice; "none" keeps
+    // the start button usable so the attempt actually happens. The attempt needs
+    // the main area, so trigger it first and then toggle show_main on one card.
+    const base = {
+      type: "custom:sauna-card",
+      integration: "manual",
+      entity_map: ENTITY_MAP,
+      show_preheat: true,
+      layout: "thermostat-hero",
+      remote_off_action: "none",
+    };
+    const card = new SaunaCard();
+    card.setConfig({ ...base, show_main: true } as never);
+    document.body.appendChild(card);
+    card.hass = fullHass({ door: "on" });
+    await card.updateComplete;
+    (
+      card.shadowRoot!.querySelector(".cta button") as HTMLButtonElement
+    ).click();
+    await card.updateComplete;
+    expect(q(card, ".warn")).toBeTruthy();
+
+    card.setConfig({ ...base, show_main: false } as never);
+    await card.updateComplete;
+    expect(q(card, ".warn")).toBeNull();
+
+    card.setConfig({ ...base, show_main: true } as never);
+    await card.updateComplete;
+    expect(q(card, ".warn")).toBeTruthy();
+    card.remove();
+  });
+
+  // ---- layout guard ----
+
+  for (const action of ["compact", "compact_locked"]) {
+    it(`keeps the configured layout when remote start is blocked (${action})`, async () => {
+      const card = await mount(
+        "status-dashboard",
+        false,
+        fullHass({ remote: "off" }),
+        { remote_off_action: action },
+      );
+      expect(q(card, ".compact")).toBeNull();
+      expect(q(card, ".hero")).toBeNull();
+      // The status pill still signals the block with a lock.
+      expect(q(card, ".badge ha-icon")?.getAttribute("icon")).toBe("mdi:lock");
+      card.remove();
+    });
+  }
+
+  it("still switches to compact on a blocked remote start when the main area is on", async () => {
+    const card = await mount(
+      "status-dashboard",
+      true,
+      fullHass({ remote: "off" }),
+      { remote_off_action: "compact" },
+    );
+    expect(q(card, ".compact")).toBeTruthy();
+    card.remove();
+  });
+
+  // ---- sizing, empty tiles and data fetching ----
+
+  it("sizes a main-less card by its tile count, three per row", () => {
+    const card = new SaunaCard();
+    const rowsFor = (n: number): number => 2 + Math.ceil(n / 3);
+    const cases = [undefined, 0, 1, 3, 4, 6, 9] as const;
+    for (const layout of ["status-dashboard", "thermostat-hero"] as const) {
+      for (const n of cases) {
+        const hero = layout === "thermostat-hero";
+        // Omitted: the dashboard falls back to its default list, the hero to [].
+        const expected = rowsFor(
+          n ?? (hero ? 0 : DEFAULT_DASHBOARD_TILES.length),
+        );
+        const tiles =
+          n === undefined
+            ? {}
+            : hero
+              ? { hero_items: Array.from({ length: n }, () => "status") }
+              : { dashboard_tiles: Array.from({ length: n }, () => "status") };
+        card.setConfig({
+          type: "custom:sauna-card",
+          layout,
+          show_main: false,
+          ...tiles,
+        });
+        expect(card.getCardSize(), `${layout} ${n ?? "omitted"}`).toBe(
+          expected,
+        );
+      }
+    }
+  });
+
+  it("leaves the card size unchanged when show_main is on or in compact", () => {
+    const card = new SaunaCard();
+    for (const layout of ["status-dashboard", "thermostat-hero"] as const) {
+      card.setConfig({ type: "custom:sauna-card", layout });
+      expect(card.getCardSize()).toBe(5);
+    }
+    // Compact is unaffected by show_main.
+    card.setConfig({ type: "custom:sauna-card", layout: "compact" });
+    expect(card.getCardSize()).toBe(3);
+    card.setConfig({
+      type: "custom:sauna-card",
+      layout: "compact",
+      show_main: false,
+    });
+    expect(card.getCardSize()).toBe(3);
+  });
+
+  it("always lets the section view size the card to its content", () => {
+    const card = new SaunaCard();
+    for (const layout of [
+      "status-dashboard",
+      "thermostat-hero",
+      "compact",
+    ] as const) {
+      for (const showMain of [false, true]) {
+        for (const controls of ["none", "power+temp"] as const) {
+          card.setConfig({
+            type: "custom:sauna-card",
+            layout,
+            show_main: showMain,
+            controls,
+          });
+          expect(
+            card.getGridOptions(),
+            `${layout} show_main=${showMain} controls=${controls}`,
+          ).toEqual({ rows: "auto", columns: 12, min_columns: 6 });
+        }
+      }
+    }
+  });
+
+  it("shows the header alone when no tiles are selected, without error", async () => {
+    const dash = await mount("status-dashboard", false, fullHass(), {
+      dashboard_tiles: [],
+    });
+    expect(q(dash, ".head")).toBeTruthy();
+    expect(q(dash, ".tiles")).toBeNull();
+    dash.remove();
+    // thermostat-hero's tile list is empty by default.
+    const hero = await mount("thermostat-hero", false, fullHass());
+    expect(q(hero, ".head")).toBeTruthy();
+    expect(q(hero, ".tiles")).toBeNull();
+    hero.remove();
+  });
+
+  it("accepts a boolean show_main and rejects other types", () => {
+    const card = new SaunaCard();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", show_main: false }),
+    ).not.toThrow();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", show_main: "no" }),
+    ).toThrow();
+  });
+
+  it("does not fetch the temperature history while the main area is hidden", async () => {
+    const callWS = vi.fn().mockResolvedValue({ "sensor.cur": [] });
+    const card = new SaunaCard();
+    card.setConfig({ type: "custom:sauna-card", show_main: false });
+    document.body.appendChild(card);
+    card.hass = graphHass("on", "on", 60, { callWS });
+    await card.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(
+      callWS.mock.calls.filter(
+        (c) =>
+          (c[0] as { entity_ids?: string[] }).entity_ids?.[0] === "sensor.cur",
+      ),
+    ).toHaveLength(0);
+    card.remove();
+  });
+
+  it("does not reconstruct a cooldown from the recorder while the main area is hidden", async () => {
+    // Warm and off after a reload: the reconstruction path would fetch if the
+    // graph were visible.
+    const callWS = vi.fn().mockResolvedValue({});
+    const card = new SaunaCard();
+    card.setConfig({ type: "custom:sauna-card", show_main: false });
+    document.body.appendChild(card);
+    card.hass = graphHass("off", "off", 30, { callWS });
+    await card.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(callWS).not.toHaveBeenCalled();
+    card.remove();
+  });
+
+  // ---- show_status: the header badge, independent of show_main ----
+
+  for (const layout of LAYOUTS) {
+    for (const showMain of [false, true]) {
+      for (const showStatus of [undefined, true, false] as const) {
+        const statusName =
+          showStatus === undefined ? "omitted" : showStatus ? "on" : "off";
+        it(`show_status matrix: ${layout} × show_main ${showMain ? "on" : "off"} × show_status ${statusName}`, async () => {
+          const extra: Record<string, unknown> = {
+            dashboard_tiles: ["current_temp"],
+            hero_items: ["current_temp"],
+          };
+          if (showStatus !== undefined) extra.show_status = showStatus;
+          const card = await mount(layout, showMain, fullHass(), extra);
+          if (layout === "compact") {
+            // Compact has no header badge (status is a slot): no effect here.
+            expect(q(card, ".head")).toBeNull();
+            expect(q(card, ".badge")).toBeNull();
+          } else {
+            expect(q(card, ".head .title")).toBeTruthy();
+            if (showStatus === false) expect(q(card, ".badge")).toBeNull();
+            else expect(q(card, ".badge")).toBeTruthy();
+          }
+          card.remove();
+        });
+      }
+    }
+  }
+
+  it("keeps the status tile when the header badge is hidden", async () => {
+    const dash = await mount("status-dashboard", true, fullHass(), {
+      show_status: false,
+      dashboard_tiles: ["status"],
+    });
+    expect(q(dash, ".badge")).toBeNull();
+    expect(q(dash, ".tiles")?.textContent).toContain("Status");
+    dash.remove();
+
+    const hero = await mount("thermostat-hero", true, fullHass(), {
+      show_status: false,
+      hero_items: ["status"],
+    });
+    expect(q(hero, ".badge")).toBeNull();
+    expect(q(hero, ".tiles")?.textContent).toContain("Status");
+    hero.remove();
+  });
+
+  it("keeps the remote-off behaviour when the header badge is hidden", async () => {
+    // A compact action still reshapes the card.
+    const compact = await mount(
+      "status-dashboard",
+      true,
+      fullHass({ remote: "off" }),
+      { show_status: false, remote_off_action: "compact" },
+    );
+    expect(q(compact, ".compact")).toBeTruthy();
+    compact.remove();
+
+    // disable_start still disables the start button.
+    const blocked = await mount(
+      "status-dashboard",
+      true,
+      fullHass({ remote: "off" }),
+      { show_status: false, remote_off_action: "disable_start" },
+    );
+    expect(q(blocked, ".badge")).toBeNull();
+    expect(
+      (q(blocked, ".cta button") as HTMLButtonElement | null)?.disabled,
+    ).toBe(true);
+    blocked.remove();
+
+    // The door warning still shows.
+    const door = await mount(
+      "status-dashboard",
+      true,
+      fullHass({ climate: "heat", door: "on" }),
+      { show_status: false },
+    );
+    expect(q(door, ".warn")).toBeTruthy();
+    door.remove();
+  });
+
+  it("accepts a boolean show_status and rejects other types", () => {
+    const card = new SaunaCard();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", show_status: false }),
+    ).not.toThrow();
+    expect(() =>
+      card.setConfig({ type: "custom:sauna-card", show_status: "no" }),
+    ).toThrow();
+  });
+
+  // ---- history fetch race: a graph hidden mid-fetch must fetch again ----
+
+  function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
+    let resolve!: (v: T) => void;
+    const promise = new Promise<T>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  const RECORDER_MAP = { ...ENTITY_MAP, currentTemperature: "sensor.cur" };
+
+  /** A hass with the thermostat in `climate`, recorder access, and the current
+   * temperature in the sensor the history fetch reads. */
+  function recorderHass(
+    cur: number,
+    callWS: ReturnType<typeof vi.fn>,
+    climate: "heat" | "off" = "heat",
+  ): Hass {
+    const h = fullHass({ climate, cur }) as Hass;
+    h.states["sensor.cur"] = {
+      entity_id: "sensor.cur",
+      state: String(cur),
+      attributes: {},
+    };
+    h.callWS = callWS as unknown as Hass["callWS"];
+    return h;
+  }
+
+  // Temperature history only: the session-start lookup is its own call.
+  const historyCalls = (callWS: ReturnType<typeof vi.fn>): number =>
+    callWS.mock.calls.filter(
+      (c) =>
+        (c[0] as { type?: string }).type === "history/history_during_period" &&
+        (c[0] as { entity_ids?: string[] }).entity_ids?.[0] === "sensor.cur",
+    ).length;
+
+  /** Change one config key on the mounted card, keeping the rest. */
+  async function reconfigure(
+    card: SaunaCard,
+    patch: Record<string, unknown>,
+  ): Promise<void> {
+    const cfg = (card as unknown as { _config: Record<string, unknown> })
+      ._config;
+    card.setConfig({ ...cfg, ...patch } as never);
+    await card.updateComplete;
+  }
+
+  /** Number of points in the drawn temperature curve (both tones count). */
+  const curvePoints = (card: SaunaCard): number =>
+    [...card.shadowRoot!.querySelectorAll(".graph polyline")].reduce(
+      (n, el) =>
+        n + (el.getAttribute("points") ?? "").split(" ").filter(Boolean).length,
+      0,
+    );
+
+  const flushFetch = async (): Promise<void> => {
+    await new Promise((r) => setTimeout(r, 0));
+    await Promise.resolve();
+  };
+
+  for (const flag of ["show_main", "show_heatup_graph"] as const) {
+    it(`keeps a hidden graph's history reply without refetching (${flag})`, async () => {
+      const first =
+        deferred<Record<string, Array<{ s: string; lu: number }>>>();
+      // Rows inside the 2 h heat-up window: the axis starts at the last
+      // continuous warm-up, so older rows would fall outside the drawn curve.
+      const base = Math.round(Date.now() / 1000) - 600;
+      // The start lookup answers at once; the temperature history is deferred.
+      const callWS = vi
+        .fn()
+        .mockImplementation((msg: { entity_ids?: string[] }) =>
+          msg.entity_ids?.[0] === "switch.power"
+            ? Promise.resolve({
+                "switch.power": [
+                  { s: "off", lu: base - 600 },
+                  { s: "on", lu: base },
+                ],
+              })
+            : first.promise,
+        );
+      const card = await mount(
+        "status-dashboard",
+        true,
+        recorderHass(60, callWS),
+        { entity_map: RECORDER_MAP },
+      );
+      await flushFetch();
+      expect(historyCalls(callWS)).toBe(1);
+      const before = curvePoints(card);
+
+      // The graph is turned off while the recorder answer is in flight. The
+      // reply still belongs to the same pass, so it is merged anyway.
+      await reconfigure(card, { [flag]: false });
+      first.resolve({ "sensor.cur": [{ s: "40", lu: base }] });
+      await flushFetch();
+      await card.updateComplete;
+
+      // Turning it back on shows the merged answer and does not fetch again.
+      await reconfigure(card, { [flag]: true });
+      expect(historyCalls(callWS)).toBe(1);
+      card.hass = recorderHass(62, callWS);
+      await card.updateComplete;
+      expect(historyCalls(callWS)).toBe(1);
+      expect(curvePoints(card)).toBeGreaterThan(before);
+      card.remove();
+    });
+  }
+
+  it("keeps a hidden cooldown graph's history reply without refetching", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_700_000_000_000));
+    try {
+      const first =
+        deferred<Record<string, Array<{ s: string; lu: number }>>>();
+      const callWS = vi
+        .fn()
+        .mockResolvedValue({ "sensor.cur": [{ s: "50", lu: 1_699_999_700 }] });
+      const card = new SaunaCard();
+      card.setConfig({
+        type: "custom:sauna-card",
+        integration: "manual",
+        entity_map: RECORDER_MAP,
+      } as never);
+      document.body.appendChild(card);
+      card.hass = recorderHass(25, callWS, "off");
+      await card.updateComplete;
+      card.hass = recorderHass(25, callWS, "heat");
+      await card.updateComplete;
+      card.hass = recorderHass(40, callWS, "heat");
+      await card.updateComplete;
+      // The cooldown fetch is the deferred one; the earlier heatup fetch resolved.
+      vi.advanceTimersByTime(10 * 60_000);
+      callWS.mockReturnValueOnce(first.promise);
+      card.hass = recorderHass(70, callWS, "off");
+      await card.updateComplete;
+      expect(historyCalls(callWS)).toBe(2);
+
+      // A second sparse sample, then the graph is turned off mid-fetch.
+      vi.advanceTimersByTime(5 * 60_000 + 1);
+      card.hass = recorderHass(65, callWS, "off");
+      await card.updateComplete;
+      await reconfigure(card, { show_cooldown_graph: false });
+      first.resolve({ "sensor.cur": [{ s: "60", lu: 1_700_000_300 }] });
+      await vi.advanceTimersByTimeAsync(0);
+      await card.updateComplete;
+
+      // The reply belongs to the same anchor: turning the graph back on shows
+      // it without another fetch.
+      await reconfigure(card, { show_cooldown_graph: true });
+      expect(historyCalls(callWS)).toBe(2);
+      card.hass = recorderHass(63, callWS, "off");
+      await card.updateComplete;
+      expect(historyCalls(callWS)).toBe(2);
+      expect(curvePoints(card)).toBeGreaterThan(0);
+      card.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("session start lookup gating", () => {
+  const startCalls = (callWS: ReturnType<typeof vi.fn>): number =>
+    callWS.mock.calls.filter(
+      (c) =>
+        (c[0] as { entity_ids?: string[] }).entity_ids?.[0] ===
+        "binary_sensor.heat",
+    ).length;
+
+  const LAYOUTS = ["status-dashboard", "thermostat-hero", "compact"] as const;
+
+  for (const layout of LAYOUTS) {
+    for (const showMain of [true, false]) {
+      for (const showGraph of [true, false]) {
+        for (const showStatus of [true, false]) {
+          for (const etaTile of [true, false]) {
+            // What the ready time is shown on, per layout:
+            // - dashboard: the graph and the "ready at" line under the bar
+            //   (both in the main area), the header badge, an eta tile.
+            // - hero: the graph (main area), the header badge, an eta tile.
+            // - compact: no main area and no header badge; only an eta slot.
+            const expected =
+              layout === "compact"
+                ? etaTile
+                : layout === "status-dashboard"
+                  ? showMain || showStatus || etaTile
+                  : (showMain && showGraph) || showStatus || etaTile;
+            it(`${layout} × show_main ${showMain ? "on" : "off"} × graph ${
+              showGraph ? "on" : "off"
+            } × show_status ${showStatus ? "on" : "off"} × eta ${
+              etaTile ? "chosen" : "not chosen"
+            } → lookup ${expected ? "yes" : "no"}`, async () => {
+              const callWS = vi.fn().mockResolvedValue({ "sensor.cur": [] });
+              const card = new SaunaCard();
+              card.setConfig({
+                type: "custom:sauna-card",
+                layout,
+                show_main: showMain,
+                show_heatup_graph: showGraph,
+                show_status: showStatus,
+                dashboard_tiles: etaTile ? ["eta"] : ["humidity"],
+                hero_items: etaTile ? ["eta"] : ["humidity"],
+                compact_slots: etaTile
+                  ? { left: "status", mid: "name", right: "eta" }
+                  : { left: "status", mid: "name", right: "current_temp" },
+              });
+              document.body.appendChild(card);
+              card.hass = graphHass("on", "on", 60, { callWS });
+              await card.updateComplete;
+              await new Promise((r) => setTimeout(r, 0));
+              expect(startCalls(callWS)).toBe(expected ? 1 : 0);
+              card.remove();
+            });
+          }
+        }
+      }
+    }
+  }
+
+  it("looks the start up for a remaining tile without a countdown", async () => {
+    const callWS = vi.fn().mockResolvedValue({ "sensor.cur": [] });
+    const card = new SaunaCard();
+    card.setConfig({
+      type: "custom:sauna-card",
+      show_main: false,
+      show_status: false,
+      dashboard_tiles: ["remaining"],
+    });
+    document.body.appendChild(card);
+    card.hass = graphHass("on", "on", 60, { callWS });
+    await card.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(startCalls(callWS)).toBe(1);
+    card.remove();
   });
 });

@@ -1,18 +1,43 @@
 // Status + item metadata shared by the card and the badge. Keeping the icon and
 // label maps here (rather than inline in the card) lets the badge render the
 // same status vocabulary without duplicating it.
-import type { SaunaState, SaunaStatus } from "./types";
+import type {
+  CostKey,
+  NumberDisplay,
+  EnergyStatKey,
+  SaunaState,
+  SaunaStatus,
+  TimeStatKey,
+} from "./types";
+import { fromCelsius } from "./utils/temperature";
+import { costEntityKey } from "./utils/costs";
+import { sessionEntityKey } from "./utils/sessions";
+import { energyEntityKey } from "./utils/energy";
+import { timeEntityKey } from "./utils/time";
+import { formatClock, formatSessionTime } from "./utils/datetime";
+import { formatNumber } from "./utils/number-format";
 
-export const STATUS_ICON: Record<SaunaStatus, string> = {
+/** What the status shows: the sauna status, "stopping" until the heater confirms
+ * a stop, or "cooling" for an off sauna still above the cooldown limit. */
+export type DisplayStatus = SaunaStatus | "stopping" | "cooling";
+
+export const displayStatus = (s: SaunaState): DisplayStatus =>
+  s.stopping ? "stopping" : s.cooling ? "cooling" : s.status;
+
+export const STATUS_ICON: Record<DisplayStatus, string> = {
   off: "mdi:power",
+  stopping: "mdi:power-standby",
+  cooling: "mdi:snowflake",
   heating: "mdi:fire",
   ready: "mdi:check-circle",
   idle: "mdi:timer-sand-empty",
   unknown: "mdi:help-circle",
 };
 
-export const STATUS_KEY: Record<SaunaStatus, string> = {
+export const STATUS_KEY: Record<DisplayStatus, string> = {
   off: "state.off",
+  stopping: "state.stopping",
+  cooling: "state.cooling",
   heating: "state.heating",
   ready: "state.ready",
   idle: "state.idle",
@@ -48,8 +73,43 @@ export type BadgeItemKey =
   | "session_length"
   | "power"
   | "energy"
+  | "energy_week"
+  | "energy_month"
+  | "energy_year"
+  | "energy_7d"
+  | "energy_30d"
+  | "energy_365d"
+  | "energy_total"
+  | "cost_start"
+  | "cost_total"
+  | "cost_week"
+  | "cost_month"
+  | "cost_year"
+  | "cost_7d"
+  | "cost_30d"
+  | "cost_365d"
   | "sessions"
   | "sessions_week"
+  | "sessions_month"
+  | "sessions_year"
+  | "sessions_7d"
+  | "sessions_30d"
+  | "sessions_365d"
+  | "sessions_total"
+  | "time_today"
+  | "time_week"
+  | "time_month"
+  | "time_year"
+  | "time_7d"
+  | "time_30d"
+  | "time_365d"
+  | "time_total"
+  | "average_length"
+  | "average_energy"
+  | "average_cost"
+  | "last_session_start"
+  | "last_session_end"
+  | "last_session_cost"
   | "last_session_duration"
   | "last_session_max_temp"
   | "last_session_energy"
@@ -104,12 +164,46 @@ export const BADGE_ITEM_KEYS: BadgeItemKey[] = [
   "session_length",
   "power",
   "energy",
+  "energy_week",
+  "energy_month",
+  "energy_year",
+  "energy_7d",
+  "energy_30d",
+  "energy_365d",
+  "energy_total",
+  "cost_start",
+  "cost_total",
+  "cost_week",
+  "cost_month",
+  "cost_year",
+  "cost_7d",
+  "cost_30d",
+  "cost_365d",
   "sessions",
   "sessions_week",
+  "sessions_month",
+  "sessions_year",
+  "sessions_7d",
+  "sessions_30d",
+  "sessions_365d",
+  "sessions_total",
+  "time_today",
+  "time_week",
+  "time_month",
+  "time_year",
+  "time_7d",
+  "time_30d",
+  "time_365d",
+  "time_total",
+  "average_length",
+  "average_energy",
+  "average_cost",
   "last_session_duration",
   "last_session_max_temp",
   "last_session_energy",
-  "records",
+  "last_session_start",
+  "last_session_end",
+  "last_session_cost",
   "record_max_temp",
   "record_duration",
   "aroma_level",
@@ -165,6 +259,12 @@ export interface BadgeItemDef {
    * (e.g. `eta`) that have no backing entity; those stay non-clickable.
    */
   entityKey?: string;
+  /**
+   * Another item that makes sense in this one's place when it has no value
+   * (e.g. the session length for the remaining time while the sauna is off).
+   * The renderer shows that item's own name, value, icon and entity.
+   */
+  alternative?: (s: SaunaState) => BadgeItemKey | undefined;
 }
 
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
@@ -178,9 +278,17 @@ function heatProgress(s: SaunaState): number | undefined {
 }
 
 // The degree sign rides along in the value text (full size, naturally
-// top-aligned like the card), not as a shrunk trailing unit.
-const temp = (v: number | undefined): ItemValue | null =>
-  v === undefined ? null : { text: `${Math.round(v)}°` };
+// top-aligned like the card), not as a shrunk trailing unit. Values are °C
+// internally and shown in Home Assistant's unit.
+const temp = (s: SaunaState, v: number | undefined): ItemValue | null =>
+  v === undefined
+    ? null
+    : {
+        text: `${formatNumber(
+          Math.round(fromCelsius(v, s.tempUnit)),
+          s.numberDisplay,
+        )}°`,
+      };
 
 type Get<T> = (s: SaunaState) => T | undefined;
 
@@ -193,7 +301,12 @@ function numVal(
   return (s) => {
     const v = get(s);
     if (v === undefined) return null;
-    const text = dec ? v.toFixed(dec) : `${Math.round(v)}`;
+    const text = dec
+      ? formatNumber(v, s.numberDisplay, {
+          minimumFractionDigits: dec,
+          maximumFractionDigits: dec,
+        })
+      : formatNumber(Math.round(v), s.numberDisplay);
     return unit ? { text, unit } : { text };
   };
 }
@@ -201,6 +314,21 @@ function numVal(
 /** Whole-minute value with the compact "min" unit (identical across locales). */
 const minutesVal = (get: Get<number>): ((s: SaunaState) => ItemValue | null) =>
   numVal(get, "min");
+
+/** A pass length: whole minutes, marked "~" when the heat-up was taken off. */
+const passLengthVal =
+  (get: Get<number>): ((s: SaunaState) => ItemValue | null) =>
+  (s) => {
+    const v = get(s);
+    if (v === undefined) return null;
+    return {
+      text: `${s.passLengthApprox ? "~" : ""}${formatNumber(
+        Math.round(v),
+        s.numberDisplay,
+      )}`,
+      unit: "min",
+    };
+  };
 
 /** On/off value from a boolean field, localized; null when absent. */
 function boolVal(
@@ -242,28 +370,116 @@ function strVal(get: Get<string>): (s: SaunaState) => ItemValue | null {
   };
 }
 
-/** A short local clock time (HH:mm) from an ISO timestamp; null when absent or
- * unparseable. Uses the runtime locale, matching how HA renders nearby times. */
-function isoTimeVal(get: Get<string>): (s: SaunaState) => ItemValue | null {
+/**
+ * A cost item: the amount is already formatted by the cost layer (currency and
+ * decimals applied), which also fills the source entity for more-info. Hidden
+ * when there is no readable source, so a missing sensor never reads as 0.
+ */
+function costItem(key: CostKey, icon: string, labelKey: string): BadgeItemDef {
+  return {
+    icon: () => icon,
+    labelKey,
+    value: (s) => s.costs?.[key] ?? null,
+    entityKey: costEntityKey(key),
+  };
+}
+
+/** A statistics-backed energy item: kWh with one decimal, hidden when the
+ * figure is unreadable. The total falls back to the live sensor value; the
+ * periods never do. */
+function energyStatItem(
+  key: EnergyStatKey,
+  icon: string,
+  labelKey: string,
+): BadgeItemDef {
+  return {
+    icon: () => icon,
+    labelKey,
+    value: (s) => {
+      const v = s.energyStats?.[key];
+      return v === undefined
+        ? null
+        : { text: formatEnergy(v, s.numberDisplay), unit: "kWh" };
+    },
+    entityKey: energyEntityKey(key),
+  };
+}
+
+/** A session count as the tiles show it: whole visits. Shared with the month
+ * table so the same number looks the same in both. */
+export function formatSessions(v: number, d?: NumberDisplay): string {
+  return formatNumber(Math.round(v), d);
+}
+
+/** An energy figure as the tiles show it: one decimal. The kWh unit is added
+ * by the item. Shared with the month table. */
+export function formatEnergy(v: number, d?: NumberDisplay): string {
+  return formatNumber(v, d, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+}
+
+/** A duration in hours as "45 min" under an hour, else "4 h 30 min", in the
+ * card's language. */
+export function formatDuration(hours: number, tr: TFn): string {
+  const minutes = Math.round(hours * 60);
+  if (minutes < 60) return tr("common.duration_min", { minutes });
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0
+    ? tr("common.duration_h", { hours: h })
+    : tr("common.duration_h_min", { hours: h, minutes: m });
+}
+
+/** A sauna time item: hours from the time layer, shown as a duration. */
+function timeItem(
+  key: TimeStatKey,
+  icon: string,
+  labelKey: string,
+): BadgeItemDef {
+  return {
+    icon: () => icon,
+    labelKey,
+    value: (s, tr) => {
+      const v = s.timeStats?.[key];
+      return v === undefined ? null : { text: formatDuration(v, tr) };
+    },
+    entityKey: timeEntityKey(key),
+  };
+}
+
+/** A time from an ISO timestamp; null when absent or unparseable. A clock time
+ * by default, or as `format` says, with the display settings folded into the
+ * state (the user's 12/24 hour choice and time zone). */
+function isoTimeVal(
+  get: Get<string>,
+  format = formatClock,
+): (s: SaunaState) => ItemValue | null {
   return (s) => {
     const iso = get(s);
     if (!iso) return null;
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return null;
-    return {
-      text: d.toLocaleTimeString(undefined, {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    };
+    return { text: format(d.getTime(), s.timeDisplay ?? {}) };
   };
+}
+
+/** The lifetime session total, in order: the integration's lifetime counter
+ * (Fenix), the statistics sum, the records sensor. undefined when none exists,
+ * so the item hides instead of showing 0. Resolved by the session layer. */
+function sessionsTotalValue(s: SaunaState): ItemValue | null {
+  const v = s.sessionsTotal;
+  return v === undefined
+    ? null
+    : { text: formatNumber(Math.round(v), s.numberDisplay) };
 }
 
 export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   status: {
-    icon: (s) => STATUS_ICON[s.status],
+    icon: (s) => STATUS_ICON[displayStatus(s)],
     labelKey: "label.status",
-    value: (s, tr) => ({ text: tr(STATUS_KEY[s.status]) }),
+    value: (s, tr) => ({ text: tr(STATUS_KEY[displayStatus(s)]) }),
     progress: heatProgress,
     statusTinted: true,
     entityKey: "thermostat",
@@ -271,7 +487,7 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   current_temp: {
     icon: () => "mdi:thermometer",
     labelKey: "label.temperature",
-    value: (s) => temp(s.currentTemp),
+    value: (s) => temp(s, s.currentTemp),
     progress: heatProgress,
     statusTinted: true,
     entityKey: "currentTemperature",
@@ -279,7 +495,7 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   target_temp: {
     icon: () => "mdi:thermometer-check",
     labelKey: "label.target_temperature",
-    value: (s) => temp(s.targetTemp),
+    value: (s) => temp(s, s.targetTemp),
     entityKey: "thermostat",
   },
   eta: {
@@ -314,13 +530,19 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     icon: (s) =>
       (s.tempTrend ?? 0) < 0 ? "mdi:trending-down" : "mdi:trending-up",
     labelKey: "label.temp_trend",
-    value: (s) =>
-      s.tempTrend === undefined
-        ? null
-        : {
-            text: `${s.tempTrend > 0 ? "+" : ""}${s.tempTrend.toFixed(1)}`,
-            unit: "°/min",
-          },
+    // The rate is °C/min internally; show it in HA's unit (×1.8, no offset).
+    // The compact label stays "°/min" so °C users see no change.
+    value: (s) => {
+      if (s.tempTrend === undefined) return null;
+      const v = s.tempUnit === "°F" ? s.tempTrend * 1.8 : s.tempTrend;
+      return {
+        text: `${v > 0 ? "+" : ""}${formatNumber(v, s.numberDisplay, {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        })}`,
+        unit: "°/min",
+      };
+    },
     entityKey: "tempTrend",
   },
   remaining: {
@@ -338,12 +560,21 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     value: (s) => {
       const remaining = s.remainingMinutes;
       if (remaining !== undefined && remaining > 0)
-        return { text: `${Math.round(remaining)}`, unit: "min" };
+        return {
+          text: formatNumber(Math.round(remaining), s.numberDisplay),
+          unit: "min",
+        };
       if (s.status === "heating" && s.readyEtaMinutes !== undefined)
-        return { text: `${Math.round(s.readyEtaMinutes)}`, unit: "min" };
+        return {
+          text: formatNumber(Math.round(s.readyEtaMinutes), s.numberDisplay),
+          unit: "min",
+        };
       return null;
     },
     entityKey: "remainingTime",
+    // While the sauna is off there is no countdown, but the length a session
+    // would have is the value that makes sense then (#76).
+    alternative: (s) => (s.status === "off" ? "session_length" : undefined),
   },
   session_length: {
     icon: () => "mdi:timer-cog-outline",
@@ -363,6 +594,33 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     value: numVal((s) => s.energy, "kWh", 1),
     entityKey: "energy",
   },
+  energy_week: energyStatItem("week", "mdi:calendar-week", "label.energy_week"),
+  energy_month: energyStatItem(
+    "month",
+    "mdi:calendar-month",
+    "label.energy_month",
+  ),
+  energy_year: energyStatItem("year", "mdi:calendar", "label.energy_year"),
+  energy_7d: energyStatItem("7d", "mdi:calendar-range", "label.energy_7d"),
+  energy_30d: energyStatItem("30d", "mdi:calendar-range", "label.energy_30d"),
+  energy_365d: energyStatItem(
+    "365d",
+    "mdi:calendar-range",
+    "label.energy_365d",
+  ),
+  energy_total: energyStatItem(
+    "total",
+    "mdi:lightning-bolt-outline",
+    "label.energy_total",
+  ),
+  cost_start: costItem("start", "mdi:cash-clock", "label.cost_start"),
+  cost_total: costItem("total", "mdi:cash-multiple", "label.cost_total"),
+  cost_week: costItem("week", "mdi:calendar-week", "label.cost_week"),
+  cost_month: costItem("month", "mdi:calendar-month", "label.cost_month"),
+  cost_year: costItem("year", "mdi:calendar", "label.cost_year"),
+  cost_7d: costItem("7d", "mdi:calendar-range", "label.cost_7d"),
+  cost_30d: costItem("30d", "mdi:calendar-range", "label.cost_30d"),
+  cost_365d: costItem("365d", "mdi:calendar-range", "label.cost_365d"),
   sessions: {
     icon: () => "mdi:counter",
     labelKey: "label.sessions_today",
@@ -375,16 +633,94 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     value: numVal((s) => s.sessionsWeek),
     entityKey: "sessionsWeek",
   },
+  sessions_month: {
+    icon: () => "mdi:calendar-month",
+    labelKey: "label.sessions_month",
+    value: (s) => {
+      const v = s.sessionStats?.month;
+      return v === undefined
+        ? null
+        : { text: formatSessions(v, s.numberDisplay) };
+    },
+    entityKey: sessionEntityKey("month"),
+  },
+  sessions_year: {
+    icon: () => "mdi:calendar",
+    labelKey: "label.sessions_year",
+    value: numVal((s) => s.sessionStats?.year),
+    entityKey: sessionEntityKey("year"),
+  },
+  sessions_7d: {
+    icon: () => "mdi:calendar-range",
+    labelKey: "label.sessions_7d",
+    value: numVal((s) => s.sessionStats?.["7d"]),
+    entityKey: sessionEntityKey("7d"),
+  },
+  sessions_30d: {
+    icon: () => "mdi:calendar-range",
+    labelKey: "label.sessions_30d",
+    value: numVal((s) => s.sessionStats?.["30d"]),
+    entityKey: sessionEntityKey("30d"),
+  },
+  sessions_365d: {
+    icon: () => "mdi:calendar-range",
+    labelKey: "label.sessions_365d",
+    value: numVal((s) => s.sessionStats?.["365d"]),
+    entityKey: sessionEntityKey("365d"),
+  },
+  sessions_total: {
+    icon: () => "mdi:counter",
+    labelKey: "label.sessions_total",
+    value: sessionsTotalValue,
+    entityKey: sessionEntityKey("total"),
+  },
+  time_today: timeItem("today", "mdi:timer-outline", "label.time_today"),
+  time_week: timeItem("week", "mdi:timer-outline", "label.time_week"),
+  time_month: timeItem("month", "mdi:timer-outline", "label.time_month"),
+  time_year: timeItem("year", "mdi:timer-outline", "label.time_year"),
+  time_7d: timeItem("7d", "mdi:timer-outline", "label.time_7d"),
+  time_30d: timeItem("30d", "mdi:timer-outline", "label.time_30d"),
+  time_365d: timeItem("365d", "mdi:timer-outline", "label.time_365d"),
+  time_total: timeItem("total", "mdi:clock-outline", "label.time_total"),
+  average_length: {
+    icon: () => "mdi:timer-outline",
+    labelKey: "label.average_length",
+    value: (s, tr) => {
+      const v = s.averages?.length;
+      return v === undefined ? null : { text: formatDuration(v, tr) };
+    },
+  },
+  average_energy: {
+    icon: () => "mdi:lightning-bolt-outline",
+    labelKey: "label.average_energy",
+    value: (s) => {
+      const v = s.averages?.energy;
+      return v === undefined
+        ? null
+        : {
+            text: formatNumber(v, s.numberDisplay, {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1,
+            }),
+            unit: "kWh",
+          };
+    },
+  },
+  average_cost: {
+    icon: () => "mdi:cash-multiple",
+    labelKey: "label.average_cost",
+    value: (s) => s.averages?.cost ?? null,
+  },
   last_session_duration: {
     icon: () => "mdi:history",
     labelKey: "label.last_session",
-    value: minutesVal((s) => s.lastSessionDuration),
+    value: passLengthVal((s) => s.lastSessionDuration),
     entityKey: "lastSessionDuration",
   },
   last_session_max_temp: {
     icon: () => "mdi:thermometer-high",
     labelKey: "label.last_session_max_temp",
-    value: (s) => temp(s.lastSessionMaxTemp),
+    value: (s) => temp(s, s.lastSessionMaxTemp),
     entityKey: "lastSessionMaxTemp",
   },
   last_session_energy: {
@@ -393,22 +729,49 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
     value: numVal((s) => s.lastSessionEnergy, "kWh", 1),
     entityKey: "lastSessionEnergy",
   },
+  last_session_start: {
+    icon: () => "mdi:clock-start",
+    labelKey: "label.last_session_start",
+    value: (s) =>
+      s.lastSession?.startText === undefined
+        ? null
+        : {
+            text: `${s.lastSession.approximate ? "~" : ""}${s.lastSession.startText}`,
+          },
+  },
+  last_session_end: {
+    icon: () => "mdi:clock-end",
+    labelKey: "label.last_session_end",
+    value: (s) =>
+      s.lastSession?.endText === undefined
+        ? null
+        : {
+            text: `${s.lastSession.approximate ? "~" : ""}${s.lastSession.endText}`,
+          },
+  },
+  last_session_cost: {
+    icon: () => "mdi:cash-clock",
+    labelKey: "label.last_session_cost",
+    value: (s) => s.lastSession?.cost ?? null,
+  },
   records: {
     icon: () => "mdi:trophy-outline",
-    labelKey: "label.records",
-    value: numVal((s) => s.recordsTotal),
-    entityKey: "records",
+    labelKey: "label.sessions_total",
+    // The old name for sessions_total, kept so existing configs keep working.
+    // New configs pick sessions_total; the editor no longer offers this key.
+    value: sessionsTotalValue,
+    entityKey: sessionEntityKey("total"),
   },
   record_max_temp: {
     icon: () => "mdi:thermometer-high",
     labelKey: "label.record_max_temp",
-    value: (s) => temp(s.recordMaxTemp),
+    value: (s) => temp(s, s.recordMaxTemp),
     entityKey: "records",
   },
   record_duration: {
     icon: () => "mdi:timer-star-outline",
     labelKey: "label.record_duration",
-    value: minutesVal((s) => s.recordDurationMin),
+    value: passLengthVal((s) => s.recordDurationMin),
     entityKey: "records",
   },
   aroma_level: {
@@ -502,7 +865,8 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   planned_start: {
     icon: () => "mdi:clock-start",
     labelKey: "label.planned_start",
-    value: isoTimeVal((s) => s.plannedStartIso),
+    // With the date unless it is today: a preheat can be days ahead.
+    value: isoTimeVal((s) => s.plannedStartIso, formatSessionTime),
     entityKey: "plannedStart",
   },
   heater_power_actual: {
@@ -514,19 +878,19 @@ export const BADGE_ITEMS: Record<BadgeItemKey, BadgeItemDef> = {
   main_sensor_temp: {
     icon: () => "mdi:thermometer",
     labelKey: "label.main_sensor_temp",
-    value: (s) => temp(s.mainSensorTemp),
+    value: (s) => temp(s, s.mainSensorTemp),
     entityKey: "mainSensorTemp",
   },
   ext_sensor_temp: {
     icon: () => "mdi:thermometer-lines",
     labelKey: "label.ext_sensor_temp",
-    value: (s) => temp(s.extSensorTemp),
+    value: (s) => temp(s, s.extSensorTemp),
     entityKey: "extSensorTemp",
   },
   panel_temp: {
     icon: () => "mdi:thermometer",
     labelKey: "label.panel_temp",
-    value: (s) => temp(s.panelTemp),
+    value: (s) => temp(s, s.panelTemp),
     entityKey: "panelTemp",
   },
   status_codes: {
@@ -615,4 +979,9 @@ export function isBadgeItemKey(k: unknown): k is BadgeItemKey {
     typeof k === "string" &&
     Object.prototype.hasOwnProperty.call(BADGE_ITEMS, k)
   );
+}
+
+/** Whether the item has another value to show when it has none. */
+export function itemHasAlternative(k: string): boolean {
+  return isBadgeItemKey(k) && BADGE_ITEMS[k].alternative !== undefined;
 }

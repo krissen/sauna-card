@@ -5,6 +5,9 @@
 // renders identically to a Harvia one — for whatever entities are present.
 import type { Hass, SaunaState, SaunaStatus } from "../types";
 import { dlog } from "../log";
+import { entityTempUnit, hassTempUnit, toCelsius } from "../utils/temperature";
+import { toNumber } from "../utils/numeric";
+import { entityUnit, toHours, toKWh, toMinutes, toWatt } from "../utils/units";
 
 const UNAVAILABLE = new Set(["unavailable", "unknown", "none", ""]);
 
@@ -19,10 +22,7 @@ export function num(
   entityId: string | undefined,
 ): number | undefined {
   if (!entityId) return undefined;
-  const st = hass.states[entityId];
-  if (!st || UNAVAILABLE.has(st.state)) return undefined;
-  const n = Number(st.state);
-  return Number.isFinite(n) ? n : undefined;
+  return toNumber(hass.states[entityId]?.state);
 }
 
 /** On/off entity state, or undefined when absent/unavailable. */
@@ -47,6 +47,18 @@ export function str(
   return st.state;
 }
 
+/** Whether the next-session datetime answered. An unset datetime reads
+ * "unknown" (no schedule), while a missing entity, "unavailable" or a
+ * disconnected hass says nothing about the schedule. */
+function scheduleKnown(hass: Hass, entityId: string | undefined): boolean {
+  if (!entityId) return false;
+  const state = hass.states[entityId]?.state;
+  return (
+    state === "unknown" ||
+    (state !== undefined && !Number.isNaN(Date.parse(state)))
+  );
+}
+
 /** A numeric attribute of an entity (e.g. a climate entity's current_temperature). */
 export function attrNum(
   hass: Hass,
@@ -54,10 +66,7 @@ export function attrNum(
   attr: string,
 ): number | undefined {
   if (!entityId) return undefined;
-  const v = hass.states[entityId]?.attributes?.[attr];
-  if (v === undefined || v === null || v === "") return undefined;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : undefined;
+  return toNumber(hass.states[entityId]?.attributes?.[attr]);
 }
 
 /** A climate entity is "on" when its mode is anything other than "off". */
@@ -80,6 +89,21 @@ function climateHeating(
   const action = hass.states[entityId]?.attributes?.hvac_action;
   if (action === undefined || action === null) return undefined;
   return action === "heating";
+}
+
+/** Changes closer together than this say nothing about their order: after a
+ * restart or a reconnect every entity gets a new last_changed at once. */
+const ORDER_MARGIN_MS = 5000;
+
+/** Whether entity `a` last changed clearly later than entity `b`. */
+function changedAfter(
+  hass: Hass,
+  a: string | undefined,
+  b: string | undefined,
+): boolean {
+  const at = (id: string | undefined) =>
+    id === undefined ? NaN : Date.parse(hass.states[id]?.last_changed ?? "");
+  return at(a) - at(b) > ORDER_MARGIN_MS;
 }
 
 export function deriveStatus(
@@ -138,6 +162,22 @@ export function buildSaunaState(
   // be used" case, e.g. a pollen sensor mapped as temperature). Unmapped keys are
   // skipped, and the manual adapter has already pruned truly-missing entities.
   const raw = (id?: string) => (id ? hass.states[id]?.state : undefined);
+  // A reading with a unit is converted here, once, so SaunaState always holds
+  // the internal unit (kWh, W, minutes, hours) whatever the entity reports.
+  // A missing unit keeps the field's own unit as before; an unknown one gives
+  // no value rather than a wrong one.
+  const inUnit = (
+    key: string,
+    id: string | undefined,
+    convert: (v: number, unit?: string) => number | undefined,
+  ): number | undefined => {
+    const v = n(key, id);
+    return v === undefined ? undefined : convert(v, entityUnit(hass, id));
+  };
+  const durMin = (key: string, id?: string) => inUnit(key, id, toMinutes);
+  const durHours = (key: string, id?: string) => inUnit(key, id, toHours);
+  const energyKWh = (key: string, id?: string) => inUnit(key, id, toKWh);
+  const powerW = (key: string, id?: string) => inUnit(key, id, toWatt);
   const n = (key: string, id?: string): number | undefined => {
     const v = num(hass, id);
     if (debug && id && hass.states[id] && v === undefined)
@@ -175,20 +215,55 @@ export function buildSaunaState(
     return v;
   };
 
+  // Temperatures enter SaunaState in °C: a sensor's own unit decides how its
+  // state reads (it may stay °C in a °F house), while climate attributes and
+  // unit-less sensors follow Home Assistant's unit. Thresholds, comparisons and
+  // service payloads then all work in one unit.
+  const haTempUnit = hassTempUnit(hass);
+  const temp = (key: string, id?: string): number | undefined => {
+    const v = n(key, id);
+    return v === undefined ? undefined : toCelsius(v, entityTempUnit(hass, id));
+  };
+  const tempAttr = (
+    key: string,
+    id: string | undefined,
+    name: string,
+  ): number | undefined => {
+    const v = attr(key, id, name);
+    return v === undefined ? undefined : toCelsius(v, haTempUnit);
+  };
+
   const currentTemp =
     e.currentTemperature !== undefined
-      ? n("currentTemperature", e.currentTemperature)
-      : attr("currentTemperature", e.thermostat, "current_temperature");
+      ? temp("currentTemperature", e.currentTemperature)
+      : tempAttr("currentTemperature", e.thermostat, "current_temperature");
   const targetTemp =
     e.targetTemperature !== undefined
-      ? n("targetTemperature", e.targetTemperature)
-      : attr("targetTemperature", e.thermostat, "temperature");
-  const heatingActive =
+      ? temp("targetTemperature", e.targetTemperature)
+      : tempAttr("targetTemperature", e.thermostat, "temperature");
+  const powerDraw = powerW("powerSensor", e.powerSensor);
+  const energyRaw = n("energy", e.energy);
+  const ready = b("ready", e.ready);
+  const switchPower =
+    e.power !== undefined ? b("power", e.power) : climateOn(hass, e.thermostat);
+  const heatingRaw =
     e.heating !== undefined
       ? b("heating", e.heating)
       : climateHeating(hass, e.thermostat);
-  const powerDraw = n("powerSensor", e.powerSensor);
-  const ready = b("ready", e.ready);
+  // The heating signal follows the heater's telemetry, which gets sparse once
+  // the sauna is off: "on" can be left over for many minutes after a stop.
+  // It is left over when the switch went off after it last changed and nothing
+  // is drawn. In an app-started session the heating came on after the switch
+  // last changed, so it is still believed.
+  const heatingActive =
+    heatingRaw === true &&
+    switchPower === false &&
+    ready !== true &&
+    powerDraw !== undefined &&
+    powerDraw <= POWER_DRAW_ON_W &&
+    changedAfter(hass, e.power ?? e.thermostat, e.heating)
+      ? false
+      : heatingRaw;
   // A session started from the Harvia app does not flip switch.power, yet the
   // heater still signals it is running, so reading the switch alone shows such a
   // session as off/cooling. Treat signs of actual operation as authoritative: the
@@ -200,14 +275,57 @@ export function buildSaunaState(
   // only a positive running signal forces true — a genuine off (switch off, not
   // heating, no draw, not ready) still yields false → "off", and no signals at
   // all stays undefined.
-  const switchPower =
-    e.power !== undefined ? b("power", e.power) : climateOn(hass, e.thermostat);
   const runningSignal =
     heatingActive === true ||
     ready === true ||
     (powerDraw !== undefined && powerDraw > POWER_DRAW_ON_W);
   const powerOn = runningSignal ? true : switchPower;
-  const tempTrend = n("tempTrend", e.tempTrend);
+  // A proposal for when that on/off changed, from the signals that made it,
+  // so a signal that did not move is not preferred: on takes the earliest of
+  // those now on, off the latest (the last one to turn off ended the pass).
+  // Only the current state is visible here, so the proposal can be stale; the
+  // session tracker checks it against the last sighting of the opposite state
+  // and falls back to the sighting time. The numeric power sensor is left out
+  // (its last_changed says nothing about when the draw crossed the threshold),
+  // and the climate entity only counts when it is the on/off source (its
+  // last_changed is the mode, not hvac_action).
+  const signalAt = (
+    on: boolean | undefined,
+    entityId: string | undefined,
+  ): { on: boolean; at: number } | undefined => {
+    if (on === undefined || entityId === undefined) return undefined;
+    const raw = hass.states[entityId]?.last_changed;
+    const at = raw === undefined ? NaN : Date.parse(raw);
+    return Number.isFinite(at) ? { on, at } : undefined;
+  };
+  const switchSource =
+    e.power ?? (switchPower !== undefined ? e.thermostat : undefined);
+  const edgeTimes = [
+    signalAt(heatingActive, e.heating),
+    signalAt(ready, e.ready),
+    signalAt(switchPower, switchSource),
+  ]
+    .filter((x): x is { on: boolean; at: number } => x !== undefined)
+    .filter((x) => x.on === (powerOn === true))
+    .map((x) => x.at);
+  const powerChangedAt =
+    powerOn === undefined || edgeTimes.length === 0
+      ? undefined
+      : powerOn
+        ? Math.min(...edgeTimes)
+        : Math.max(...edgeTimes);
+  // The trend sensor reports its own rate unit and HA does not convert it; the
+  // internal rate is °C/min, so only a sensor whose unit says °F/min is scaled.
+  const trendUnit = e.tempTrend
+    ? hass.states[e.tempTrend]?.attributes?.unit_of_measurement
+    : undefined;
+  const trendRaw = n("tempTrend", e.tempTrend);
+  const tempTrend =
+    trendRaw !== undefined &&
+    typeof trendUnit === "string" &&
+    trendUnit.includes("F")
+      ? trendRaw / 1.8
+      : trendRaw;
 
   // Ready ETA. Prefer the integration's live `time_to_ready` sensor (v2.7.0): a
   // genuine countdown that decreases as the sauna heats. We still do NOT use
@@ -215,7 +333,7 @@ export function buildSaunaState(
   // value even while the sauna is off). When `time_to_ready` is absent (Harvia
   // sensor disabled, or the manual adapter) fall back to a local estimate from
   // the temperature trend (current → target at the current °C/min).
-  const timeToReady = n("timeToReady", e.timeToReady);
+  const timeToReady = durMin("timeToReady", e.timeToReady);
   let readyEtaMinutes: number | undefined;
   if (timeToReady !== undefined && timeToReady > 0) {
     readyEtaMinutes = Math.round(timeToReady);
@@ -265,6 +383,7 @@ export function buildSaunaState(
     available: Object.keys(e).length > 0,
     powerOn,
     switchPower,
+    powerChangedAt,
     status: deriveStatus(
       powerOn,
       heatingActive,
@@ -274,16 +393,20 @@ export function buildSaunaState(
     ),
     currentTemp,
     targetTemp,
+    tempUnit: haTempUnit,
     humidity: n("humidity", e.humidity),
-    remainingMinutes: n("remainingTime", e.remainingTime),
+    remainingMinutes: durMin("remainingTime", e.remainingTime),
     readyEtaMinutes,
     ready,
     readyAtIso: s("readyAt", e.readyAt),
     power: powerDraw,
-    energy: n("energy", e.energy),
+    energy:
+      energyRaw === undefined
+        ? undefined
+        : toKWh(energyRaw, entityUnit(hass, e.energy)),
     sessionsToday: n("sessionsToday", e.sessionsToday),
     sessionsWeek: n("sessionsWeek", e.sessionsWeek),
-    lastSessionEnergy: n("lastSessionEnergy", e.lastSessionEnergy),
+    lastSessionEnergy: energyKWh("lastSessionEnergy", e.lastSessionEnergy),
     recordsTotal: n("records", e.records),
     recordMaxTemp: attr("recordMaxTemp", e.records, "hottest_session_c"),
     recordDurationMin: attr(
@@ -294,8 +417,18 @@ export function buildSaunaState(
     cloudConnected: b("cloudConnection", e.cloudConnection),
     presetModes,
     activePreset,
-    nextSessionIso: s("nextSession", e.nextSession),
+    // The datetime can hold a time that is not planned (a date still without
+    // its time). The planned-start sensor's `ready_at` attribute is null then;
+    // without that attribute the datetime is all there is to go by.
+    nextSessionIso:
+      e.plannedStart !== undefined &&
+      hass.states[e.plannedStart]?.attributes?.ready_at === null
+        ? undefined
+        : s("nextSession", e.nextSession),
+    nextSessionKnown: scheduleKnown(hass, e.nextSession),
     plannedStartIso: s("plannedStart", e.plannedStart),
+    // Always °C, whatever unit Home Assistant uses.
+    plannedTargetTemp: attrNum(hass, e.plannedStart, "target_temp"),
     preheatCalibrated:
       e.plannedStart !== undefined
         ? hass.states[e.plannedStart]?.attributes?.model_calibrated === true
@@ -307,13 +440,18 @@ export function buildSaunaState(
     steamActive: b("steam", e.steam),
     targetHumidity: n("targetHumidity", e.targetHumidity),
     aromaLevel: n("aromaLevelSet", e.aromaLevelSet),
-    sessionLength: n("sessionLength", e.sessionLength),
-    lastSessionDuration: n("lastSessionDuration", e.lastSessionDuration),
-    lastSessionMaxTemp: n("lastSessionMaxTemp", e.lastSessionMaxTemp),
-    heaterPowerActual: n("heaterPowerActual", e.heaterPowerActual),
-    mainSensorTemp: n("mainSensorTemp", e.mainSensorTemp),
-    extSensorTemp: n("extSensorTemp", e.extSensorTemp),
-    panelTemp: n("panelTemp", e.panelTemp),
+    sessionLength: durMin("sessionLength", e.sessionLength),
+    heatUpMinutes: durMin("heatUpTime", e.heatUpTime),
+    estimatedHeatUpMinutes: durMin(
+      "estimatedHeatUpTime",
+      e.estimatedHeatUpTime,
+    ),
+    lastSessionDuration: durMin("lastSessionDuration", e.lastSessionDuration),
+    lastSessionMaxTemp: temp("lastSessionMaxTemp", e.lastSessionMaxTemp),
+    heaterPowerActual: powerW("heaterPowerActual", e.heaterPowerActual),
+    mainSensorTemp: temp("mainSensorTemp", e.mainSensorTemp),
+    extSensorTemp: temp("extSensorTemp", e.extSensorTemp),
+    panelTemp: temp("panelTemp", e.panelTemp),
     statusCodes: s("statusCodes", e.statusCodes),
     activeProfile: s("activeProfile", e.activeProfile),
     heatOnCounter: n("heatOnCounter", e.heatOnCounter),
@@ -321,8 +459,8 @@ export function buildSaunaState(
     ph1RelayCounter: n("ph1RelayCounter", e.ph1RelayCounter),
     ph2RelayCounter: n("ph2RelayCounter", e.ph2RelayCounter),
     ph3RelayCounter: n("ph3RelayCounter", e.ph3RelayCounter),
-    totalHours: n("totalHours", e.totalHours),
-    totalBathingHours: n("totalBathingHours", e.totalBathingHours),
+    totalHours: durHours("totalHours", e.totalHours),
+    totalBathingHours: durHours("totalBathingHours", e.totalBathingHours),
     totalSessions: n("totalSessions", e.totalSessions),
     remoteAllowed: b("remoteAllowed", e.remoteAllowed),
     safetyRelay: b("safetyRelay", e.safetyRelay),

@@ -3,5 +3,11 @@
     "type": "custom:sauna-card",
     "name": "Sauna",
     "dashboard_tiles": ["humidity", "power", "energy", "remaining", "door"]
+  },
+  "editor-badge": {
+    "type": "custom:sauna-badge",
+    "name": "Sauna",
+    "content": "row",
+    "items": ["humidity", "power"]
   }
 }

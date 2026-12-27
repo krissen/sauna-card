@@ -41,6 +41,7 @@ const CATALOG: Array<[HarviaEntityKey, string]> = [
   ["ready", "label.status"],
   ["remainingTime", "label.remaining_time"],
   ["timeToReady", "label.eta"],
+  ["estimatedHeatUpTime", "label.estimated_heat_up_time"],
   ["readyAt", "label.ready_at"],
   ["sessionLength", "label.session_length"],
   ["targetHumidity", "label.target_humidity"],

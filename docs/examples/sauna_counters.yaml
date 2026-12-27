@@ -1,0 +1,258 @@
+# packages/sauna_counters.yaml
+# Example values only: replace them with your own, and replace
+# binary_sensor.YOUR_SAUNA_RUNNING with an entity that is on while your sauna
+# runs.
+
+template:
+  # The only place the sauna's running entity is named: everything else reads
+  # this copy. It becomes unavailable, not off, when the source is.
+  - binary_sensor:
+      - name: "Sauna running"
+        unique_id: sauna_running
+        device_class: running
+        availability: >-
+          {{ states('binary_sensor.YOUR_SAUNA_RUNNING')
+             not in ['unknown', 'unavailable'] }}
+        state: "{{ is_state('binary_sensor.YOUR_SAUNA_RUNNING', 'on') }}"
+  # The counters the card reads. state_class is what makes Home Assistant keep
+  # long-term statistics; availability keeps a missing helper from reading as a
+  # meter that reset to zero.
+  - sensor:
+      - name: "Sauna visits"
+        unique_id: sauna_visits
+        icon: mdi:counter
+        state_class: total_increasing
+        availability: >-
+          {{ states('input_number.sauna_visit_count')
+             not in ['unknown', 'unavailable'] }}
+        state: "{{ states('input_number.sauna_visit_count') }}"
+      - name: "Sauna time"
+        unique_id: sauna_time
+        icon: mdi:clock-outline
+        unit_of_measurement: "min"
+        device_class: duration
+        state_class: total_increasing
+        availability: >-
+          {{ states('input_number.sauna_time_minutes')
+             not in ['unknown', 'unavailable'] }}
+        state: "{{ states('input_number.sauna_time_minutes') }}"
+
+timer:
+  # Runs while the sauna is off. If it still runs when the sauna starts again,
+  # the same visit continues.
+  sauna_visit_gap:
+    name: Sauna visit gap
+    restore: true
+
+input_boolean:
+  # No initial value: it restores its last state at every restart.
+  sauna_visit_open:
+    name: Sauna visit open
+
+input_datetime:
+  sauna_visit_started:
+    name: Sauna visit started
+    has_date: true
+    has_time: true
+  sauna_last_on:
+    name: Sauna last seen on
+    has_date: true
+    has_time: true
+
+input_number:
+  # The three limits. Change them here in the YAML, not in the UI: the initial
+  # value is applied at every restart, so a UI change would be lost.
+  sauna_gap_minutes:
+    name: Sauna gap before a visit ends
+    min: 1
+    max: 59
+    step: 1
+    initial: 5
+    unit_of_measurement: "min"
+  # A source that is away (cloud down, slow restart) is unknown time, not off
+  # time: only a longer outage starts a new visit.
+  sauna_outage_minutes:
+    name: Longest outage inside one visit
+    min: 1
+    max: 720
+    step: 1
+    initial: 60
+    unit_of_measurement: "min"
+  sauna_min_visit_minutes:
+    name: Shortest counted visit
+    min: 0
+    max: 240
+    step: 1
+    initial: 10
+    unit_of_measurement: "min"
+  # The accumulators, restored at every restart.
+  sauna_visit_count:
+    name: Sauna visit counter
+    min: 0
+    max: 1000000
+    step: 1
+    mode: box
+  sauna_time_minutes:
+    name: Sauna time counter
+    min: 0
+    max: 10000000
+    step: 1
+    mode: box
+    unit_of_measurement: "min"
+
+script:
+  # The one place a visit is counted and closed. Called by the timer
+  # automation and by the window automation before it opens a new visit.
+  sauna_settle_visit:
+    alias: "Sauna: count the open visit"
+    mode: queued
+    sequence:
+      - if:
+          - condition: state
+            entity_id: input_boolean.sauna_visit_open
+            state: "on"
+        then:
+          - variables:
+              # How long the sauna ran: from the visit's start to the last
+              # time it was seen on. After a crash the last sighting can lie
+              # before the start: that time is unknown, so it is never
+              # counted as a negative length.
+              minutes: >-
+                {{ ((state_attr('input_datetime.sauna_last_on', 'timestamp') | float(0)
+                     - state_attr('input_datetime.sauna_visit_started', 'timestamp') | float(0))
+                    / 60) | round(0) }}
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ minutes >= 0
+                     and minutes
+                       >= states('input_number.sauna_min_visit_minutes') | int(10) }}
+            then:
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.sauna_visit_count
+                data:
+                  value: >-
+                    {{ states('input_number.sauna_visit_count') | int(0) + 1 }}
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.sauna_time_minutes
+                data:
+                  value: >-
+                    {{ states('input_number.sauna_time_minutes') | int(0)
+                       + minutes | int(0) }}
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.sauna_visit_open
+
+automation:
+  - id: sauna_visit_window
+    alias: "Sauna: keep a visit open through short gaps"
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.sauna_running
+      - trigger: homeassistant
+        event: start
+        id: start
+      - trigger: homeassistant
+        event: shutdown
+        id: shutdown
+    actions:
+      # Save the last moment the sauna was seen on: when it leaves on, and at
+      # shutdown while it is on.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ is_state('binary_sensor.sauna_running', 'on')
+                 if trigger.id == 'shutdown' else
+                 trigger.platform == 'state'
+                 and trigger.from_state is not none
+                 and trigger.from_state.state == 'on'
+                 and (trigger.to_state is none or trigger.to_state.state != 'on') }}
+        then:
+          - action: input_datetime.set_datetime
+            target:
+              entity_id: input_datetime.sauna_last_on
+            data:
+              datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+      # Reconcile whenever the copy becomes on or off, from anywhere. Doing it
+      # twice is harmless.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ trigger.id != 'shutdown'
+                 and states('binary_sensor.sauna_running') in ['on', 'off'] }}
+        then:
+          - choose:
+              - conditions:
+                  - condition: state
+                    entity_id: binary_sensor.sauna_running
+                    state: "on"
+                sequence:
+                  # A visit restored from before a long break, a crash or an
+                  # outage is not this one: settle it first (its own length is
+                  # kept, or nothing after a crash) and then start afresh.
+                  - if:
+                      - condition: state
+                        entity_id: input_boolean.sauna_visit_open
+                        state: "on"
+                      - condition: template
+                        # shortcut: sauna off, HA restarted and the sauna on
+                        # again after the gap but within the outage counts as
+                        # one visit.
+                        value_template: >-
+                          {{ state_attr('input_datetime.sauna_last_on', 'timestamp') | float(0)
+                             < state_attr('input_datetime.sauna_visit_started', 'timestamp') | float(0)
+                             or state_attr('input_datetime.sauna_last_on', 'timestamp') | float(0)
+                                < now().timestamp()
+                                  - states('input_number.sauna_outage_minutes') | int(60) * 60 }}
+                    then:
+                      - action: script.sauna_settle_visit
+                  - if:
+                      - condition: state
+                        entity_id: input_boolean.sauna_visit_open
+                        state: "off"
+                    then:
+                      - action: input_datetime.set_datetime
+                        target:
+                          entity_id: input_datetime.sauna_visit_started
+                        data:
+                          datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+                      - action: input_boolean.turn_on
+                        target:
+                          entity_id: input_boolean.sauna_visit_open
+                  - action: timer.cancel
+                    target:
+                      entity_id: timer.sauna_visit_gap
+            default:
+              - if:
+                  - condition: state
+                    entity_id: input_boolean.sauna_visit_open
+                    state: "on"
+                then:
+                  - action: timer.start
+                    target:
+                      entity_id: timer.sauna_visit_gap
+                    data:
+                      duration: >-
+                        {{ '00:%02d:00' | format(
+                             states('input_number.sauna_gap_minutes') | int(5)) }}
+
+  - id: sauna_visit_settle
+    alias: "Sauna: count a finished visit"
+    mode: queued
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.sauna_visit_gap
+    actions:
+      # Only while it is not on again: a timer event can arrive (or sit in the
+      # queue) after the sauna started, and must leave the new visit alone.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ not is_state('binary_sensor.sauna_running', 'on') }}
+        then:
+          - action: script.sauna_settle_visit

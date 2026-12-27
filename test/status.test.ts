@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { BADGE_ITEMS, BADGE_ITEM_KEYS, isBadgeItemKey } from "../src/status";
 import { HARVIA_ENTITIES } from "../src/adapters/harvia";
+import { COST_KEYS, costEntityKey } from "../src/utils/costs";
+import { SESSION_FIGURE_KEYS, sessionEntityKey } from "../src/utils/sessions";
+import { ENERGY_STAT_KEYS, energyEntityKey } from "../src/utils/energy";
+import { TIME_STAT_KEYS, timeEntityKey } from "../src/utils/time";
 import type { SaunaState } from "../src/types";
 
 // Identity translate: returns the key, so on/off assertions read "common.on".
@@ -13,12 +17,19 @@ const base: SaunaState = {
   available: true,
   status: "heating",
   entities: {},
+  // The card folds this in; English here so the expectations are stable.
+  numberDisplay: { locale: "en" },
 };
 
 describe("status item catalog", () => {
-  it("has a definition for every advertised key, and no extras", () => {
+  it("has a definition for every advertised key, and only the legacy alias beyond", () => {
     for (const k of BADGE_ITEM_KEYS) expect(BADGE_ITEMS[k]).toBeTruthy();
-    expect(BADGE_ITEM_KEYS.length).toBe(Object.keys(BADGE_ITEMS).length);
+    // `records` stays defined for existing configs (it shows sessions_total),
+    // but is no longer offered: the editor lists only the new name.
+    const unadvertised = Object.keys(BADGE_ITEMS).filter(
+      (k) => !(BADGE_ITEM_KEYS as string[]).includes(k),
+    );
+    expect(unadvertised).toEqual(["records"]);
   });
 
   it("hides items whose datum is absent (null value)", () => {
@@ -56,7 +67,11 @@ describe("status item catalog", () => {
       unit: "%",
     });
     expect(BADGE_ITEMS.wifi.value(s, tr)).toEqual({ text: "-56", unit: "dBm" });
-    expect(BADGE_ITEMS.power.value(s, tr)).toEqual({ text: "6800", unit: "W" });
+    // Grouped now, like Home Assistant writes 6800: "6,800".
+    expect(BADGE_ITEMS.power.value(s, tr)).toEqual({
+      text: "6,800",
+      unit: "W",
+    });
     expect(BADGE_ITEMS.energy.value(s, tr)).toEqual({
       text: "1.3",
       unit: "kWh",
@@ -86,7 +101,7 @@ describe("status item catalog", () => {
     };
     expect(BADGE_ITEMS.status_codes.value(s, tr)).toEqual({ text: "E1" });
     expect(BADGE_ITEMS.total_hours.value(s, tr)).toEqual({
-      text: "1234",
+      text: "1,234",
       unit: "h",
     });
     expect(BADGE_ITEMS.ph1_relay_counter.value(s, tr)).toEqual({ text: "5" });
@@ -157,16 +172,54 @@ describe("status item catalog", () => {
     expect(isBadgeItemKey(undefined)).toBe(false);
   });
 
+  it("shows cost items only when the cost layer provides a value", () => {
+    expect(BADGE_ITEMS.cost_month.value(base, tr)).toBeNull();
+    expect(
+      BADGE_ITEMS.cost_month.value(
+        { ...base, costs: { month: { text: "13 kr" } } },
+        tr,
+      ),
+    ).toEqual({ text: "13 kr" });
+  });
+
   // The card opens more-info via def.entityKey → s.entities[key]. Every item
   // that maps to a real entity must point at a key the adapter actually
-  // resolves (HARVIA_ENTITIES); a typo would silently make a readout dead.
-  it("maps every item to a resolvable entity key", () => {
-    const valid = new Set(Object.keys(HARVIA_ENTITIES));
+  // resolves (HARVIA_ENTITIES), a cost item's key the cost layer fills in
+  // (costStart, costWeek, …), or a session key the session layer fills in
+  // (sessionsMonth, …); a typo would silently make a readout dead.
+  it("maps every item to a resolvable entity key, or is derived", () => {
+    const valid = new Set([
+      ...Object.keys(HARVIA_ENTITIES),
+      ...COST_KEYS.map(costEntityKey),
+      ...SESSION_FIGURE_KEYS.map(sessionEntityKey),
+      ...ENERGY_STAT_KEYS.map(energyEntityKey),
+      ...TIME_STAT_KEYS.map(timeEntityKey),
+    ]);
+    // Derived items have no single backing entity to open.
+    const derived = new Set([
+      "average_length",
+      "average_energy",
+      "average_cost",
+      "last_session_start",
+      "last_session_end",
+      "last_session_cost",
+    ]);
     for (const k of BADGE_ITEM_KEYS) {
       const ek = BADGE_ITEMS[k].entityKey;
+      if (derived.has(k)) {
+        expect(ek, `${k} is derived`).toBeUndefined();
+        continue;
+      }
       expect(ek, `${k} should have an entityKey`).toBeTruthy();
       expect(valid.has(ek as string), `${k} → ${ek} unknown`).toBe(true);
     }
+  });
+
+  it("points the session total and its old records name at the resolved source", () => {
+    expect(BADGE_ITEMS.sessions_total.entityKey).toBe(
+      sessionEntityKey("total"),
+    );
+    expect(BADGE_ITEMS.records.entityKey).toBe(sessionEntityKey("total"));
   });
 
   // eta prefers the integration's live time_to_ready sensor (clickable → more-info)

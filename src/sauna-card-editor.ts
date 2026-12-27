@@ -1,17 +1,63 @@
 import { LitElement, html, css, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import { repeat } from "lit/directives/repeat.js";
-import type { Hass, SaunaCardConfig, SaunaLayout, SaunaState } from "./types";
-import { detectLang, t, SUPPORTED_LOCALES } from "./i18n";
+import type {
+  CostEntities,
+  Hass,
+  PeriodicEntities,
+  SaunaCardConfig,
+  SaunaLayout,
+  TileEntry,
+} from "./types";
+import { detectLang, t } from "./i18n";
 import {
-  BADGE_ITEMS,
-  BADGE_ITEM_KEYS,
   isBadgeItemKey,
+  itemHasAlternative,
   type BadgeItemKey,
 } from "./status";
-import { DEFAULT_DASHBOARD_TILES, DEFAULT_COMPACT_SLOTS } from "./sauna-card";
-import { MANUAL_ENTITY_CATALOG } from "./adapters/manual";
+import {
+  DEFAULT_DASHBOARD_TILES,
+  DEFAULT_COMPACT_SLOTS,
+  CONTROLS,
+} from "./sauna-card";
+import {
+  DEFAULT_MONTH_TABLE_COLUMNS,
+  DEFAULT_MONTH_TABLE_MONTHS,
+  DEFAULT_MONTH_TABLE_WEEKS,
+  MONTH_COLUMNS,
+} from "./utils/month-table";
 import { renderAdvancedToggles } from "./editor/advanced-toggles";
+import { languageSchema } from "./editor/language";
+import {
+  ENERGY_MAP_ROWS,
+  SESSION_MAP_ROWS,
+  TIME_MAP_ROWS,
+  applySourceRules,
+  entityMapStyles,
+  renderCostEntities,
+  renderManualEntityMap,
+  shownSource,
+  renderEntityMapSection,
+} from "./editor/cost-entities";
+import {
+  panelLoader,
+  panelStyles,
+  pickFields,
+  renderPanel,
+} from "./editor/panel";
+import {
+  dropFormDefaults,
+  withFormDefaults,
+  type FormDefaults,
+} from "./editor/form-defaults";
+import { renderTileList, tileListStyles } from "./editor/tile-list";
+import {
+  fallbackFor,
+  isCatalogTile,
+  isCustomTile,
+  tileItemKey,
+} from "./utils/tile-entries";
+import { hassTempUnit } from "./utils/temperature";
+import { AVERAGE_PERIOD_CHOICES, averageKeyOfItem } from "./utils/averages";
 
 interface SchemaItem {
   name: string;
@@ -24,28 +70,64 @@ const LABEL_KEY: Record<string, string> = {
   integration: "editor.integration",
   device_id: "editor.device",
   layout: "editor.layout",
+  show_tile_icons: "editor.show_tile_icons",
+  show_main: "editor.show_main",
+  show_status: "editor.show_status",
+  show_title: "editor.show_title",
   controls: "editor.controls",
+  buttons: "editor.buttons",
   show_presets: "editor.show_presets",
   show_preheat: "editor.show_preheat",
   remote_off_action: "editor.remote_off_action",
   show_heatup_graph: "editor.show_heatup_graph",
+  show_heatup_forecast: "editor.show_heatup_forecast",
   show_cooldown_graph: "editor.show_cooldown_graph",
   cooldown_target_temp: "editor.cooldown_target_temp",
   cooldown_include_heatup: "editor.cooldown_include_heatup",
+  include_heat_up: "editor.include_heat_up",
   tap_more_info: "editor.tap_more_info",
+  show_start_cost: "editor.show_start_cost",
+  cost_currency: "editor.cost_currency",
+  show_cost_currency: "editor.show_cost_currency",
+  cost_decimals: "editor.cost_decimals",
+  table: "editor.table",
+  table_period: "editor.table_period",
+  table_length: "editor.table_length",
+  table_columns: "editor.table_columns",
+  average_period: "editor.average_period",
   language: "editor.language",
+  locale: "editor.locale",
 };
 
-// Boolean options that default to on. The editor shows them on (render()'s data
-// normalisation), and a default-equal value is stripped on emit so it isn't
-// baked into the config (see _valueChanged).
-const DEFAULT_ON_BOOLEANS = [
-  "show_presets",
-  "show_heatup_graph",
-  "show_cooldown_graph",
-  "cooldown_include_heatup",
-  "tap_more_info",
-] as const;
+// Each form field with a default, shown at it while absent and never stored
+// when equal to it (see form-defaults). table_length depends on the period and
+// buttons on the set of chips, so both are handled on their own.
+const FORM_DEFAULTS: FormDefaults = {
+  layout: "status-dashboard",
+  show_tile_icons: false,
+  show_main: true,
+  show_status: true,
+  show_title: true,
+  controls: "power+temp",
+  show_presets: true,
+  show_preheat: false,
+  remote_off_action: "disable_start",
+  show_heatup_graph: true,
+  show_heatup_forecast: true,
+  show_cooldown_graph: true,
+  cooldown_include_heatup: true,
+  table: false,
+  table_period: "month",
+  table_columns: DEFAULT_MONTH_TABLE_COLUMNS,
+  average_period: "total",
+  include_heat_up: true,
+  show_cost_currency: true,
+  cost_decimals: 0,
+  show_start_cost: true,
+  language: "auto",
+  locale: "auto",
+  tap_more_info: true,
+};
 
 /** A layout's configurable tile list: which config key, its defaults, its title. */
 interface TileSpec {
@@ -69,6 +151,103 @@ const LAYOUT_TILES: Partial<Record<SaunaLayout, TileSpec>> = {
   },
 };
 
+// The foldable panels, in display order, with the form fields each holds (also
+// in display order). Every schema field sits above the panels (TOP_FIELDS,
+// LAYOUT_FIELDS) or in exactly one panel; a panel with no field to show and no
+// section of its own is left out.
+type PanelId =
+  | "content"
+  | "controls"
+  | "graphs"
+  | "statistics"
+  | "costs"
+  | "own_sensors"
+  | "language"
+  | "advanced";
+
+const TOP_FIELDS = ["name", "integration", "device_id"];
+const LAYOUT_FIELDS = ["layout"];
+
+const PANELS: ReadonlyArray<{
+  id: PanelId;
+  titleKey: string;
+  icon: string;
+  fields: readonly string[];
+}> = [
+  {
+    id: "content",
+    titleKey: "editor.content",
+    icon: "mdi:view-dashboard-outline",
+    fields: ["show_tile_icons", "show_title", "show_status", "show_main"],
+  },
+  {
+    id: "controls",
+    titleKey: "editor.panel_controls",
+    icon: "mdi:gesture-tap-button",
+    fields: [
+      "controls",
+      "buttons",
+      "show_presets",
+      "show_preheat",
+      "remote_off_action",
+    ],
+  },
+  {
+    id: "graphs",
+    titleKey: "editor.panel_graphs",
+    icon: "mdi:chart-bell-curve-cumulative",
+    fields: [
+      "show_heatup_graph",
+      "show_heatup_forecast",
+      "show_cooldown_graph",
+      "cooldown_target_temp",
+      "cooldown_include_heatup",
+    ],
+  },
+  {
+    id: "statistics",
+    titleKey: "editor.panel_statistics",
+    icon: "mdi:table",
+    fields: [
+      "table",
+      "table_period",
+      "table_length",
+      "table_columns",
+      "average_period",
+      "include_heat_up",
+    ],
+  },
+  {
+    id: "costs",
+    titleKey: "editor.panel_costs",
+    icon: "mdi:cash-multiple",
+    fields: [
+      "cost_currency",
+      "show_cost_currency",
+      "cost_decimals",
+      "show_start_cost",
+    ],
+  },
+  {
+    id: "own_sensors",
+    titleKey: "editor.panel_own_sensors",
+    icon: "mdi:import",
+    fields: [],
+  },
+  {
+    id: "language",
+    titleKey: "editor.panel_language",
+    icon: "mdi:translate",
+    fields: ["language", "locale"],
+  },
+  {
+    id: "advanced",
+    titleKey: "editor.advanced",
+    icon: "mdi:cog-outline",
+    fields: ["tap_more_info"],
+  },
+];
+
 // Every per-layout content key, for the whole-content reset.
 const CONTENT_CONFIG_KEYS = [
   "dashboard_tiles",
@@ -76,21 +255,35 @@ const CONTENT_CONFIG_KEYS = [
   "compact_slots",
 ] as const;
 
+/**
+ * Keep a default row's outcome when the list or slot becomes the user's own:
+ * the default tries an alternative and hides the rest, while an own list dashes
+ * the rest. A row with an alternative needs nothing; the others are pinned to
+ * hide, so no tile starts dashing just because the list was saved.
+ */
+function pinnedEmpty(entry: TileEntry): TileEntry {
+  const item = tileItemKey(entry);
+  if (item === undefined || !isBadgeItemKey(item)) return entry;
+  if (itemHasAlternative(item)) return entry;
+  if (typeof entry === "string") return { item: entry, empty: "hide" };
+  if (isCatalogTile(entry)) {
+    return entry.empty === undefined ? { ...entry, empty: "hide" } : entry;
+  }
+  return entry;
+}
+
+/** The one way a list or slot value is stored: on the first write, pin what
+ * the default rows did, so saving changes no row's outcome. */
+function firstWrite(entry: TileEntry, isDefaultRow: boolean): TileEntry {
+  return isDefaultRow ? pinnedEmpty(entry) : entry;
+}
+
 // Compact slot positions, in display order, with their editor label keys.
 const COMPACT_SLOTS = [
   { pos: "left", labelKey: "editor.slot_left" },
   { pos: "mid", labelKey: "editor.slot_mid" },
   { pos: "right", labelKey: "editor.slot_right" },
 ] as const;
-
-// Minimal state to evaluate item icons in the editor (no live hass needed).
-const ICON_STATE = {
-  integration: "",
-  deviceId: "",
-  available: false,
-  status: "idle",
-  entities: {},
-} as unknown as SaunaState;
 
 /**
  * Visual config editor for sauna-card. Standard fields run through `ha-form`;
@@ -102,6 +295,17 @@ export class SaunaCardEditor extends LitElement {
   @property({ attribute: false }) hass?: Hass;
 
   @state() private _config: SaunaCardConfig = { type: "custom:sauna-card" };
+
+  // Which panels are unfolded, by id. Held here rather than in each panel so a
+  // panel stays as the user left it across re-renders and config changes.
+  @state() private _open: Record<string, boolean> = {
+    content: true,
+    entity_map: true,
+  };
+
+  private _setOpen(id: string, expanded: boolean): void {
+    this._open = { ...this._open, [id]: expanded };
+  }
 
   setConfig(config: SaunaCardConfig): void {
     this._config = { ...config, type: config.type ?? "custom:sauna-card" };
@@ -117,6 +321,11 @@ export class SaunaCardEditor extends LitElement {
 
   private _schema(): SchemaItem[] {
     const lang = this._lang;
+    const layout = (this._config.layout ?? "status-dashboard") as SaunaLayout;
+    const showMain = this._config.show_main !== false;
+    // show_main does nothing in compact, and while it is off the settings it
+    // governs have no effect either: only offer what is actually used.
+    const mainHidden = layout !== "compact" && !showMain;
     return [
       { name: "name", selector: { text: {} } },
       {
@@ -166,24 +375,53 @@ export class SaunaCardEditor extends LitElement {
           },
         },
       },
-      {
-        name: "controls",
-        selector: {
-          select: {
-            mode: "dropdown",
-            options: [
-              {
-                value: "power+temp",
-                label: t("editor.controls_power_temp", lang),
+      // Only layouts with a tile list have tiles to put icons on.
+      ...(LAYOUT_TILES[layout]
+        ? [{ name: "show_tile_icons", selector: { boolean: {} } }]
+        : []),
+      // The main-area, title and status badge switches do nothing in compact.
+      ...(layout === "compact"
+        ? []
+        : [
+            { name: "show_main", selector: { boolean: {} } },
+            { name: "show_status", selector: { boolean: {} } },
+            { name: "show_title", selector: { boolean: {} } },
+          ]),
+      ...(mainHidden
+        ? []
+        : [
+            {
+              name: "controls",
+              selector: {
+                select: {
+                  mode: "dropdown",
+                  options: [
+                    {
+                      value: "power+temp",
+                      label: t("editor.controls_power_temp", lang),
+                    },
+                    { value: "none", label: t("editor.controls_none", lang) },
+                    { value: "power", label: t("editor.controls_power", lang) },
+                  ],
+                },
               },
-              { value: "none", label: t("editor.controls_none", lang) },
-              { value: "power", label: t("editor.controls_power", lang) },
-            ],
-          },
-        },
-      },
-      { name: "show_presets", selector: { boolean: {} } },
-      { name: "show_preheat", selector: { boolean: {} } },
+            },
+            {
+              name: "buttons",
+              selector: {
+                select: {
+                  multiple: true,
+                  options: CONTROLS.map((c) => ({
+                    value: c.key,
+                    label: t(c.labelKey, lang),
+                  })),
+                },
+              },
+            },
+            { name: "show_start_cost", selector: { boolean: {} } },
+            { name: "show_presets", selector: { boolean: {} } },
+            { name: "show_preheat", selector: { boolean: {} } },
+          ]),
       {
         name: "remote_off_action",
         selector: {
@@ -212,51 +450,111 @@ export class SaunaCardEditor extends LitElement {
           },
         },
       },
-      { name: "show_heatup_graph", selector: { boolean: {} } },
-      { name: "show_cooldown_graph", selector: { boolean: {} } },
-      {
-        name: "cooldown_target_temp",
-        selector: {
-          number: { mode: "box", step: 1, unit_of_measurement: "°C" },
-        },
-      },
-      { name: "cooldown_include_heatup", selector: { boolean: {} } },
+      ...(mainHidden
+        ? []
+        : [
+            { name: "show_heatup_graph", selector: { boolean: {} } },
+            { name: "show_heatup_forecast", selector: { boolean: {} } },
+            { name: "show_cooldown_graph", selector: { boolean: {} } },
+            {
+              name: "cooldown_target_temp",
+              selector: {
+                number: {
+                  mode: "box",
+                  step: 1,
+                  unit_of_measurement: hassTempUnit(this.hass),
+                },
+              },
+            },
+            { name: "cooldown_include_heatup", selector: { boolean: {} } },
+            { name: "include_heat_up", selector: { boolean: {} } },
+          ]),
+      ...(layout === "compact"
+        ? []
+        : [
+            { name: "table", selector: { boolean: {} } },
+            ...(this._config.table === true
+              ? [
+                  {
+                    name: "table_period",
+                    selector: {
+                      select: {
+                        mode: "dropdown",
+                        options: (["month", "week"] as const).map((v) => ({
+                          value: v,
+                          label: t(`editor.table_period_${v}`, lang),
+                        })),
+                      },
+                    },
+                  },
+                  {
+                    name: "table_length",
+                    selector: {
+                      number: {
+                        min: 1,
+                        max: this._config.table_period === "week" ? 52 : 36,
+                        step: 1,
+                        mode: "box",
+                      },
+                    },
+                  },
+                  {
+                    name: "table_columns",
+                    selector: {
+                      select: {
+                        multiple: true,
+                        reorder: true,
+                        options: MONTH_COLUMNS.map((c) => ({
+                          value: c,
+                          label: t(`month_table.${c}`, lang),
+                        })),
+                      },
+                    },
+                  },
+                ]
+              : []),
+          ]),
       { name: "tap_more_info", selector: { boolean: {} } },
+      ...(this._hasAverageItem()
+        ? [
+            {
+              name: "average_period",
+              selector: {
+                select: {
+                  mode: "dropdown",
+                  options: AVERAGE_PERIOD_CHOICES.map((v) => ({
+                    value: v,
+                    label: t(`editor.average_${v}`, lang),
+                  })),
+                },
+              },
+            },
+          ]
+        : []),
+      { name: "cost_currency", selector: { text: {} } },
+      { name: "show_cost_currency", selector: { boolean: {} } },
       {
-        name: "language",
-        selector: {
-          select: {
-            mode: "dropdown",
-            options: [
-              { value: "", label: t("editor.auto", lang) },
-              ...this._languageCodes().map((l) => ({
-                value: l,
-                label: this._languageLabel(l, lang),
-              })),
-            ],
-          },
-        },
+        name: "cost_decimals",
+        selector: { number: { min: 0, max: 10, step: 1, mode: "box" } },
       },
+      ...languageSchema(this._config, lang),
     ];
   }
 
-  private _languageCodes(): string[] {
-    const current = this._config.language;
-    if (current && !SUPPORTED_LOCALES.includes(current)) {
-      return [...SUPPORTED_LOCALES, current];
-    }
-    return SUPPORTED_LOCALES;
-  }
-
-  /** Native language name in the UI language (e.g. "Svenska"), falling back to the code. */
-  private _languageLabel(code: string, uiLang: string): string {
-    try {
-      return (
-        new Intl.DisplayNames([uiLang], { type: "language" }).of(code) ?? code
-      );
-    } catch {
-      return code;
-    }
+  /** Whether any layout's list holds an average item, so its period applies. */
+  private _hasAverageItem(): boolean {
+    const items = [
+      ...(this._config.dashboard_tiles ?? DEFAULT_DASHBOARD_TILES),
+      ...(this._config.hero_items ?? []),
+      ...Object.values({
+        ...DEFAULT_COMPACT_SLOTS,
+        ...this._config.compact_slots,
+      }),
+    ];
+    return items.some((e) => {
+      const k = tileItemKey(e);
+      return k !== undefined && averageKeyOfItem(k) !== undefined;
+    });
   }
 
   private _computeLabel = (schema: { name: string }): string =>
@@ -285,96 +583,75 @@ export class SaunaCardEditor extends LitElement {
     // everything else (the per-layout tile lists, the entity map).
     const value = (ev.detail as { value: Partial<SaunaCardConfig> }).value;
     const patch: Partial<SaunaCardConfig> = { ...value };
-    // render() shows the default-on toggles at their real default; strip a
-    // default-equal value back out so an unrelated edit doesn't bake the
-    // defaults into the saved config (absent === default), keeping the config
-    // minimal and letting a future default change still reach the user.
+    // render() shows every absent field at its default; a default-equal
+    // value is dropped again, so no edit writes a default into the config.
     const patchRec = patch as Record<string, unknown>;
-    for (const key of DEFAULT_ON_BOOLEANS) {
-      if (patchRec[key] === true) patchRec[key] = undefined;
-    }
-    const was = this._config.integration;
-    if (value.integration === "manual" && was !== "manual") {
-      // Switching to manual: seed an (empty) map and drop the Harvia device id.
-      patch.entity_map = this._config.entity_map ?? {};
-      patch.device_id = undefined;
-    } else if (
-      value.integration &&
-      value.integration !== "manual" &&
-      was === "manual"
+    dropFormDefaults(patchRec, FORM_DEFAULTS);
+    // The table's length is one key for both periods, and the form shows it
+    // with the current period's default. ha-form sends the shown value back
+    // even when nothing changed, so on a period switch an unchanged value is
+    // kept only when it was an explicit, valid choice; otherwise it is
+    // dropped and the new period's default applies. A value the new period
+    // cannot hold is always dropped, also when the event carries only the
+    // period key. The period is read from the form's value: the patch's own
+    // key is already stripped above when it is the default.
+    const prevPeriod = this._config.table_period === "week" ? "week" : "month";
+    const newPeriod =
+      (value.table_period ?? prevPeriod) === "week" ? "week" : "month";
+    const maxLength = newPeriod === "week" ? 52 : 36;
+    const defaultLength =
+      newPeriod === "week"
+        ? DEFAULT_MONTH_TABLE_WEEKS
+        : DEFAULT_MONTH_TABLE_MONTHS;
+    const explicit = this._config.table_length;
+    const shown =
+      explicit ??
+      (prevPeriod === "week"
+        ? DEFAULT_MONTH_TABLE_WEEKS
+        : DEFAULT_MONTH_TABLE_MONTHS);
+    const sent = patchRec.table_length as number | undefined;
+    const length = sent ?? explicit;
+    if (
+      length !== undefined &&
+      (sent !== undefined || newPeriod !== prevPeriod)
     ) {
-      // Switching back to an auto integration: the manual map no longer applies.
-      patch.entity_map = undefined;
+      // A partial event (only the period key) carries no length: it is the
+      // one the form showed, so it counts as unchanged too.
+      const unchanged =
+        sent === undefined ? newPeriod !== prevPeriod : sent === shown;
+      const keptByChoice = unchanged && explicit !== undefined;
+      if (
+        length < 1 ||
+        length > maxLength ||
+        (length === defaultLength && !keptByChoice) ||
+        (!keptByChoice && sent === shown && newPeriod !== prevPeriod)
+      ) {
+        patchRec.table_length = undefined;
+      }
     }
+    // All buttons selected is the default (absent); an empty list is kept.
+    if (
+      Array.isArray(patchRec.buttons) &&
+      CONTROLS.every((c) => (patchRec.buttons as unknown[]).includes(c.key))
+    ) {
+      patchRec.buttons = undefined;
+    }
+    applySourceRules(patch, value, this._config);
     this._emit(patch);
   }
 
   // ---- manual entity-map section ----
 
-  private get _entityMap(): Record<string, string> {
-    return this._config.entity_map ?? {};
-  }
-
-  private _setMapEntity(key: string, entityId: string): void {
-    const map = { ...this._entityMap };
-    if (entityId) map[key] = entityId;
-    else map[key] = "";
-    this._emit({ entity_map: map });
-  }
-
-  private _toggleMapKey(key: string, checked: boolean): void {
-    const map = { ...this._entityMap };
-    if (checked) {
-      if (!(key in map)) map[key] = "";
-    } else {
-      delete map[key];
-    }
-    this._emit({ entity_map: map });
-  }
-
   private _manualSection(): TemplateResult | typeof nothing {
     if (!this._manual) return nothing;
-    const lang = this._lang;
-    const map = this._entityMap;
-    // Foldable, open by default. Native <details> keeps its own open state, so a
-    // collapse survives re-renders without tracking it in component state.
-    return html`<details class="section mapfold" open>
-      <summary class="mapsummary">${t("editor.entity_map", lang)}</summary>
-      <div class="hint">${t("editor.entity_map_hint", lang)}</div>
-      <div class="maprows">
-        ${MANUAL_ENTITY_CATALOG.map((spec) => {
-          const checked = spec.key in map;
-          return html`<div class="maprow">
-            <label class="mapcheck">
-              <input
-                type="checkbox"
-                .checked=${checked}
-                @change=${(e: Event) =>
-                  this._toggleMapKey(
-                    spec.key,
-                    (e.target as HTMLInputElement).checked,
-                  )}
-              />
-              <span class="maplabel">${t(spec.labelKey, lang)}</span>
-            </label>
-            ${checked
-              ? html`<ha-entity-picker
-                  .hass=${this.hass}
-                  .value=${map[spec.key] || ""}
-                  .includeDomains=${spec.domains}
-                  .allowCustomEntity=${true}
-                  allow-custom-entity
-                  @value-changed=${(e: CustomEvent) =>
-                    this._setMapEntity(
-                      spec.key,
-                      (e.detail as { value: string }).value,
-                    )}
-                ></ha-entity-picker>`
-              : nothing}
-          </div>`;
-        })}
-      </div>
-    </details>`;
+    return renderManualEntityMap({
+      map: this._config.entity_map ?? {},
+      hass: this.hass,
+      lang: this._lang,
+      expanded: this._open.entity_map === true,
+      onToggle: (v) => this._setOpen("entity_map", v),
+      onChange: (next) => this._emit({ entity_map: next }),
+    });
   }
 
   // ---- tile list section ----
@@ -384,13 +661,29 @@ export class SaunaCardEditor extends LitElement {
     return LAYOUT_TILES[layout];
   }
 
-  private _list(spec: TileSpec): BadgeItemKey[] {
+  private _list(spec: TileSpec): TileEntry[] {
     const raw = this._config[spec.configKey] ?? spec.defaults;
-    return raw.filter(isBadgeItemKey);
+    return raw.filter((e) => {
+      const item = tileItemKey(e);
+      return item !== undefined ? isBadgeItemKey(item) : isCustomTile(e);
+    });
   }
 
-  private _setList(spec: TileSpec, list: BadgeItemKey[]): void {
-    this._emit({ [spec.configKey]: list } as Partial<SaunaCardConfig>);
+  private _setList(spec: TileSpec, list: TileEntry[]): void {
+    // The first edit turns the default list into the user's own, which changes
+    // the rule for a row without a value. Pin each default row; a row the user
+    // just added follows the own list's rule, since it is exactly the tile #77
+    // exists to keep visible.
+    const first = this._config[spec.configKey] === undefined;
+    const defaults = new Set<string>(spec.defaults);
+    this._emit({
+      [spec.configKey]: first
+        ? list.map((e) => {
+            const item = tileItemKey(e);
+            return firstWrite(e, item !== undefined && defaults.has(item));
+          })
+        : list,
+    } as Partial<SaunaCardConfig>);
   }
 
   private _move(spec: TileSpec, i: number, dir: -1 | 1): void {
@@ -412,11 +705,7 @@ export class SaunaCardEditor extends LitElement {
     this._setList(spec, [...this._list(spec), key]);
   }
 
-  private _itemMoved(spec: TileSpec, ev: CustomEvent): void {
-    const { oldIndex, newIndex } = ev.detail as {
-      oldIndex: number;
-      newIndex: number;
-    };
+  private _itemMoved(spec: TileSpec, oldIndex: number, newIndex: number): void {
     const list = [...this._list(spec)];
     const [moved] = list.splice(oldIndex, 1);
     list.splice(newIndex, 0, moved);
@@ -435,10 +724,21 @@ export class SaunaCardEditor extends LitElement {
 
   // ---- compact slots section ----
 
-  private _setSlot(pos: "left" | "mid" | "right", value: string): void {
-    const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
-    slots[pos] = value;
-    this._emit({ compact_slots: slots });
+  private _setSlot(pos: "left" | "mid" | "right", value: TileEntry): void {
+    // Store only the slot that changed: an untouched slot keeps its default.
+    // The first write pins the default row, so choosing the default's own mode
+    // (Hide) is kept instead of flipping the slot to the own-list dash.
+    const first = this._config.compact_slots?.[pos] === undefined;
+    this._emit({
+      compact_slots: {
+        ...this._config.compact_slots,
+        [pos]: firstWrite(
+          value,
+          first &&
+            tileItemKey(value) === tileItemKey(DEFAULT_COMPACT_SLOTS[pos]),
+        ),
+      },
+    });
   }
 
   private _resetCompact(): void {
@@ -451,7 +751,7 @@ export class SaunaCardEditor extends LitElement {
     }
     const lang = this._lang;
     const slots = { ...DEFAULT_COMPACT_SLOTS, ...this._config.compact_slots };
-    return html`<div class="section">
+    return html`<div>
       <div class="sec-head">
         <span class="title">${t("editor.tiles_compact", lang)}</span>
         <button
@@ -466,36 +766,99 @@ export class SaunaCardEditor extends LitElement {
         const cur = slots[slot.pos] || "none";
         return html`<div class="slotrow">
           <span class="slotlabel">${t(slot.labelKey, lang)}</span>
-          <select
-            aria-label=${t(slot.labelKey, lang)}
-            @change=${(e: Event) =>
-              this._setSlot(slot.pos, (e.target as HTMLSelectElement).value)}
-          >
-            <option value="none" ?selected=${cur === "none"}>
-              ${t("editor.slot_none", lang)}
-            </option>
-            <option value="name" ?selected=${cur === "name"}>
-              ${t("editor.slot_name", lang)}
-            </option>
-            ${BADGE_ITEM_KEYS.map(
-              (k) =>
-                html`<option value=${k} ?selected=${cur === k}>
-                  ${t(BADGE_ITEMS[k].labelKey, lang)}
-                </option>`,
-            )}
-          </select>
+          ${renderTileList({
+            hass: this.hass,
+            lang,
+            max: 1,
+            keepSelect: true,
+            entries: cur === "none" ? [] : [cur],
+            defaultEmpty: fallbackFor(
+              this._config.compact_slots?.[slot.pos] !== undefined,
+            ),
+            specials: [
+              { value: "none", label: t("editor.slot_none", lang) },
+              { value: "name", label: t("editor.slot_name", lang) },
+            ],
+            onChange: (next) => this._setSlot(slot.pos, next[0] ?? "none"),
+          })}
         </div>`;
       })}
     </div>`;
+  }
+
+  // ---- cost sensors section ----
+
+  private _setCostEntities(next: CostEntities): void {
+    this._emit({
+      cost_entities: Object.keys(next).length ? next : undefined,
+    });
+  }
+
+  private _costSection(): TemplateResult {
+    return renderCostEntities(
+      this.hass,
+      this._config.cost_entities ?? {},
+      this._lang,
+      (next) => this._setCostEntities(next),
+      {
+        expanded: this._open.cost_entities === true,
+        onToggle: (v) => this._setOpen("cost_entities", v),
+      },
+    );
+  }
+
+  // ---- own sensors for sessions, energy and time ----
+
+  private _setPeriodicEntities(
+    key: "session_entities" | "energy_entities" | "time_entities",
+    next: Record<string, string>,
+  ): void {
+    this._emit({
+      [key]: Object.keys(next).length ? (next as PeriodicEntities) : undefined,
+    } as Partial<SaunaCardConfig>);
+  }
+
+  private _periodicSections(): TemplateResult {
+    return html`${renderEntityMapSection({
+      titleKey: "editor.session_entities",
+      hintKey: "editor.session_entities_hint",
+      rows: SESSION_MAP_ROWS,
+      map: this._config.session_entities ?? {},
+      hass: this.hass,
+      lang: this._lang,
+      onChange: (next) => this._setPeriodicEntities("session_entities", next),
+      expanded: this._open.session_entities === true,
+      onToggle: (v) => this._setOpen("session_entities", v),
+    })}
+    ${renderEntityMapSection({
+      titleKey: "editor.energy_entities",
+      hintKey: "editor.energy_entities_hint",
+      rows: ENERGY_MAP_ROWS,
+      map: this._config.energy_entities ?? {},
+      hass: this.hass,
+      lang: this._lang,
+      onChange: (next) => this._setPeriodicEntities("energy_entities", next),
+      expanded: this._open.energy_entities === true,
+      onToggle: (v) => this._setOpen("energy_entities", v),
+    })}
+    ${renderEntityMapSection({
+      titleKey: "editor.time_entities",
+      hintKey: "editor.time_entities_hint",
+      rows: TIME_MAP_ROWS,
+      map: this._config.time_entities ?? {},
+      hass: this.hass,
+      lang: this._lang,
+      onChange: (next) => this._setPeriodicEntities("time_entities", next),
+      expanded: this._open.time_entities === true,
+      onToggle: (v) => this._setOpen("time_entities", v),
+    })}`;
   }
 
   private _tilesSection(): TemplateResult | typeof nothing {
     const spec = this._activeSpec;
     if (!spec) return nothing;
     const lang = this._lang;
-    const list = this._list(spec);
-    const available = BADGE_ITEM_KEYS.filter((k) => !list.includes(k));
-    return html`<div class="section">
+    return html`<div>
       <div class="sec-head">
         <span class="title">${t(spec.titleKey, lang)}</span>
         <button
@@ -506,336 +869,196 @@ export class SaunaCardEditor extends LitElement {
           <ha-icon icon="mdi:restore"></ha-icon>${t("editor.reset", lang)}
         </button>
       </div>
-      <ha-sortable
-        handle-selector=".handle"
-        @item-moved=${(e: CustomEvent) => this._itemMoved(spec, e)}
-      >
-        <div class="rows">
-          ${repeat(
-            list,
-            (k) => k,
-            (k, i) =>
-              html`<div class="row">
-                <ha-icon class="handle" icon="mdi:drag"></ha-icon>
-                <ha-icon
-                  class="ic"
-                  icon=${BADGE_ITEMS[k].icon(ICON_STATE)}
-                ></ha-icon>
-                <span class="name">${t(BADGE_ITEMS[k].labelKey, lang)}</span>
-                <button
-                  type="button"
-                  class="iconbtn"
-                  ?disabled=${i === 0}
-                  aria-label=${t("editor.move_up", lang)}
-                  @click=${() => this._move(spec, i, -1)}
-                >
-                  <ha-icon icon="mdi:chevron-up"></ha-icon>
-                </button>
-                <button
-                  type="button"
-                  class="iconbtn"
-                  ?disabled=${i === list.length - 1}
-                  aria-label=${t("editor.move_down", lang)}
-                  @click=${() => this._move(spec, i, 1)}
-                >
-                  <ha-icon icon="mdi:chevron-down"></ha-icon>
-                </button>
-                <button
-                  type="button"
-                  class="iconbtn del"
-                  aria-label=${t("editor.remove", lang)}
-                  @click=${() => this._remove(spec, i)}
-                >
-                  <ha-icon icon="mdi:close"></ha-icon>
-                </button>
-              </div>`,
-          )}
-        </div>
-      </ha-sortable>
-      ${list.length === 0
-        ? html`<div class="empty">${t("editor.tiles_empty", lang)}</div>`
-        : nothing}
-      <select
-        class="add"
-        aria-label=${t("editor.tiles_add", lang)}
-        @change=${(e: Event) => {
-          const el = e.target as HTMLSelectElement;
-          this._add(spec, el.value);
-          el.value = "";
-        }}
-      >
-        <option value="">${t("editor.tiles_add", lang)}</option>
-        ${available.map(
-          (k) =>
-            html`<option value=${k}>
-              ${t(BADGE_ITEMS[k].labelKey, lang)}
-            </option>`,
-        )}
-      </select>
+      ${renderTileList({
+        hass: this.hass,
+        lang,
+        entries: this._list(spec),
+        defaultEmpty: fallbackFor(this._config[spec.configKey] !== undefined),
+        onChange: (next) => this._setList(spec, next),
+        onAdd: (key) => this._add(spec, key),
+        onMove: (i, dir) => this._move(spec, i, dir),
+        onRemove: (i) => this._remove(spec, i),
+        onMoved: (oldIndex, newIndex) =>
+          this._itemMoved(spec, oldIndex, newIndex),
+      })}
       <div class="hint">${t("editor.tiles_hint", lang)}</div>
     </div>`;
   }
 
-  // ---- advanced section ----
+  // ---- panels ----
 
-  /** Folded-by-default section with the version banner toggle, debug toggle and
-   * the build-version readout. Reuses the manual-section fold styling. */
-  private _advancedSection(): TemplateResult {
+  /** One ha-form over the given fields, or nothing when none of them is shown. */
+  private _form(
+    schema: readonly SchemaItem[],
+    data: Record<string, unknown>,
+    names: readonly string[],
+  ): TemplateResult | typeof nothing {
+    const items = pickFields(schema, names);
+    if (!items.length) return nothing;
+    return html`<ha-form
+      .hass=${this.hass}
+      .data=${data}
+      .schema=${items}
+      .computeLabel=${this._computeLabel}
+      @value-changed=${this._valueChanged}
+    ></ha-form>`;
+  }
+
+  /** The sections a panel holds besides its form fields. */
+  private _panelSections(id: PanelId): { before: unknown[]; after: unknown[] } {
     const lang = this._lang;
-    const cfg = this._config;
-    return html`<details class="section advfold">
-      <summary>${t("editor.advanced", lang)}</summary>
-      <div class="hint">${t("editor.advanced_hint", lang)}</div>
-      ${renderAdvancedToggles(this.hass, cfg, lang, (patch) =>
-        this._emit(patch),
-      )}
-      <div class="version-info">
-        ${t("editor.card_version", lang)}: ${__VERSION__}
-      </div>
-    </details>`;
+    switch (id) {
+      case "content":
+        return {
+          before: [this._tilesSection(), this._slotsSection()],
+          after: [
+            html`<div class="foot">
+              <button type="button" class="reset-all" @click=${this._resetAll}>
+                ${t("editor.reset_all", lang)}
+              </button>
+            </div>`,
+          ],
+        };
+      case "costs":
+        return { before: [], after: [this._costSection()] };
+      case "own_sensors":
+        return { before: [this._periodicSections()], after: [] };
+      case "advanced":
+        return {
+          before: [],
+          after: [
+            html`<div class="hint">${t("editor.advanced_hint", lang)}</div>`,
+            renderAdvancedToggles(this.hass, this._config, lang, (patch) =>
+              this._emit(patch),
+            ),
+            html`<div class="version-info">
+              ${t("editor.card_version", lang)}: ${__VERSION__}
+            </div>`,
+          ],
+        };
+      default:
+        return { before: [], after: [] };
+    }
   }
 
   override render(): TemplateResult | typeof nothing {
     if (!this.hass) return nothing;
-    // Pre-select Harvia in the source dropdown when no integration is set yet
-    // (auto-detected configs omit it), so the select never shows blank.
     const data = {
-      ...this._config,
-      integration: this._config.integration || "harvia_sauna",
-      // Reflect the default (disable_start) so the dropdown never shows blank.
-      remote_off_action: this._config.remote_off_action ?? "disable_start",
-      // Reflect the real (on) defaults so a fresh card's toggles aren't shown
-      // off just because the keys are absent (ha-form renders undefined as off).
-      show_presets: this._config.show_presets ?? true,
-      show_heatup_graph: this._config.show_heatup_graph ?? true,
-      show_cooldown_graph: this._config.show_cooldown_graph ?? true,
-      cooldown_include_heatup: this._config.cooldown_include_heatup ?? true,
-      tap_more_info: this._config.tap_more_info ?? true,
+      ...withFormDefaults(this._config, FORM_DEFAULTS),
+      // Pre-select Harvia while no integration is set (auto-detected configs
+      // omit it), so the source never shows blank.
+      integration: shownSource(this._config.integration),
+      table_length:
+        this._config.table_length ??
+        (this._config.table_period === "week"
+          ? DEFAULT_MONTH_TABLE_WEEKS
+          : DEFAULT_MONTH_TABLE_MONTHS),
+      // An empty column list falls back to the default columns too.
+      table_columns: this._config.table_columns?.length
+        ? this._config.table_columns
+        : [...DEFAULT_MONTH_TABLE_COLUMNS],
+      buttons: this._config.buttons ?? CONTROLS.map((c) => c.key),
     };
-    // Split the form at the source picker so the manual entity-map section can
-    // sit directly under it (ha-form renders its schema as one contiguous block).
     const schema = this._schema();
-    const cut = schema.findIndex((s) => s.name === "integration") + 1;
-    const top = schema.slice(0, cut);
-    const rest = schema.slice(cut);
-    return html`<ha-form
-        .hass=${this.hass}
-        .data=${data}
-        .schema=${top}
-        .computeLabel=${this._computeLabel}
-        @value-changed=${this._valueChanged}
-      ></ha-form>
-      ${this._manualSection()}
-      <ha-form
-        .hass=${this.hass}
-        .data=${data}
-        .schema=${rest}
-        .computeLabel=${this._computeLabel}
-        @value-changed=${this._valueChanged}
-      ></ha-form>
-      ${this._tilesSection()}${this._slotsSection()}${this._advancedSection()}
-      <div class="foot">
-        <button type="button" class="reset-all" @click=${this._resetAll}>
-          ${t("editor.reset_all", this._lang)}
-        </button>
-      </div>`;
+    const lang = this._lang;
+    // The source and its device (or, for manual, its entity map) come first,
+    // then the layout; everything else sits in foldable panels below.
+    return html`${this._form(schema, data, TOP_FIELDS)}${this._manualSection()}
+    ${this._form(schema, data, LAYOUT_FIELDS)}
+    ${PANELS.map((panel) => {
+      const { before, after } = this._panelSections(panel.id);
+      const form = this._form(schema, data, panel.fields);
+      const parts = [...before, form, ...after].filter((p) => p !== nothing);
+      if (!parts.length) return nothing;
+      return renderPanel({
+        title: t(panel.titleKey, lang),
+        icon: panel.icon,
+        expanded: this._open[panel.id] === true,
+        onToggle: (v) => this._setOpen(panel.id, v),
+        content: parts,
+      });
+    })}
+    ${panelLoader()}`;
   }
 
-  static override styles = css`
-    .section {
-      margin-top: 16px;
-    }
-    .sec-head {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 8px;
-    }
-    .sec-head .title {
-      flex: 1;
-      font-weight: 600;
-    }
-    .reset {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      font: inherit;
-      font-size: 0.72rem;
-      padding: 4px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--divider-color);
-      background: transparent;
-      color: var(--secondary-text-color);
-      cursor: pointer;
-    }
-    .reset:hover {
-      color: var(--primary-text-color);
-      border-color: var(--primary-color);
-    }
-    .reset ha-icon {
-      --mdc-icon-size: 16px;
-    }
-    .rows {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 8px;
-      border-radius: 8px;
-      border: 1px solid var(--divider-color);
-      background: var(--secondary-background-color);
-    }
-    .row .handle {
-      cursor: grab;
-      color: var(--secondary-text-color);
-      --mdc-icon-size: 20px;
-    }
-    .row .ic {
-      color: var(--secondary-text-color);
-      --mdc-icon-size: 20px;
-    }
-    .row .name {
-      flex: 1;
-      font-size: 0.9rem;
-    }
-    .iconbtn {
-      width: 30px;
-      height: 30px;
-      border-radius: 6px;
-      border: none;
-      background: transparent;
-      color: var(--secondary-text-color);
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .iconbtn ha-icon {
-      --mdc-icon-size: 20px;
-    }
-    .iconbtn:hover {
-      background: var(--card-background-color, #fff);
-      color: var(--primary-text-color);
-    }
-    .iconbtn.del:hover {
-      color: var(--error-color);
-    }
-    .iconbtn:disabled {
-      opacity: 0.3;
-      cursor: default;
-    }
-    .empty {
-      font-size: 0.8rem;
-      color: var(--secondary-text-color);
-      padding: 6px 2px;
-    }
-    .add {
-      margin-top: 8px;
-      width: 100%;
-      box-sizing: border-box;
-      background: var(--secondary-background-color);
-      border: 1px dashed var(--divider-color);
-      border-radius: 8px;
-      padding: 9px 11px;
-      color: var(--secondary-text-color);
-      font: inherit;
-    }
-    .mapfold {
-      /* Space before the next form half, kept whether expanded or folded. */
-      margin-bottom: 16px;
-    }
-    .mapfold > summary,
-    .advfold > summary {
-      font-weight: 600;
-      cursor: pointer;
-      list-style-position: inside;
-      user-select: none;
-      padding: 2px 0;
-    }
-    .advfold ha-form {
-      display: block;
-      margin-top: 6px;
-    }
-    .version-info {
-      font-size: 0.72rem;
-      color: var(--secondary-text-color);
-      margin-top: 10px;
-    }
-    .maprows {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      margin-top: 8px;
-    }
-    .maprow {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .mapcheck {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      width: 11em;
-      flex-shrink: 0;
-      cursor: pointer;
-    }
-    .mapcheck input {
-      cursor: pointer;
-    }
-    .maplabel {
-      font-size: 0.9rem;
-    }
-    .maprow ha-entity-picker {
-      flex: 1;
-      min-width: 14em;
-    }
-    .slotrow {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin: 6px 0;
-    }
-    .slotrow .slotlabel {
-      width: 5.5em;
-      font-size: 0.85rem;
-      color: var(--secondary-text-color);
-    }
-    .slotrow select {
-      flex: 1;
-      background: var(--secondary-background-color);
-      border: 1px solid var(--divider-color);
-      border-radius: 8px;
-      padding: 8px 10px;
-      color: var(--primary-text-color);
-      font: inherit;
-    }
-    .hint {
-      font-size: 0.72rem;
-      color: var(--secondary-text-color);
-      margin-top: 6px;
-    }
-    .foot {
-      display: flex;
-      justify-content: flex-end;
-      margin-top: 16px;
-    }
-    .reset-all {
-      font: inherit;
-      font-weight: 600;
-      padding: 8px 14px;
-      border-radius: 8px;
-      border: 1px solid var(--error-color);
-      background: transparent;
-      color: var(--error-color);
-      cursor: pointer;
-    }
-  `;
+  static override styles = [
+    tileListStyles,
+    entityMapStyles,
+    panelStyles,
+    css`
+      .sec-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 8px;
+      }
+      .sec-head .title {
+        flex: 1;
+        font-weight: 500;
+      }
+      .reset {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font: inherit;
+        font-size: 0.72rem;
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--divider-color);
+        background: transparent;
+        color: var(--secondary-text-color);
+        cursor: pointer;
+      }
+      .reset:hover {
+        color: var(--primary-text-color);
+        border-color: var(--primary-color);
+      }
+      .reset ha-icon {
+        --mdc-icon-size: 16px;
+      }
+      .version-info {
+        font-size: 0.8rem;
+        color: var(--secondary-text-color);
+      }
+      .slotrow {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 6px 0;
+      }
+      .slotrow .slotlabel {
+        width: 5.5em;
+        font-size: 0.85rem;
+        color: var(--secondary-text-color);
+      }
+      .slotrow select {
+        flex: 1;
+        background: var(--secondary-background-color);
+        border: 1px solid var(--divider-color);
+        border-radius: 8px;
+        padding: 8px 10px;
+        color: var(--primary-text-color);
+        font: inherit;
+      }
+      .sec-head ~ .hint {
+        margin-top: 8px;
+      }
+      .foot {
+        display: flex;
+        justify-content: flex-end;
+      }
+      .reset-all {
+        font: inherit;
+        font-weight: 500;
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--error-color);
+        background: transparent;
+        color: var(--error-color);
+        cursor: pointer;
+      }
+    `,
+  ];
 }
 
 if (!customElements.get("sauna-card-editor")) {
