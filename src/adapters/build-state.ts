@@ -427,6 +427,8 @@ export function buildSaunaState(
         : s("nextSession", e.nextSession),
     nextSessionKnown: scheduleKnown(hass, e.nextSession),
     plannedStartIso: s("plannedStart", e.plannedStart),
+    // Always °C, whatever unit Home Assistant uses.
+    plannedTargetTemp: attrNum(hass, e.plannedStart, "target_temp"),
     preheatCalibrated:
       e.plannedStart !== undefined
         ? hass.states[e.plannedStart]?.attributes?.model_calibrated === true

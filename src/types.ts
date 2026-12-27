@@ -644,6 +644,9 @@ export interface SaunaState {
    * time that is only entered, not planned, is left out). */
   nextSessionKnown?: boolean;
   plannedStartIso?: string;
+  /** The temperature the planned preheat heats to, °C. It is fixed when the
+   * plan is made, so it can differ from `targetTemp`. */
+  plannedTargetTemp?: number;
   preheatCalibrated?: boolean;
   /** On/off state of each switch, by logical key — the main `power` switch plus
    * the auxiliaries (light, fan, steamer, aroma, dehumidifier, auto_light, …). */
