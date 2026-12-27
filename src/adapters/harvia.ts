@@ -139,11 +139,29 @@ export function detectModel(hass: Hass, deviceId: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Harvia devices, those with a heater to control first. Since v2.11.0b18 a
+ * MyHarvia sauna sensor is a device of its own; it can be chosen, but must not
+ * become the default ahead of the heater.
+ */
+export function findHarviaDevices(hass: Hass): DetectedDevice[] {
+  const isHeater = (d: DetectedDevice): boolean => {
+    const { thermostat, power } = HARVIA_ENTITIES;
+    const found = resolveEntities(hass, d.deviceId, HARVIA_PLATFORM, {
+      thermostat,
+      power,
+    });
+    return Object.keys(found).length > 0;
+  };
+  const devices = findDevicesForPlatform(hass, HARVIA_PLATFORM);
+  return [...devices.filter(isHeater), ...devices.filter((d) => !isHeater(d))];
+}
+
 function pickDevice(
   hass: Hass,
   config: SaunaCardConfig,
 ): DetectedDevice | undefined {
-  const devices = findDevicesForPlatform(hass, HARVIA_PLATFORM);
+  const devices = findHarviaDevices(hass);
   if (config.device_id) {
     return devices.find((d) => d.deviceId === config.device_id) ?? undefined;
   }
@@ -159,7 +177,7 @@ export const harviaAdapter: SaunaAdapter = {
   },
 
   detect(hass: Hass): DetectedDevice[] {
-    return findDevicesForPlatform(hass, HARVIA_PLATFORM);
+    return findHarviaDevices(hass);
   },
 
   resolveEntityIds(
